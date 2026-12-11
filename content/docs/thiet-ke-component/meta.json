@@ -1,0 +1,11 @@
+{
+  "title": "Thiết kế component",
+  "pages": [
+    "index",
+    "props-va-emits",
+    "slots",
+    "component-v-model",
+    "provide-va-inject",
+    "component-dong-va-bat-dong-bo"
+  ]
+}

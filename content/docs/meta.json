@@ -1,0 +1,15 @@
+{
+  "title": "Vue Learn",
+  "pages": [
+    "index",
+    "nen-tang",
+    "bat-dau",
+    "template-va-bieu-mau",
+    "reactivity-va-composition-api",
+    "thiet-ke-component",
+    "routing-va-trang-thai",
+    "typescript-va-kiem-thu",
+    "trien-khai-va-production",
+    "go-loi"
+  ]
+}
