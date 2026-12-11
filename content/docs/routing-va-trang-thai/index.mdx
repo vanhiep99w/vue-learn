@@ -3,16 +3,16 @@ title: "Routing và trạng thái"
 description: "Kết nối nhiều màn hình và quản lý dữ liệu qua điều hướng."
 ---
 
-Đây là trang khung của nhóm bài. Có thể dùng danh sách bên dưới để xem thứ tự và phạm vi từng bài.
+Khi chuyển từ danh sách sang chi tiết sản phẩm, ID cần nằm trong URL để người khác mở cùng một màn hình. Nhưng không phải mọi dữ liệu đều thuộc về router: ô nhập tạm có thể ở component, còn giỏ hàng dùng qua nhiều màn hình có thể nằm trong store.
 
 ## Mục lục
 
-- [Phạm vi dự kiến](#phạm-vi-dự-kiến)
+- [Cách học nhóm này](#phạm-vi-dự-kiến)
 - [Các bài trong nhóm](#các-bài-trong-nhóm)
 
-## Phạm vi dự kiến
+## Cách học nhóm này [#phạm-vi-dự-kiến]
 
-Kết nối nhiều màn hình và quản lý dữ liệu qua điều hướng.
+Tạo route danh sách và route chi tiết trước, rồi thêm guard hoặc tải mã theo màn hình khi có lý do. Sau khi phân biệt URL với state cục bộ, dùng Pinia cho dữ liệu cần chia sẻ. Kết thúc bằng việc tải dữ liệu theo route và thử chuyển nhanh giữa hai ID để kiểm tra request cũ không ghi đè kết quả mới.
 
 ## Các bài trong nhóm
 

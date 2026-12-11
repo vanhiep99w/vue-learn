@@ -3,16 +3,16 @@ title: "Thiết kế component"
 description: "Xây dựng giao diện component rõ ràng để ghép và tái sử dụng."
 ---
 
-Đây là trang khung của nhóm bài. Có thể dùng danh sách bên dưới để xem thứ tự và phạm vi từng bài.
+Khi một thẻ công việc vừa hiển thị dữ liệu, vừa đổi trạng thái và chứa các nút tùy theo từng màn hình, bạn cần xác định phần nào do component cha quyết định. Nhóm bài này giúp bạn thiết kế ranh giới đó trước khi tách giao diện thành nhiều file.
 
 ## Mục lục
 
-- [Phạm vi dự kiến](#phạm-vi-dự-kiến)
+- [Cách học nhóm này](#phạm-vi-dự-kiến)
 - [Các bài trong nhóm](#các-bài-trong-nhóm)
 
-## Phạm vi dự kiến
+## Cách học nhóm này [#phạm-vi-dự-kiến]
 
-Xây dựng giao diện component rõ ràng để ghép và tái sử dụng.
+Bắt đầu với props và emits để tách dữ liệu đầu vào khỏi sự kiện đầu ra. Dùng slot khi cha cần cung cấp markup; dùng component `v-model` khi cha và con cần đồng bộ một giá trị. Hai bài cuối xử lý các tình huống riêng: chia sẻ dependency qua nhiều tầng và chọn component lúc chạy mà không phải tải mọi biến thể ngay từ đầu.
 
 ## Các bài trong nhóm
 
