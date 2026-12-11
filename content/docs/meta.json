@@ -2,8 +2,7 @@
   "title": "Vue Learn",
   "pages": [
     "index",
-    "nen-tang",
-    "bat-dau",
+    "nen-tang-va-bat-dau",
     "template-va-bieu-mau",
     "reactivity-va-composition-api",
     "thiet-ke-component",

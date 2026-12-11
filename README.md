@@ -2,7 +2,7 @@
 
 Lộ trình học Vue 3 tiếng Việt, ưu tiên Composition API và Single-File Components. Site tài liệu dùng Next.js/Fumadocs; Vue là chủ đề học, không phải framework chạy site.
 
-Curriculum trong `content/docs/` gồm 9 nhóm với 34 bài khung, từ nền tảng đến production và gỡ lỗi. Thứ tự sidebar nằm trong các tệp `meta.json`. Bắt đầu tại `/docs/nen-tang/tong-quan-vue-3`, hoặc xem toàn bộ lộ trình tại `/docs`.
+Trong `content/docs/`, trang **Nền tảng và bắt đầu** mở đầu lộ trình, sau đó là 7 nhóm chủ đề. Thứ tự sidebar nằm trong các tệp `meta.json`. Bắt đầu tại `/docs/nen-tang-va-bat-dau`, hoặc xem toàn bộ lộ trình tại `/docs`.
 
 ## Chạy tại máy
 
