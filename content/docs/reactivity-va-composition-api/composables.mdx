@@ -3,8 +3,819 @@ title: "Composables"
 description: "Tách logic có state thành hàm tái sử dụng với đầu vào rõ ràng và cleanup đúng vòng đời."
 ---
 
-Tách logic có state thành hàm tái sử dụng với đầu vào rõ ràng và cleanup đúng vòng đời.
+import { Accordion, Accordions } from 'fumadocs-ui/components/accordion';
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
 
 <Callout type="info">
-  Đây là bài khung. Nội dung, ví dụ và bài thực hành sẽ được bổ sung ở lượt biên soạn chi tiết.
+  Bài này giả định bạn đã nắm cách khai báo state bằng `ref()` / `reactive()` trong [ref và reactive](./ref-va-reactive.mdx), theo dõi side effect trong [watch và watchEffect](./watch-va-watcheffect.mdx) và vòng đời component cơ bản. Toàn bộ ví dụ dùng Vue 3 với Composition API (`<script setup>`), đồng thời ghi rõ mốc phiên bản cho `onScopeDispose` (Vue 3.2+) và `toValue` (Vue 3.3+).
 </Callout>
+
+Giả sử ứng dụng của bạn có hai màn hình cần tự động cảnh báo khi người dùng không thao tác trong một khoảng thời gian: trang thanh toán (`CheckoutPage.vue`) và thanh trạng thái phiên (`SessionBanner.vue`). Cả hai đều phải đếm ngược số giây còn lại, lắng nghe sự kiện bàn phím hoặc chuột trên `window`, cho phép tạm dừng hoặc đặt lại đồng hồ, rồi gỡ bỏ toàn bộ listener và `setInterval` khi component bị tháo khỏi màn hình.
+
+Nếu sao chép đoạn code đó sang cả hai component, chỉ cần sửa một điều kiện là hai nơi lập tức lệch nhau. Ngược lại, nếu gom vào một hàm tiện ích JavaScript thuần thì lại không giữ được state reactive hay tự động dọn tài nguyên theo vòng đời Vue. Câu trả lời của Vue 3 cho bài toán này là **composable** — một hàm JavaScript thông thường dùng Composition API để đóng gói **stateful logic** (logic có lưu trạng thái thay đổi theo thời gian) thành khối tái sử dụng gọn gàng. Bài này đi theo một ví dụ xuyên suốt để giúp bạn thiết kế đầu vào linh hoạt, giá trị trả về khó dùng sai, dọn tài nguyên đúng vòng đời và giữ ranh giới state an toàn.
+
+## Mục lục
+
+- [Composable là gì và khi nào nên tách](#composable-là-gì-và-khi-nào-nên-tách)
+  - [Phân biệt composable với hàm tiện ích thuần](#phân-biệt-composable-với-hàm-tiện-ích-thuần)
+  - [Quy ước đặt tên và cấu trúc một composable tốt](#quy-ước-đặt-tên-và-cấu-trúc-một-composable-tốt)
+- [Thiết kế đầu vào và giá trị trả về rõ ràng](#thiết-kế-đầu-vào-và-giá-trị-trả-về-rõ-ràng)
+  - [Nhận cả giá trị tĩnh ref và getter với toValue](#nhận-cả-giá-trị-tĩnh-ref-và-getter-với-tovalue)
+  - [Trả về plain object chứa ref để destructure không mất reactivity](#trả-về-plain-object-chứa-ref-để-destructure-không-mất-reactivity)
+- [Vòng đời và cleanup an toàn trong composable](#vòng-đời-và-cleanup-an-toàn-trong-composable)
+  - [Quy tắc gọi đồng bộ trong setup và script setup](#quy-tắc-gọi-đồng-bộ-trong-setup-và-script-setup)
+  - [Dọn dẹp tài nguyên với onScopeDispose và onCleanup](#dọn-dẹp-tài-nguyên-với-onscopedispose-và-oncleanup)
+  - [An toàn khi chạy trong môi trường SSR](#an-toàn-khi-chạy-trong-môi-trường-ssr)
+- [Ví dụ chính xây dựng bộ đếm hết phiên với useEventListener và useIdleTimer](#ví-dụ-chính-xây-dựng-bộ-đếm-hết-phiên-với-useeventlistener-và-useidletimer)
+  - [Bước 1 viết composable cấp thấp useEventListener](#bước-1-viết-composable-cấp-thấp-useeventlistener)
+  - [Bước 2 ghép useIdleTimer với đầu vào linh hoạt và cleanup trọn vẹn](#bước-2-ghép-useidletimer-với-đầu-vào-linh-hoạt-và-cleanup-trọn-vẹn)
+  - [Bước 3 tiêu thụ trong component SessionGuard](#bước-3-tiêu-thụ-trong-component-sessionguard)
+- [Cô lập state theo từng lần gọi và ranh giới chia sẻ state](#cô-lập-state-theo-từng-lần-gọi-và-ranh-giới-chia-sẻ-state)
+- [Lỗi hay gặp và cách sửa](#lỗi-hay-gặp-và-cách-sửa)
+  - [Trả về reactive rồi destructure ở component](#trả-về-reactive-rồi-destructure-ở-component)
+  - [Chỉ đọc giá trị tĩnh đầu vào mà không dùng toValue](#chỉ-đọc-giá-trị-tĩnh-đầu-vào-mà-không-dùng-tovalue)
+  - [Gọi composable trong event handler hoặc callback bất đồng bộ](#gọi-composable-trong-event-handler-hoặc-callback-bất-đồng-bộ)
+  - [Quên dọn timer hoặc listener khi unmount](#quên-dọn-timer-hoặc-listener-khi-unmount)
+  - [Đặt state theo người dùng ở module scope trong ứng dụng SSR](#đặt-state-theo-người-dùng-ở-module-scope-trong-ứng-dụng-ssr)
+- [Bài tập ngắn](#bài-tập-ngắn)
+- [Nguồn chính thức](#nguồn-chính-thức)
+- [Bước tiếp theo](#bước-tiếp-theo)
+
+## Composable là gì và khi nào nên tách
+
+Trong Vue 3, **composable** không phải một API đặc biệt cần đăng ký với framework. Nó đơn giản là một hàm JavaScript có sử dụng các API reactivity hoặc vòng đời của Vue (như `ref`, `computed`, `watch`, `onScopeDispose`) để quản lý trạng thái thay đổi theo thời gian.
+
+### Phân biệt composable với hàm tiện ích thuần
+
+Rất nhiều dự án bị "over-engineering" vì biến mọi hàm helper thành composable. Hãy tách rạch ròi hai loại hàm ngay từ đầu:
+
+- **Hàm tiện ích thuần (stateless utility):** nhận đầu vào, tính toán rồi trả về kết quả ngay, không lưu state nội bộ và không chạm vào vòng đời Vue. Ví dụ: `formatDuration(seconds)` đổi `75` thành `'01:15'`, hoặc `clampTimeout(ms)` giới hạn một con số trong khoảng an toàn.
+- **Composable (stateful logic):** nắm giữ state reactive thay đổi theo thời gian, thường kèm theo side effect như `addEventListener`, `setInterval`, `IntersectionObserver` và cần tự dọn dẹp khi không còn sử dụng. Ví dụ: `useEventListener()`, `useIdleTimer()`.
+
+Bảng dưới đây giúp bạn quyết định nhanh trước khi tạo một file mới:
+
+| Tiêu chí | Hàm tiện ích thuần (`utils/`) | Composable (`composables/`) |
+| --- | --- | --- |
+| Có lưu state reactive (`ref`, `computed`) | Không | Có |
+| Có gắn vào vòng đời hoặc effect scope Vue | Không | Thường có (cleanup listener, timer, watcher) |
+| Gọi được ở bất cứ đâu (kể cả trong click handler) | Có | Chỉ gọi đồng bộ ở ngữ cảnh `setup` / `effectScope` |
+| Quy ước đặt tên | Động từ mô tả hành động (`formatDate`, `normalizeTimeout`) | Luôn bắt đầu bằng tiền tố `use` (`useIdleTimer`) |
+
+Mình khuyên bạn giữ một nguyên tắc thực dụng: **chỉ tách thành composable khi logic đó cần state reactive hoặc cleanup theo vòng đời, và bạn thực sự muốn tái sử dụng ở nhiều component hoặc muốn tách một khối logic đủ phức tạp để component dễ đọc hơn**. Nếu một đoạn code chỉ có 5 dòng `ref` dùng duy nhất ở một màn hình, giữ nguyên trong `<script setup>` sẽ dễ theo dõi hơn là nhảy qua lại giữa hai file.
+
+### Quy ước đặt tên và cấu trúc một composable tốt
+
+Quy ước chung trong hệ sinh thái Vue 3 là đặt tên file và tên hàm theo dạng camelCase bắt đầu bằng **`use`** — ví dụ `src/composables/useIdleTimer.js` xuất ra hàm `useIdleTimer`. Tiền tố `use` là tín hiệu rõ ràng cho đồng đội biết hàm này có liên hệ với hệ thống reactivity/vòng đời của Vue và phải tuân thủ quy tắc gọi đồng bộ, chứ không phải một hàm thuần gọi ở đâu cũng được.
+
+Một điểm mạnh rất đáng tận dụng của composables là **khả năng ghép nối (composition)**: bạn viết những composable nhỏ làm đúng một việc (như `useEventListener` chỉ lo gắn và gỡ sự kiện), rồi ghép chúng vào composable ở tầng nghiệp vụ (như `useIdleTimer`).
+
+Sơ đồ dưới đây mô tả cấu trúc tổng thể của ví dụ chính xuyên suốt bài — cách `SessionGuard.vue` giao tiếp với `useIdleTimer`, và cách `useIdleTimer` cô lập state, ghép `useEventListener` rồi trả ra hợp đồng rõ ràng:
+
+```d2 title="Kiến trúc composable useIdleTimer ghép với useEventListener"
+direction: right
+
+component: "SessionGuard.vue\n(<script setup>)"
+
+composable: "useIdleTimer(timeoutMs, options)" {
+  input: "Đầu vào\ntoValue(timeoutMs) + validate"
+  state: "State cô lập theo lần gọi\nisIdle, isPaused, remainingMs"
+  nested: "useEventListener()\n(gắn & gỡ DOM events)"
+  timer: "setInterval()\n(đếm ngược deadline)"
+  cleanup: "Cleanup\nonScopeDispose() + watch onCleanup"
+  output: "Hợp đồng trả về\nPlain object gồm readonly refs + hàm"
+
+  input -> state: "Khởi tạo & cập nhật"
+  input -> timer: "Tính lại deadline"
+  nested -> timer: "Reset khi có tương tác"
+  timer -> state: "Cập nhật remainingMs / isIdle"
+  cleanup -> nested: "Gỡ listener"
+  cleanup -> timer: "clearInterval()"
+  state -> output: "Bọc readonly()"
+}
+
+component -> composable.input: "Truyền number / ref / getter"
+composable.output -> component: "Destructure an toàn"
+```
+
+Nhìn vào sơ đồ, ranh giới trách nhiệm rất sạch: component không cần biết bên trong dùng `setInterval` hay gắn những sự kiện nào trên `window`, còn `useIdleTimer` không cần biết giao diện sẽ vẽ thanh đếm ngược hay hộp thoại cảnh báo ra sao.
+
+## Thiết kế đầu vào và giá trị trả về rõ ràng
+
+Một composable tốt phải dễ gọi đúng và khó gọi sai. Hai chỗ hay làm composable trở nên cứng nhắc hoặc gây bug âm thầm nhất nằm ở cách nhận tham số đầu vào và cách đóng gói giá trị trả về.
+
+### Nhận cả giá trị tĩnh ref và getter với toValue
+
+Giả sử bạn viết `useIdleTimer(timeoutMs)`. Component A muốn truyền một hằng số tĩnh `15000`. Component B lại cho người dùng chọn thời gian khóa phiên từ một thẻ `<select>` lưu trong `ref(15000)`. Component C thì nhận `props.timeoutMs` từ component cha và muốn truyền vào bằng hàm getter `() => props.timeoutMs`.
+
+Nếu bên trong `useIdleTimer` bạn chỉ dùng trực tiếp tham số `timeoutMs` như một con số bình thường, Component B và Component C sẽ hỏng ngay vì `timeoutMs` lúc này là một `Ref` object hoặc một `Function`.
+
+Từ **Vue 3.3+**, hàm **`toValue()`** giải quyết gọn cả ba dạng đầu vào đó chỉ trong một lời gọi:
+
+- Truyền giá trị thường (`15000`) -> trả về `15000`.
+- Truyền `ref` (`ref(15000)`) -> trả về `15000` (và tự động đăng ký phụ thuộc nếu gọi bên trong `computed`, `watchEffect`, hoặc getter của `watch`).
+- Truyền hàm getter (`() => props.timeoutMs`) -> gọi hàm và trả về giá trị hiện tại (đồng thời tự track các biến reactive đọc bên trong getter).
+
+Hãy xem cách chuẩn hóa đầu vào kèm kiểm tra biên phòng thủ theo từng phiên bản Vue:
+
+<Tabs items={['Vue 3.3+ (toValue)', 'Vue 3.0 – 3.2 (fallback với unref)']}>
+  <Tab value="Vue 3.3+ (toValue)">
+```js
+import { toValue, watch } from 'vue'
+
+function normalizeTimeout(rawValue) {
+  const num = Number(rawValue)
+  // Phòng thủ trước NaN, số âm hoặc 0 gây vòng lặp interval dày đặc
+  if (!Number.isFinite(num)) return 15_000
+  return Math.min(Math.max(Math.round(num), 1000), 3_600_000)
+}
+
+export function watchTimeoutInput(timeoutMs, onChange) {
+  // Hỗ trợ đồng thời number, ref(number) và () => props.timeoutMs
+  return watch(
+    () => normalizeTimeout(toValue(timeoutMs)),
+    (nextTimeout) => onChange(nextTimeout),
+    { immediate: true }
+  )
+}
+```
+  </Tab>
+  <Tab value="Vue 3.0 – 3.2 (fallback với unref)">
+```js
+import { unref, watch } from 'vue'
+
+function resolveValue(source) {
+  return typeof source === 'function' ? source() : unref(source)
+}
+
+function normalizeTimeout(rawValue) {
+  const num = Number(rawValue)
+  if (!Number.isFinite(num)) return 15_000
+  return Math.min(Math.max(Math.round(num), 1000), 3_600_000)
+}
+
+export function watchTimeoutInput(timeoutMs, onChange) {
+  return watch(
+    () => normalizeTimeout(resolveValue(timeoutMs)),
+    (nextTimeout) => onChange(nextTimeout),
+    { immediate: true }
+  )
+}
+```
+  </Tab>
+</Tabs>
+
+Để ý hàm `normalizeTimeout`: đây là một thói quen phòng thủ rất đáng áp dụng khi đầu vào của composable có thể đến từ cấu hình người dùng hoặc giá trị đọc từ `localStorage`. Nếu giá trị đó bị lỗi thành `0`, `-100` hay `NaN`, việc chặn biên về khoảng `[1000, 3_600_000]` đảm bảo đồng hồ đếm ngược không bao giờ hiển thị `NaN` hay chạy `setInterval` với chu kỳ quá nhỏ làm treo trình duyệt.
+
+Một lưu ý nhỏ với tham số thứ hai `options`: những tùy chọn mang tính cấu hình cố định khi khởi tạo (như danh sách `events` cần lắng nghe hoặc callback `onIdle`) nên gom vào một object `options = {}` có giá trị mặc định, tránh tạo một hàm có 5–6 tham số rời rạc rất khó nhớ thứ tự.
+
+### Trả về plain object chứa ref để destructure không mất reactivity
+
+Quy ước quan trọng nhất khi thiết kế đầu ra của composable trong Vue 3 là: **luôn trả về một plain object chứa các `ref` (và `computed`), không trả về một object `reactive()`**.
+
+Lý do rất thực tế: người dùng composable gần như luôn destructure ngay tại dòng gọi hàm để đặt tên gọn hoặc đổi tên tránh trùng biến.
+
+```js
+// Người dùng thường gọi thế này — nếu composable trả về plain object chứa ref,
+// isIdle và remainingSeconds vẫn giữ trọn reactivity!
+const { isIdle, remainingSeconds, reset } = useIdleTimer(15_000)
+
+// Thậm chí đổi tên dễ dàng khi gọi hai bộ đếm độc lập trong cùng component
+const { isIdle: isCheckoutIdle } = useIdleTimer(30_000)
+```
+
+Nếu bên trong composable bạn trả về `reactive({ isIdle: false, remainingSeconds: 15 })`, ngay khi component viết `const { isIdle } = useIdleTimer()`, biến `isIdle` sẽ biến thành một giá trị `boolean` tĩnh và giao diện ngừng cập nhật. Ngược lại, nếu bạn trả về plain object gồm các `ref`, ai muốn destructure thì destructure bình thường, còn ai thích gom thành một object không cần `.value` vẫn có thể tự bọc `const idle = reactive(useIdleTimer(15_000))` ở phía component.
+
+Ngoài ra, hãy dùng **`readonly()`** cho những state nội bộ mà component chỉ được phép **đọc**, không được tự ý gán đè:
+
+```js
+return {
+  // Component đọc được sự thay đổi, nhưng nếu gán isIdle.value = false trực tiếp
+  // Vue sẽ chặn lại và cảnh báo ở chế độ dev
+  isIdle: readonly(isIdle),
+  isPaused: readonly(isPaused),
+  remainingSeconds, // computed chỉ có getter mặc định đã là readonly
+  // Mọi thay đổi trạng thái đi qua các hàm có kiểm soát
+  reset,
+  pause,
+  resume,
+  stop,
+}
+```
+
+Cách thiết kế này tạo ra một hợp đồng một chiều rất rõ ràng: component chỉ đọc `isIdle` và gọi `reset()` / `pause()` / `resume()`, nên mọi bất biến nội bộ (như dọn `intervalId` cũ trước khi mở `intervalId` mới) luôn được đảm bảo tại một chỗ duy nhất bên trong composable.
+
+## Vòng đời và cleanup an toàn trong composable
+
+Lý do lớn nhất khiến composable vượt trội so với việc rải code rời rạc là khả năng **tự dọn tài nguyên đúng thời điểm**. Muốn cơ chế đó hoạt động trơn tru, bạn cần nắm ba điểm: gọi composable ở đâu, đăng ký cleanup bằng API nào, và xử lý ra sao khi code chạy trên server (SSR).
+
+### Quy tắc gọi đồng bộ trong setup và script setup
+
+Khi bạn gọi một composable có dùng lifecycle hook (`onMounted`, `onUnmounted`) hoặc watcher (`watch`, `watchEffect`), Vue cần biết **component nào đang chạy** để gắn các hook và cleanup đó vào đúng component đó. Vue theo dõi thông tin này thông qua một biến ngữ cảnh nội bộ tồn tại trong lúc hàm `setup()` (hoặc `<script setup>`) đang chạy **đồng bộ**.
+
+Vì vậy, hãy ghi nhớ quy tắc gọi hợp lệ:
+
+- **Luôn gọi composable ở cấp cao nhất và đồng bộ** bên trong `<script setup>` hoặc `setup()`.
+- Riêng trong `<script setup>`, trình biên dịch Vue tự động khôi phục ngữ cảnh component sau lệnh `await` ở cấp cao nhất (dùng kèm `<Suspense>`). Tuy nhiên, bên trong một hàm `async` thông thường (như `async function handleSubmit()`), bên trong `setTimeout`, hay bên trong sự kiện `@click`, ngữ cảnh component đã không còn nữa — gọi composable ở đó sẽ làm lifecycle hook không gắn được và watcher không tự dừng.
+
+Nếu bạn chỉ muốn kích hoạt logic khi người dùng bấm nút, đừng gọi `useIdleTimer()` bên trong hàm `@click`. Hãy gọi `useIdleTimer()` đồng bộ ngay ở đầu `<script setup>` (có thể ở trạng thái tạm dừng), rồi gọi `resume()` hoặc `reset()` trong hàm `@click`.
+
+### Dọn dẹp tài nguyên với onScopeDispose và onCleanup
+
+Nhiều bài hướng dẫn cũ dùng `onMounted` và `onUnmounted` cho mọi thứ trong composable. Cách đó chạy ổn nếu composable chỉ bao giờ được gọi trực tiếp trong một component. Nhưng điều gì xảy ra nếu sau này bạn gọi composable đó bên trong một **Pinia setup store** hoặc một **`effectScope()`** (phạm vi gom nhóm các hiệu ứng reactive độc lập với component)?
+
+Khi không có component instance đang hoạt động, `onUnmounted()` sẽ in cảnh báo ở chế độ dev và **hàm dọn dẹp sẽ không bao giờ chạy**.
+
+Vue 3.2+ cung cấp **`onScopeDispose()`** (kết hợp kiểm tra **`getCurrentScope()`**):
+
+- Mọi component Vue khi khởi tạo đều tự tạo một **effect scope** và tự hủy scope đó khi component unmount.
+- Nhờ vậy, callback đăng ký bằng `onScopeDispose()` vừa tự chạy khi component unmount, vừa tự chạy khi bạn gọi `scope.stop()` trong `effectScope()` hoặc khi store bị hủy.
+- Với tài nguyên gắn theo một nguồn reactive thay đổi được (như `useEventListener` theo dõi một template ref có thể đổi qua `v-if`), đăng ký dọn dẹp bằng tham số **`onCleanup`** của `watch()` còn tiện hơn nữa: Vue tự gỡ listener khỏi phần tử cũ mỗi khi target đổi **và** tự gỡ lần cuối khi scope bị hủy.
+
+Sơ đồ luồng dưới đây so sánh điều gì xảy ra khi component unmount giữa hai cách làm: gắn cleanup đúng vào effect scope và tạo tài nguyên mồ côi ngoài scope. Bạn có thể chuyển qua lại hai kịch bản để đối chiếu từng bước:
+
+```d2 mode=flow layout=dagre title="So sánh vòng đời tài nguyên của composable khi component unmount"
+# @flow
+# scenarios:
+#   - id: scoped-cleanup
+#     label: Gọi đồng bộ & cleanup theo scope
+#     steps:
+#       - edge: "(component -> composable)[0]"
+#         description: Component gọi useIdleTimer() đồng bộ trong <script setup>.
+#       - edge: "(composable -> scope)[0]"
+#         description: watch() và onScopeDispose() tự gắn hàm dọn vào Effect Scope của component.
+#       - edge: "(composable -> resources)[0]"
+#         description: Đăng ký event listener trên window và mở setInterval đếm ngược.
+#       - edge: "(component -> scope)[0]"
+#         description: Người dùng chuyển trang -> component unmount, Vue hủy Effect Scope.
+#       - edge: "(scope -> resources)[0]"
+#         description: Scope gọi onCleanup và onScopeDispose -> removeEventListener() và clearInterval(), không rò rỉ.
+#   - id: leaked-resource
+#     label: Gọi ngoài scope / quên cleanup (Memory leak)
+#     steps:
+#       - edge: "(component -> composable)[0]"
+#         description: Component gọi nhầm composable trong setTimeout hoặc bỏ quên onScopeDispose().
+#       - edge: "(composable -> resources)[0]"
+#         description: Listener và setInterval vẫn được trình duyệt tạo ra như bình thường.
+#       - edge: "(component -> scope)[0]"
+#         description: Component unmount, Vue hủy Effect Scope nhưng tài nguyên không hề nằm trong scope.
+#       - edge: "(resources -> leak)[0]"
+#         description: Listener và timer mồ côi tiếp tục chạy ngầm, giữ tham chiếu state cũ và gây rò rỉ bộ nhớ.
+# @endflow
+direction: right
+
+component: "Component\n(<script setup>)"
+composable: "Composable\n(useIdleTimer)"
+scope: "Effect Scope\n(vòng đời Vue)"
+resources: "Tài nguyên trình duyệt\n(Listener + setInterval)"
+leak: "Rò rỉ bộ nhớ\n(Chạy ngầm sau unmount)"
+
+component -> composable: "Khởi tạo composable"
+composable -> scope: "Đăng ký onScopeDispose / onCleanup"
+composable -> resources: "Mở listener & timer"
+component -> scope: "Unmount -> dispose scope"
+scope -> resources: "Gỡ listener & clearInterval()"
+resources -> leak: "Tiếp tục bắn callback mồ côi"
+```
+
+Nói ngắn gọn: dùng **`onScopeDispose()`** (bọc trong `if (getCurrentScope())`) cho timer hoặc kết nối bạn tự tạo, dùng **`watch(..., onCleanup)`** cho side effect phụ thuộc vào nguồn reactive như `target`, và chỉ dùng **`onMounted()`** khi bạn thực sự cần chờ DOM vẽ xong lần đầu trên trình duyệt.
+
+### An toàn khi chạy trong môi trường SSR
+
+Nếu ứng dụng của bạn dùng **SSR** (Server-Side Rendering — render HTML ban đầu trên máy chủ Node.js, ví dụ với Nuxt), code trong `<script setup>` sẽ chạy **một lần trên server** và **một lần nữa trên trình duyệt**. Trên server không có `window`, `document` hay `navigator`, và cũng không có quá trình unmount như trên trình duyệt — nên mọi `setInterval` mở trên server đều sẽ chạy mãi và làm rò rỉ bộ nhớ server.
+
+Để composable an toàn cả SPA lẫn SSR, bạn chỉ cần hai thói quen phòng thủ rất gọn:
+
+1. **Thoát sớm trước khi chạm API trình duyệt:** kiểm tra `if (typeof window === 'undefined') return` trước khi gọi `window.addEventListener` hay `window.setInterval`.
+2. **Giữ giá trị state khởi tạo giống nhau giữa server và lần render đầu trên client:** ví dụ `remainingMs` khởi tạo ngay bằng `normalizeTimeout(toValue(timeoutMs))` ở cả hai phía, còn đồng hồ chỉ bắt đầu đếm từ giây tiếp theo trên trình duyệt. Nhờ vậy HTML trả về từ server khớp hoàn toàn với lần render đầu trên trình duyệt, tránh lỗi lệch **hydration** (quá trình Vue gắn hành vi tương tác vào HTML sẵn có).
+
+## Ví dụ chính xây dựng bộ đếm hết phiên với useEventListener và useIdleTimer
+
+Bây giờ hãy ghép toàn bộ nguyên tắc vừa học thành một ví dụ hoàn chỉnh có thể dán thẳng vào dự án Vue 3 (hoặc [Vue SFC Playground](https://play.vuejs.org/) để chạy thử). Ví dụ gồm đúng ba file theo thứ tự từ tầng thấp lên tầng giao diện:
+
+1. `src/composables/useEventListener.js` — composable cấp thấp gắn/gỡ sự kiện tự động.
+2. `src/composables/useIdleTimer.js` — composable chính theo dõi không tương tác và đếm ngược.
+3. `src/components/SessionGuard.vue` — component giao diện tiêu thụ `useIdleTimer`.
+
+### Bước 1 viết composable cấp thấp useEventListener
+
+Thay vì viết lặp `addEventListener` và `removeEventListener` ở mọi nơi, bạn tách riêng `useEventListener`. Hàm này nhận `target` ở cả ba dạng (đối tượng tĩnh, `ref`, hoặc hàm getter như `() => window`), tự xử lý SSR và tự gỡ sự kiện khi `target` thay đổi hoặc component unmount.
+
+```js
+// src/composables/useEventListener.js
+import { toValue, watch } from 'vue'
+
+export function useEventListener(target, event, handler, options) {
+  // Trên server (SSR) không có DOM event; thoát sớm trước khi đọc target
+  if (typeof window === 'undefined') return () => {}
+
+  const stop = watch(
+    () => toValue(target),
+    (el, _prevEl, onCleanup) => {
+      if (!el) return
+
+      el.addEventListener(event, handler, options)
+
+      // Tự gỡ khỏi phần tử cũ khi target đổi (vd v-if) hoặc khi scope bị hủy
+      onCleanup(() => {
+        el.removeEventListener(event, handler, options)
+      })
+    },
+    { immediate: true, flush: 'post' }
+  )
+
+  return stop
+}
+```
+
+Để ý vì sao `useEventListener` dùng `watch(..., { immediate: true, flush: 'post' })` thay vì `onMounted` + `onUnmounted`:
+
+- Nếu `target` là `() => window`, lần chạy ngay lập tức (`immediate: true`) gắn listener trên `window` luôn trên trình duyệt.
+- Nếu `target` là một template ref `const panelEl = ref(null)` nằm trong khối `v-if`, lần đầu `el` là `null` nên watcher bỏ qua an toàn; ngay khi khối `v-if` hiện lên và DOM vẽ xong (`flush: 'post'`), watcher tự gắn listener, và khi `v-if` ẩn đi, `onCleanup` tự gỡ listener mà không cần viết thêm dòng code nào.
+- Hơn nữa, hàm `stop` trả về cho phép người gọi chủ động hủy sớm bất cứ lúc nào.
+
+### Bước 2 ghép useIdleTimer với đầu vào linh hoạt và cleanup trọn vẹn
+
+Tiếp theo, hãy xây dựng `useIdleTimer` bằng cách tái sử dụng `useEventListener`. Lưu ý cách đồng hồ tính thời gian còn lại bằng `deadline - Date.now()` thay vì trừ `1` mỗi lần `setInterval` nổ — nhờ vậy dù trình duyệt giảm tần suất timer khi tab chạy nền, thời gian đếm ngược vẫn chính xác khi người dùng quay lại tab.
+
+```js
+// src/composables/useIdleTimer.js
+import {
+  computed,
+  getCurrentScope,
+  onScopeDispose,
+  readonly,
+  ref,
+  toValue,
+  watch,
+} from 'vue'
+import { useEventListener } from './useEventListener'
+
+const DEFAULT_EVENTS = ['pointerdown', 'keydown', 'scroll', 'touchstart']
+const MIN_TIMEOUT_MS = 1000
+const MAX_TIMEOUT_MS = 3_600_000 // 1 giờ
+
+function normalizeTimeout(rawValue) {
+  const num = Number(rawValue)
+  if (!Number.isFinite(num)) return 15_000
+  return Math.min(Math.max(Math.round(num), MIN_TIMEOUT_MS), MAX_TIMEOUT_MS)
+}
+
+export function useIdleTimer(timeoutMs = 15_000, options = {}) {
+  const {
+    events = DEFAULT_EVENTS,
+    tickMs = 1000,
+    onIdle,
+  } = options
+
+  const safeTickMs = Math.max(250, Math.min(Number(tickMs) || 1000, 60_000))
+
+  // State cô lập cho riêng lần gọi này
+  const isIdle = ref(false)
+  const isPaused = ref(false)
+  const remainingMs = ref(normalizeTimeout(toValue(timeoutMs)))
+
+  let deadline = 0
+  let intervalId = null
+
+  function clearTicker() {
+    if (intervalId !== null) {
+      clearInterval(intervalId)
+      intervalId = null
+    }
+  }
+
+  function startTicker(durationMs) {
+    clearTicker()
+    if (typeof window === 'undefined') return
+
+    deadline = Date.now() + durationMs
+    remainingMs.value = durationMs
+
+    intervalId = window.setInterval(() => {
+      const left = Math.max(0, deadline - Date.now())
+      remainingMs.value = left
+
+      if (left === 0) {
+        clearTicker()
+        if (!isIdle.value) {
+          isIdle.value = true
+          onIdle?.()
+        }
+      }
+    }, safeTickMs)
+  }
+
+  function reset() {
+    isIdle.value = false
+    const total = normalizeTimeout(toValue(timeoutMs))
+    if (isPaused.value) {
+      remainingMs.value = total
+      return
+    }
+    startTicker(total)
+  }
+
+  function pause() {
+    if (isPaused.value || isIdle.value) return
+    isPaused.value = true
+    remainingMs.value = Math.max(0, deadline - Date.now())
+    clearTicker()
+  }
+
+  function resume() {
+    if (!isPaused.value || isIdle.value) return
+    isPaused.value = false
+    const left = remainingMs.value > 0
+      ? remainingMs.value
+      : normalizeTimeout(toValue(timeoutMs))
+    startTicker(left)
+  }
+
+  // Khi đã khóa phiên (isIdle = true), tránh tự mở khóa chỉ vì chạm chuột vô tình
+  function handleActivity() {
+    if (isPaused.value || isIdle.value) return
+    reset()
+  }
+
+  // Ghép composable cấp thấp: mỗi sự kiện trả về một hàm stop riêng
+  const stopListeners = events.map((eventName) =>
+    useEventListener(() => window, eventName, handleActivity, { passive: true })
+  )
+
+  // Theo dõi đầu vào timeoutMs: đổi ref hoặc getter sẽ khởi động lại đồng hồ ngay
+  const stopTimeoutWatch = watch(
+    () => normalizeTimeout(toValue(timeoutMs)),
+    (nextTimeout) => {
+      isIdle.value = false
+      if (isPaused.value) {
+        remainingMs.value = nextTimeout
+      } else {
+        startTicker(nextTimeout)
+      }
+    },
+    { immediate: true }
+  )
+
+  function stop() {
+    clearTicker()
+    stopTimeoutWatch()
+    for (const unlisten of stopListeners) {
+      unlisten()
+    }
+  }
+
+  // Dọn trọn vẹn cả khi component unmount lẫn khi effectScope bị dispose
+  if (getCurrentScope()) {
+    onScopeDispose(stop)
+  }
+
+  const remainingSeconds = computed(() => Math.ceil(remainingMs.value / 1000))
+
+  return {
+    isIdle: readonly(isIdle),
+    isPaused: readonly(isPaused),
+    remainingSeconds,
+    reset,
+    pause,
+    resume,
+    stop,
+  }
+}
+```
+
+Có ba chi tiết thiết kế nhỏ nhưng rất đáng chú ý trong `useIdleTimer`:
+
+- **Chính sách khóa phiên phòng thủ:** trong `handleActivity()`, khi `isIdle.value` đã chuyển sang `true`, cử động chuột hoặc nhấn phím bình thường sẽ *không* tự mở lại phiên. Người dùng phải bấm hành động xác nhận tường minh (gọi `reset()`).
+- **Truyền `() => window` cho `useEventListener`:** vì `useEventListener` kiểm tra `typeof window === 'undefined'` trước khi gọi `toValue(target)`, cách viết bằng getter này hoàn toàn không ném `ReferenceError` khi chạy trên server.
+- **Một hàm `stop()` gom đủ mọi nguồn cleanup:** vừa `clearTicker()`, vừa dừng `stopTimeoutWatch()`, vừa gọi toàn bộ hàm hủy của `stopListeners`. Khi gắn `stop` vào `onScopeDispose(stop)`, bạn chỉ có một đường dọn dẹp duy nhất nên không bao giờ bỏ sót tài nguyên.
+
+### Bước 3 tiêu thụ trong component SessionGuard
+
+Giờ hãy xem component `<script setup>` trông gọn gàng tới mức nào khi toàn bộ phần quản lý timer, listener và cleanup đã được nhấc sang `useIdleTimer`:
+
+```vue
+<!-- src/components/SessionGuard.vue -->
+<script setup>
+import { ref } from 'vue'
+import { useIdleTimer } from '../composables/useIdleTimer'
+
+const timeoutMs = ref(10_000)
+const idleCount = ref(0)
+
+// Truyền ref timeoutMs trực tiếp: đổi dropdown sẽ tự cập nhật đồng hồ
+const { isIdle, isPaused, remainingSeconds, reset, pause, resume } = useIdleTimer(
+  timeoutMs,
+  {
+    onIdle() {
+      idleCount.value += 1
+    },
+  }
+)
+</script>
+
+<template>
+  <section class="session-guard">
+    <label>
+      Thời gian chờ khóa phiên:
+      <select v-model.number="timeoutMs">
+        <option :value="5000">5 giây (thử nhanh)</option>
+        <option :value="10000">10 giây</option>
+        <option :value="30000">30 giây</option>
+      </select>
+    </label>
+
+    <div v-if="isIdle" role="alert" class="idle-banner">
+      <p>Phiên làm việc đã tạm khóa do không có tương tác.</p>
+      <button type="button" @click="reset">Tiếp tục phiên</button>
+    </div>
+
+    <div v-else class="status-panel">
+      <p>
+        Trạng thái:
+        <strong>{{ isPaused ? 'Đang tạm dừng' : 'Đang hoạt động' }}</strong>
+        — Tự khóa sau <strong>{{ remainingSeconds }} giây</strong>
+      </p>
+
+      <div class="actions">
+        <!-- @pointerdown.stop để bấm nút Tạm dừng không kích hoạt lại bộ đếm ngay trước click -->
+        <button
+          v-if="!isPaused"
+          type="button"
+          @pointerdown.stop
+          @click="pause"
+        >
+          Tạm dừng
+        </button>
+        <button v-else type="button" @click="resume">
+          Tiếp tục đếm
+        </button>
+        <button type="button" @click="reset">Đặt lại</button>
+      </div>
+    </div>
+
+    <p>Số lần hết phiên trong lượt này: {{ idleCount }}</p>
+  </section>
+</template>
+```
+
+Hãy thử kiểm tra bằng mắt: trong `SessionGuard.vue` không còn một dòng `setInterval`, `addEventListener`, `clearInterval` hay `onUnmounted` nào. Nếu một màn hình khác (`CheckoutPage.vue`) cũng cần khóa giỏ hàng sau 60 giây không tương tác, nó chỉ cần một dòng `useIdleTimer(60_000, { onIdle: lockCheckout })` — hoàn toàn độc lập với đồng hồ của `SessionGuard.vue`.
+
+## Cô lập state theo từng lần gọi và ranh giới chia sẻ state
+
+Một câu hỏi rất thường gặp sau khi viết vài composable đầu tiên là: *Nếu hai component cùng gọi `useIdleTimer()`, chúng có dùng chung state không?*
+
+Câu trả lời phụ thuộc hoàn toàn vào **vị trí bạn khai báo `ref()`**:
+
+- **Khai báo `ref()` bên trong thân hàm composable (mặc định nên dùng):** mỗi lần gọi `useIdleTimer()` tạo ra một bộ `isIdle`, `isPaused`, `remainingMs` hoàn toàn mới. Hai component chạy độc lập, không đè dữ liệu lên nhau.
+- **Khai báo `ref()` ở ngoài hàm (module scope):** mọi component gọi composable đó sẽ trỏ chung tới cùng một `ref` duy nhất trong toàn bộ module.
+
+```js
+import { ref } from 'vue'
+
+// CỤC BỘ (mặc định): mỗi component gọi useCounter() có count riêng
+export function useCounter() {
+  const count = ref(0)
+  return { count }
+}
+
+// MODULE SCOPE: mọi component trong SPA dùng chung một sharedCount
+const sharedCount = ref(0)
+export function useSharedCounter() {
+  return { sharedCount }
+}
+```
+
+Đưa `ref()` ra module scope nhìn có vẻ tiện cho việc chia sẻ state nhanh, nhưng có một giới hạn bảo mật và kiến trúc cực kỳ quan trọng bạn phải nắm rõ trước khi dùng:
+
+<Callout type="warn" title="Không đặt state theo người dùng ở module scope trong ứng dụng SSR">
+  Trong ứng dụng **SSR** (như Nuxt), tiến trình Node.js giữ nguyên bộ nhớ module xuyên suốt hàng nghìn HTTP request đồng thời. Nếu bạn lưu thông tin gắn với từng người dùng (hồ sơ đăng nhập, giỏ hàng, trạng thái phiên, thông báo cá nhân) trong một biến `ref()` ở module scope, request của người dùng B có thể đọc nhầm dữ liệu mà request của người dùng A vừa ghi vào — lỗi này gọi là **cross-request state pollution** (nhiễm chéo state giữa các request).
+
+  Cách phòng thủ chuẩn là luôn giữ state theo người dùng **bên trong thân hàm composable** (gắn theo component), hoặc đưa sang **Pinia** — thư viện tạo instance store riêng biệt cho mỗi request SSR.
+</Callout>
+
+Bảng dưới đây chốt lại ranh giới chọn nơi đặt state để bạn không bị lạm dụng composable làm kho state toàn cục:
+
+| Nhu cầu | Cách chọn phù hợp | Lý do |
+| --- | --- | --- |
+| Logic có state độc lập cho từng component (đếm ngược, mở/đóng dropdown, theo dõi kích thước phần tử) | **Composable với state khai báo trong hàm** | Tự cô lập, tự cleanup theo vòng đời từng component, an toàn SSR |
+| Trạng thái chia sẻ rất nhỏ trong SPA thuần (không SSR, không cần DevTools theo dõi action) | Composable với state module scope (chỉ dùng cho dữ liệu UI nhẹ) | Gọn, không cần cài thêm thư viện — nhưng tuyệt đối tránh nếu dự án có thể lên SSR |
+| State dùng chung nhiều màn hình (phiên đăng nhập, giỏ hàng, quyền truy cập, cache dữ liệu) | **Pinia store** | Cô lập an toàn theo từng request SSR, tích hợp Vue DevTools và tổ chức action rõ ràng |
+
+Nếu bạn cần chia sẻ state xuyên suốt ứng dụng với SSR an toàn và có DevTools theo dõi, hãy chuyển sang bài [Quản lý trạng thái với Pinia](/docs/routing-va-trang-thai/pinia) thay vì nhồi thêm biến module scope vào composable.
+
+## Lỗi hay gặp và cách sửa
+
+### Trả về reactive rồi destructure ở component
+
+Đây là lỗi phổ biến nhất khiến giao diện đứng yên dù giá trị bên trong composable vẫn đổi đều:
+
+```js
+// SAI: trả về reactive() -> component destructure sẽ cắt đứt reactivity
+export function useToggleBad(initial = false) {
+  const state = reactive({ active: initial })
+  const toggle = () => { state.active = !state.active }
+  return state // Khi component viết const { active } = useToggleBad(), active là boolean tĩnh!
+}
+
+// ĐÚNG: trả về plain object chứa ref (bọc readonly nếu không muốn gán ngoài)
+export function useToggle(initial = false) {
+  const active = ref(initial)
+  const toggle = () => { active.value = !active.value }
+  return {
+    active: readonly(active),
+    toggle,
+  }
+}
+```
+
+### Chỉ đọc giá trị tĩnh đầu vào mà không dùng toValue
+
+Khi bạn đọc `timeoutMs` một lần duy nhất lúc khởi tạo, composable sẽ trở nên "điếc" trước mọi thay đổi reactive từ phía component:
+
+```js
+// SAI: nếu component truyền ref(10000) hoặc () => props.timeoutMs,
+// code này sẽ tính ra NaN hoặc không phản ứng khi giá trị đổi
+export function useBadTimer(timeoutMs) {
+  const remaining = ref(timeoutMs)
+  return { remaining }
+}
+
+// ĐÚNG: chuẩn hóa qua toValue() bên trong watch / computed
+export function useGoodTimer(timeoutMs) {
+  const remaining = ref(0)
+  watch(
+    () => toValue(timeoutMs),
+    (nextMs) => {
+      remaining.value = Number(nextMs) || 0
+    },
+    { immediate: true }
+  )
+  return { remaining: readonly(remaining) }
+}
+```
+
+### Gọi composable trong event handler hoặc callback bất đồng bộ
+
+Composable có đăng ký `onScopeDispose`, `onMounted` hoặc `watch` chỉ gắn được vào vòng đời component khi gọi đồng bộ trong `setup()` / `<script setup>`:
+
+```vue
+<script setup>
+import { useIdleTimer } from '../composables/useIdleTimer'
+
+// SAI: gọi trong click handler -> không còn active component instance / effect scope
+// -> onScopeDispose không chạy khi unmount, gây rò rỉ listener & timer!
+function startLater() {
+  useIdleTimer(10_000)
+}
+</script>
+```
+
+Cách sửa luôn rất đơn giản: **gọi composable đồng bộ ngay ở cấp cao nhất của `<script setup>`**, rồi dùng phương thức điều khiển (`pause()`, `resume()`, `reset()`) hoặc một biến `ref` điều kiện (`enabled`) để bật/tắt hành vi khi người dùng bấm nút.
+
+### Quên dọn timer hoặc listener khi unmount
+
+Một composable tạo `setInterval` hoặc `window.addEventListener` mà không đăng ký cleanup sẽ để lại tiến trình chạy ngầm mỗi lần người dùng mở rồi đóng component. Nếu người dùng chuyển qua lại giữa hai tab 10 lần, trình duyệt sẽ gánh cùng lúc 10 vòng `setInterval` và 10 bản sao listener chạy song song.
+
+Luôn đối xứng hóa mọi thao tác cấp phát tài nguyên ngay tại chỗ bạn tạo nó:
+
+- Có `addEventListener` -> phải có `removeEventListener` trong `onCleanup` hoặc `onScopeDispose`.
+- Có `setInterval` / `setTimeout` -> phải có `clearInterval` / `clearTimeout` trong `onScopeDispose`.
+- Có `ResizeObserver` / `IntersectionObserver` -> phải gọi `observer.disconnect()` trong `onScopeDispose`.
+
+### Đặt state theo người dùng ở module scope trong ứng dụng SSR
+
+```js
+// NGUY HIỂM TRONG SSR: biến module scope dùng chung cho MỌI HTTP request trên server
+const currentUser = ref(null)
+
+export function useCurrentUser() {
+  return { currentUser }
+}
+```
+
+Trong môi trường SSR, một request đến sau sẽ ghi đè `currentUser.value` của request trước đang render dở. Với dữ liệu riêng theo component, đưa `const currentUser = ref(null)` vào **bên trong** hàm composable; với dữ liệu dùng chung toàn phiên đăng nhập, dùng **Pinia** (hoặc `provide`/`inject` gắn vào từng app instance tạo mới theo mỗi request).
+
+## Bài tập ngắn
+
+Hãy tự viết composable **`useOnlineStatus(options)`** để theo dõi trạng thái kết nối mạng của trình duyệt (bạn có thể thử nhanh trên [Vue SFC Playground](https://play.vuejs.org/) bằng cách mở DevTools -> tab Network -> chuyển qua lại giữa chế độ `Online` và `Offline`) trước khi mở phần gợi ý.
+
+Yêu cầu cho `useOnlineStatus(options = {})`:
+
+1. **Tái sử dụng `useEventListener`** ở bài này để lắng nghe hai sự kiện `'online'` và `'offline'` trên `window`, đảm bảo tự gỡ listener khi component unmount hoặc khi gọi hàm `stop()` trả về.
+2. **An toàn SSR:** không truy cập trực tiếp `window` hay `navigator` khi `typeof window === 'undefined'` (mặc định `isOnline` khởi tạo là `true` trên server để khớp trạng thái phổ biến khi hydrate).
+3. **Đầu vào linh hoạt với `toValue()`:** hỗ trợ tùy chọn `prefix` trong `options` (có thể là chuỗi tĩnh, `ref`, hoặc getter, mặc định `'Mạng'`) để tính ra `statusText` (`computed`) có dạng `'Mạng: Trực tuyến'` hoặc `'Mạng: Ngoại tuyến'`, tự cập nhật khi `prefix` đổi.
+4. **Đầu ra rõ ràng và an toàn:** cô lập state cho từng lần gọi, trả về plain object gồm `isOnline` (bọc `readonly`), `offlineCount` (bọc `readonly`, tăng thêm `1` mỗi lần chuyển sang ngoại tuyến), `statusText` và hàm `stop()`.
+
+<Accordions type="single">
+<Accordion title="Xem lời giải gợi ý cho useOnlineStatus">
+
+```js
+// src/composables/useOnlineStatus.js
+import { computed, readonly, ref, toValue } from 'vue'
+import { useEventListener } from './useEventListener'
+
+export function useOnlineStatus(options = {}) {
+  const { prefix = 'Mạng', onChange } = options
+
+  // An toàn SSR: chỉ đọc navigator.onLine khi đang chạy trên trình duyệt
+  const initialOnline =
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+
+  const isOnline = ref(initialOnline)
+  const offlineCount = ref(0)
+
+  function handleOnline() {
+    isOnline.value = true
+    onChange?.(true)
+  }
+
+  function handleOffline() {
+    isOnline.value = false
+    offlineCount.value += 1
+    onChange?.(false)
+  }
+
+  const stopOnline = useEventListener(() => window, 'online', handleOnline)
+  const stopOffline = useEventListener(() => window, 'offline', handleOffline)
+
+  function stop() {
+    stopOnline()
+    stopOffline()
+  }
+
+  // Dùng toValue() để prefix hoạt động với cả string tĩnh, ref và getter
+  const statusText = computed(() => {
+    const label = String(toValue(prefix) ?? 'Mạng').trim() || 'Mạng'
+    return `${label}: ${isOnline.value ? 'Trực tuyến' : 'Ngoại tuyến'}`
+  })
+
+  return {
+    isOnline: readonly(isOnline),
+    offlineCount: readonly(offlineCount),
+    statusText,
+    stop,
+  }
+}
+```
+
+Cách tiêu thụ trong `<script setup>`:
+
+```vue
+<script setup>
+import { ref } from 'vue'
+import { useOnlineStatus } from '../composables/useOnlineStatus'
+
+const label = ref('Kết nối')
+const { isOnline, offlineCount, statusText } = useOnlineStatus({
+  prefix: label,
+})
+</script>
+
+<template>
+  <p :data-online="isOnline">{{ statusText }} (Mất mạng: {{ offlineCount }} lần)</p>
+</template>
+```
+
+Điểm cần kiểm tra lại trong lời giải của bạn:
+
+- `useEventListener` tự gắn vào effect scope của component nên bạn không cần viết thêm `onUnmounted`, nhưng vẫn nên trả về hàm `stop()` gộp cả `stopOnline()` và `stopOffline()` để người dùng có thể chủ động dừng sớm.
+- Nếu truyền `prefix` là một `ref` và đổi `label.value = 'Trạng thái'`, `statusText` lập tức cập nhật thành `'Trạng thái: Trực tuyến'` nhờ `toValue(prefix)` chạy bên trong `computed()`.
+
+</Accordion>
+</Accordions>
+
+## Nguồn chính thức
+
+Toàn bộ quy ước đặt tên, thiết kế đầu vào/đầu ra, giới hạn ngữ cảnh gọi, cơ chế effect scope và lưu ý SSR trong bài được đối chiếu từ tài liệu chính thức của Vue 3:
+
+- [Composables — Vue.js Guide](https://vuejs.org/guide/reusability/composables.html): hướng dẫn chính thức về cách viết, ghép nối, quy ước đầu vào (`toValue`), giá trị trả về, giới hạn vị trí gọi và so sánh với các mẫu tái sử dụng khác.
+- [Reactivity API: Utilities — Vue.js API](https://vuejs.org/api/reactivity-utilities.html#tovalue): đặc tả chính thức của `toValue()` (Vue 3.3+) và `unref()`.
+- [Reactivity API: Advanced — Vue.js API](https://vuejs.org/api/reactivity-advanced.html#onscopedispose): đặc tả `effectScope()`, `getCurrentScope()` và `onScopeDispose()` (Vue 3.2+) dùng cho cleanup độc lập với component instance.
+- [State Management — Vue.js Guide](https://vuejs.org/guide/scaling-up/state-management.html): phân tích ranh giới giữa composable state, rủi ro cross-request state pollution trong SSR và thời điểm nên chuyển sang Pinia.
+
+## Bước tiếp theo
+
+Khi đã tách được logic có state gọn gàng bằng composables, bạn có thể tiếp tục với vòng đời DOM, quản lý state toàn ứng dụng hoặc cách viết unit test cho chính các composable vừa tạo:
+
+<Cards>
+  <Card
+    title="Lifecycle và template refs"
+    href="/docs/reactivity-va-composition-api/lifecycle-va-template-refs"
+    description="Hiểu rõ từng mốc vòng đời component và cách truyền template ref an toàn vào các composable như useEventListener."
+  />
+  <Card
+    title="watch và watchEffect"
+    href="/docs/reactivity-va-composition-api/watch-va-watcheffect"
+    description="Ôn lại cách hoạt động của onCleanup, onWatcherCleanup và flush timing dùng bên trong composable."
+  />
+  <Card
+    title="Quản lý trạng thái với Pinia"
+    href="/docs/routing-va-trang-thai/pinia"
+    description="Chuyển state dùng chung nhiều màn hình sang store an toàn cho SSR và có Vue DevTools hỗ trợ."
+  />
+  <Card
+    title="Vitest và Vue Test Utils"
+    href="/docs/typescript-va-kiem-thu/vitest-va-vue-test-utils"
+    description="Kiểm thử composable có lifecycle và timer tự động bằng Vitest và component bọc thử nghiệm."
+  />
+</Cards>

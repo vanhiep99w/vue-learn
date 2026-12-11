@@ -3,8 +3,1033 @@ title: "Component v-model"
 description: "Thiết kế liên kết hai chiều từ parent và triển khai hợp đồng đó với defineModel."
 ---
 
-Thiết kế liên kết hai chiều từ parent và triển khai hợp đồng đó với defineModel.
+import { Accordion, Accordions } from 'fumadocs-ui/components/accordion';
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
+import { TypeTable } from 'fumadocs-ui/components/type-table';
+
+Hình dung bạn đang xây dựng một màn hình tra cứu kho hàng có thanh bộ lọc riêng: ô tìm kiếm từ khóa, danh sách chọn danh mục và nút gạt "Chỉ hiện hàng còn trong kho". Nếu tách thanh bộ lọc đó thành component con chỉ bằng props và emits thông thường, bạn sẽ nhanh chóng phải viết lặp lại cùng một cặp `:keyword="keyword"` kèm `@update:keyword="keyword = $event"` cho từng ô nhập một. Code vừa dài vừa rời rạc, dù bản chất tất cả các ô này chỉ làm đúng một việc: đọc giá trị từ cha và báo giá trị mới lên cha khi người dùng thay đổi.
+
+Vue 3 cung cấp **component `v-model`** để rút gọn chính hợp đồng đọc – ghi lặp lại đó, và từ Vue 3.4 bổ sung compiler macro **`defineModel()`** giúp component con khai báo liên kết hai chiều chỉ trong một dòng code. Bài này đi trọn một ví dụ tra cứu kho hàng bằng `<script setup>` để bạn hiểu rõ cơ chế bên dưới của `v-model`, triển khai `defineModel()` đúng chuẩn, dùng nhiều `v-model` có tên, viết modifier tùy chỉnh và tránh những cái bẫy đồng bộ hay gặp trong dự án thực tế.
 
 <Callout type="info">
-  Đây là bài khung. Nội dung, ví dụ và bài thực hành sẽ được bổ sung ở lượt biên soạn chi tiết.
+  Toàn bộ ví dụ trong bài dùng Vue 3.4+ Composition API với `<script setup>`. Bạn nên nắm trước `v-model` trên thẻ HTML chuẩn ở [Sự kiện và v-model](../template-va-bieu-mau/su-kien-va-v-model.mdx) và luồng dữ liệu một chiều ở [Props và emits](./props-va-emits.mdx). Phần định kiểu TypeScript chuyên sâu với `vue-tsc` nằm ở bài [Vue và TypeScript](../typescript-va-kiem-thu/vue-va-typescript.mdx).
 </Callout>
+
+## Mục lục
+
+- [Hợp đồng v-model giữa parent và child](#hợp-đồng-v-model-giữa-parent-và-child)
+  - [Cơ chế bên dưới của component v-model](#cơ-chế-bên-dưới-của-component-v-model)
+  - [Bản đồ ví dụ chính tra cứu kho hàng](#bản-đồ-ví-dụ-chính-tra-cứu-kho-hàng)
+- [Triển khai v-model mặc định với defineModel](#triển-khai-v-model-mặc-định-với-definemodel)
+  - [Khai báo defineModel trong script setup](#khai-báo-definemodel-trong-script-setup)
+  - [Tùy chọn kiểu, ràng buộc và lưu ý với default](#tùy-chọn-kiểu-ràng-buộc-và-lưu-ý-với-default)
+- [Nhiều v-model có tên trên cùng một component](#nhiều-v-model-có-tên-trên-cùng-một-component)
+  - [Khai báo đối số cho v-model và quy tắc đặt tên](#khai-báo-đối-số-cho-v-model-và-quy-tắc-đặt-tên)
+  - [Tách nhiều v-model hay gom thành một object](#tách-nhiều-v-model-hay-gom-thành-một-object)
+- [Xử lý modifier cho component v-model](#xử-lý-modifier-cho-component-v-model)
+  - [Đọc modifiers và biến đổi giá trị với set và get](#đọc-modifiers-và-biến-đổi-giá-trị-với-set-và-get)
+  - [Modifier cho v-model có tên](#modifier-cho-v-model-có-tên)
+- [Khi nào nên dùng v-model và khi nào không](#khi-nào-nên-dùng-v-model-và-khi-nào-không)
+- [Ví dụ hoàn chỉnh bộ lọc kho hàng](#ví-dụ-hoàn-chỉnh-bộ-lọc-kho-hàng)
+- [Lỗi hay gặp và cách tránh](#lỗi-hay-gặp-và-cách-tránh)
+  - [Lệch giá trị giữa cha và con khi chỉ đặt default trong defineModel](#lệch-giá-trị-giữa-cha-và-con-khi-chỉ-đặt-default-trong-definemodel)
+  - [Sửa ngầm thuộc tính bên trong model dạng object hoặc mảng](#sửa-ngầm-thuộc-tính-bên-trong-model-dạng-object-hoặc-mảng)
+  - [Đặt trim trong set làm nuốt dấu cách khi người dùng đang gõ](#đặt-trim-trong-set-làm-nuốt-dấu-cách-khi-người-dùng-đang-gõ)
+  - [Dùng v-model thay cho luồng Lưu và Hủy ở biểu mẫu nhiều trường](#dùng-v-model-thay-cho-luồng-lưu-và-hủy-ở-biểu-mẫu-nhiều-trường)
+- [Bài tập ngắn](#bài-tập-ngắn)
+- [Nguồn chính thức](#nguồn-chính-thức)
+- [Bước tiếp theo](#bước-tiếp-theo)
+
+## Hợp đồng v-model giữa parent và child
+
+### Cơ chế bên dưới của component v-model
+
+Nhiều người mới dùng Vue hay có cảm giác `v-model` trên component là phép màu cho phép component con sửa thẳng biến của component cha. Thực tế hoàn toàn ngược lại: **component `v-model` không phá vỡ luồng dữ liệu một chiều**. Nó chỉ là cú pháp viết gọn cho một cặp prop và sự kiện emit có tên theo quy ước cố định.
+
+Khi bạn viết dòng này ở component cha:
+
+```vue
+<!-- InventoryPage.vue -->
+<SearchField v-model="keyword" />
+```
+
+Trình biên dịch Vue mở rộng nó thành cặp ràng buộc prop và lắng nghe sự kiện quen thuộc:
+
+```vue
+<!-- Mã tương đương sau khi trình biên dịch Vue mở rộng -->
+<SearchField
+  :model-value="keyword"
+  @update:model-value="(nextValue) => (keyword = nextValue)"
+/>
+```
+
+Để dễ nhớ, hãy hình dung bảng giá niêm yết ở kho hàng. Người quản lý kho (component cha) giữ cuốn sổ giá gốc. Nhân viên quầy (component con) có một màn hình phụ luôn hiển thị đúng con số trong sổ; khi khách yêu cầu lọc lại, nhân viên không tự lấy bút sửa sổ gốc mà bấm bộ đàm đọc giá trị mới (`update:modelValue`) về cho quản lý ghi sổ, rồi màn hình phụ tự cập nhật theo con số mới. Điểm phép so sánh dừng lại là trong Vue, `defineModel()` tự làm hết phần cầm bộ đàm và đồng bộ màn hình phụ cho bạn — bạn chỉ cần đọc và gán `model.value` như một `ref` bình thường.
+
+Sơ đồ luồng dưới đây minh họa hai chiều đồng bộ thực tế giữa `InventoryPage.vue` và `SearchField.vue`. Bạn có thể đổi giữa hai kịch bản để thấy rõ: dù người dùng gõ từ con hay cha bấm nút "Đặt lại", mọi thay đổi vẫn đi qua nguồn state duy nhất nằm ở component cha.
+
+```d2 mode=flow layout=dagre title="Cơ chế hai chiều của v-model và defineModel giữa cha và con"
+# @flow
+# scenarios:
+#   - id: child-input
+#     label: Người dùng gõ trong component con
+#     steps:
+#       - edge: "(user -> child)[0]"
+#         description: Người dùng gõ từ khóa mới vào thẻ input bên trong SearchField.vue.
+#       - edge: "(child -> parent)[0]"
+#         description: Gán model.value kích hoạt defineModel() chạy set() (nếu có) rồi phát emit('update:modelValue', nextValue) lên cha.
+#       - edge: "(parent -> state)[0]"
+#         description: Handler ngầm của v-model ở InventoryPage.vue gán giá trị mới vào ref keyword.
+#       - edge: "(state -> child)[0]"
+#         description: Vue truyền prop modelValue mới xuống SearchField.vue để giữ model.value đồng bộ.
+#       - edge: "(child -> user)[0]"
+#         description: Ô input và bộ đếm ký tự trên giao diện hiển thị giá trị đã chuẩn hóa.
+#   - id: parent-reset
+#     label: Component cha đặt lại bộ lọc
+#     steps:
+#       - edge: "(parent -> state)[0]"
+#         description: Người dùng bấm nút Đặt lại ở InventoryPage.vue, hàm resetFilters() gán keyword.value = ''.
+#       - edge: "(state -> child)[0]"
+#         description: State gốc đổi khiến Vue truyền prop modelValue = '' xuống SearchField.vue.
+#       - edge: "(child -> user)[0]"
+#         description: model.value trong SearchField.vue tự cập nhật và làm trống ô input ngay lập tức.
+# @endflow
+direction: right
+
+user: "Người dùng"
+child: "SearchField.vue\n(defineModel)"
+parent: "InventoryPage.vue\n(v-model ở cha)"
+state: "keyword ref\n(State gốc ở cha)" {shape: cylinder}
+
+user -> child: "1. Nhập liệu trên ô tìm kiếm"
+child -> parent: "2. emit('update:modelValue', next)"
+parent -> state: "3. Cập nhật keyword.value"
+state -> child: "4. Truyền prop modelValue mới"
+child -> user: "5. Hiển thị giá trị đồng bộ"
+```
+
+Nhờ giữ nguyên quy tắc cha sở hữu state, bạn luôn kiểm soát được nguồn dữ liệu ở một chỗ. Khi cha cần đặt lại bộ lọc, đồng bộ với query string trên URL hay đọc giá trị từ Pinia, component con lập tức phản ánh giá trị mới mà không cần thêm phương thức `reset()` thủ công.
+
+### Bản đồ ví dụ chính tra cứu kho hàng
+
+Xuyên suốt bài này, bạn sẽ xây dựng tính năng lọc sản phẩm cho trang **`InventoryPage.vue`** theo hai bước:
+
+1. Bắt đầu với **`SearchField.vue`** — một ô tìm kiếm gọn nhẹ dùng một `v-model` mặc định để hiểu trọn vòng đời của `defineModel()` và modifier.
+2. Mở rộng thành **`InventoryFilterBar.vue`** — thanh bộ lọc hoàn chỉnh với ba `v-model` có tên và modifier làm sạch đầu vào, ghép trực tiếp vào `InventoryPage.vue`.
+
+Hợp đồng hai chiều của `InventoryFilterBar.vue` được chốt rõ ngay từ đầu như bảng sau:
+
+<TypeTable
+  type={{
+    keyword: {
+      description: 'Từ khóa tìm theo tên sản phẩm. Hỗ trợ modifier .collapse (gom khoảng trắng thừa) và .trim (cắt đầu cuối khi rời ô nhập), đồng thời giới hạn tối đa 80 ký tự.',
+      type: 'string',
+      default: "''",
+    },
+    category: {
+      description: 'Danh mục đang chọn, xác thực theo allowlist cố định.',
+      type: "'all' | 'laptop' | 'audio' | 'accessory'",
+      default: "'all'",
+    },
+    onlyInStock: {
+      description: 'Cờ lọc chỉ giữ lại các mặt hàng còn tồn kho lớn hơn 0. Truyền ở template cha bằng v-model:only-in-stock.',
+      type: 'boolean',
+      default: 'false',
+    },
+  }}
+/>
+
+Bên cạnh ba `v-model` này, `InventoryFilterBar.vue` vẫn giữ nguyên cách truyền dữ liệu chỉ đọc thông thường bằng prop (ví dụ `totalMatched` để hiển thị số kết quả khớp). Tách rạch ròi như vậy giúp bạn thấy ngay dữ liệu nào cần đồng bộ hai chiều và dữ liệu nào chỉ cần đi một chiều xuống.
+
+## Triển khai v-model mặc định với defineModel
+
+### Khai báo defineModel trong script setup
+
+Từ **Vue 3.4 trở đi**, `defineModel()` là cách được khuyến nghị mặc định để triển khai `v-model` cho component con. Tương tự `defineProps` và `defineEmits`, `defineModel()` là một **compiler macro** (chỉ thị được trình biên dịch Vue SFC chuyển đổi lúc build): bạn không cần `import { defineModel } from 'vue'`, và phải gọi nó ở cấp cao nhất ngay bên trong `<script setup>`.
+
+Giá trị mà `defineModel()` trả về là một `Ref` đặc biệt đã nối sẵn với cha. Bạn có thể gắn thẳng nó vào `<input v-model="model">` trong `<template>`, đọc `model.value` trong `computed()`, hoặc gán `model.value = ''` trong hàm xóa nhanh mà không phải tự viết `emit('update:modelValue', '')`.
+
+```vue
+<!-- SearchField.vue -->
+<script setup>
+import { computed } from 'vue'
+
+defineProps({
+  placeholder: {
+    type: String,
+    default: 'Tìm theo tên sản phẩm...',
+  },
+})
+
+const model = defineModel({ type: String, default: '' })
+
+const charCount = computed(() => model.value.length)
+
+function clearKeyword() {
+  // Gán vào model.value sẽ tự phát emit('update:modelValue', '') lên cha
+  model.value = ''
+}
+</script>
+
+<template>
+  <div class="search-field">
+    <input
+      v-model="model"
+      type="search"
+      :placeholder="placeholder"
+      aria-label="Tìm kiếm sản phẩm"
+    />
+    <button
+      v-if="model"
+      type="button"
+      @click="clearKeyword"
+    >
+      Xóa
+    </button>
+    <small>{{ charCount }} ký tự</small>
+  </div>
+</template>
+```
+
+Ở component cha `InventoryPage.vue`, bạn chỉ cần gắn `v-model="keyword"` như gắn lên một thẻ `<input>` thông thường:
+
+```vue
+<!-- InventoryPage.vue (trích đoạn) -->
+<script setup>
+import { ref } from 'vue'
+import SearchField from './SearchField.vue'
+
+const keyword = ref('')
+</script>
+
+<template>
+  <SearchField v-model="keyword" placeholder="Nhập tên thiết bị..." />
+  <p>Đang lọc theo: {{ keyword || 'Tất cả' }}</p>
+</template>
+```
+
+Nếu bạn từng đọc mã nguồn viết trước Vue 3.4, bạn sẽ thấy người ta phải khai báo thủ công cả `modelValue` trong `defineProps` lẫn `update:modelValue` trong `defineEmits`. Hai tab dưới đây đặt hai cách cạnh nhau để bạn đối chiếu chính xác điều mà `defineModel()` đã rút gọn, kèm cú pháp TypeScript ngắn gọn khi dùng `<script setup lang="ts">`.
+
+<Tabs items={['defineModel() (Vue 3.4+, khuyến nghị)', 'Thủ công với props + emits (trước 3.4)', 'TypeScript (giới thiệu nhanh)']}>
+  <Tab value="defineModel() (Vue 3.4+, khuyến nghị)">
+```vue
+<script setup>
+const model = defineModel({ type: String, default: '' })
+</script>
+
+<template>
+  <input v-model="model" type="search" />
+</template>
+```
+  </Tab>
+  <Tab value="Thủ công với props + emits (trước 3.4)">
+```vue
+<script setup>
+import { computed } from 'vue'
+
+const props = defineProps({
+  modelValue: {
+    type: String,
+    default: '',
+  },
+})
+
+const emit = defineEmits(['update:modelValue'])
+
+// Writable computed giúp vẫn gắn được v-model trên thẻ input bên trong
+const model = computed({
+  get() {
+    return props.modelValue
+  },
+  set(nextValue) {
+    emit('update:modelValue', nextValue)
+  },
+})
+</script>
+
+<template>
+  <input v-model="model" type="search" />
+</template>
+```
+  </Tab>
+  <Tab value="TypeScript (giới thiệu nhanh)">
+```vue
+<script setup lang="ts">
+// Không có default: kiểu suy luận là ModelRef<string | undefined>
+// Có default hoặc required: true -> kiểu là ModelRef<string>
+const model = defineModel<string>({ default: '' })
+</script>
+
+<template>
+  <input v-model="model" type="search" />
+</template>
+```
+  </Tab>
+</Tabs>
+
+Mình khuyên dùng `defineModel()` làm mặc định cho mọi dự án chạy Vue 3.4 trở lên. Chỉ quay lại cách viết thủ công với `props` + `emits` khi bạn phải bảo trì dự án bị khóa ở Vue 3.3 trở xuống, hoặc khi component con cần một cơ chế phát sự kiện không theo mô hình gán giá trị trực tiếp.
+
+### Tùy chọn kiểu, ràng buộc và lưu ý với default
+
+Vì `defineModel()` thực chất khai báo một prop ở phía sau, bạn có thể truyền vào đúng các tùy chọn xác thực quen thuộc của `defineProps`: `type`, `required`, `default` và `validator`.
+
+Ví dụ với danh mục sản phẩm, ta chỉ cho phép đúng 4 giá trị nằm trong **allowlist** (danh sách giá trị được phép tường minh). Vue đưa `validator` ra phạm vi module, nên khai báo `ALLOWED_CATEGORIES` trong `<script>` thường để `validator` truy cập được.
+
+```vue
+<script>
+const ALLOWED_CATEGORIES = ['all', 'laptop', 'audio', 'accessory']
+</script>
+
+<script setup>
+const category = defineModel('category', {
+  type: String,
+  default: 'all',
+  validator(value) {
+    return ALLOWED_CATEGORIES.includes(value)
+  },
+})
+</script>
+```
+
+Cũng giống `defineProps`, hàm `validator` trong `defineModel()` **chỉ phát cảnh báo ở môi trường phát triển** và bị loại bỏ ở bản build production. Vì thế, nếu giá trị mô hình ảnh hưởng đến truy vấn hay hiển thị, hãy luôn kết hợp thêm một bước kiểm tra phòng thủ lúc chạy thực tế — chẳng hạn dùng `set()` để đưa giá trị lạ về `'all'` hoặc kiểm tra lại allowlist ở component cha trước khi lọc danh sách.
+
+Riêng với tùy chọn **`default`**, có một hành vi rất quan trọng mà tài liệu chính thức của Vue cảnh báo rõ:
+
+<Callout type="warn" title="Cảnh báo lệch đồng bộ khi dùng default trong defineModel">
+  Nếu component con khai báo `defineModel({ default: 'all' })` nhưng component cha lại khởi tạo `const category = ref()` (tức giá trị là `undefined`), thì ngay lúc vừa render hai bên sẽ **lệch nhau**: con hiển thị `'all'`, còn biến `category.value` ở cha vẫn là `undefined` cho đến khi người dùng thao tác để con phát sự kiện cập nhật.
+</Callout>
+
+Nói ngắn gọn: bất cứ khi nào component con đặt `default` trong `defineModel()`, **hãy luôn khởi tạo `ref()` ở component cha với một giá trị ban đầu khớp kiểu** (ví dụ `ref('all')`, `ref('')`, `ref(false)`) thay vì để `ref()` rỗng. Nếu giá trị đó bắt buộc cha phải cung cấp, dùng `{ required: true }` sẽ giúp bạn phát hiện thiếu sót ngay lúc phát triển.
+
+## Nhiều v-model có tên trên cùng một component
+
+### Khai báo đối số cho v-model và quy tắc đặt tên
+
+Một ô nhập đơn lẻ chỉ cần một `v-model` mặc định. Nhưng với thanh bộ lọc `InventoryFilterBar.vue`, component cần đồng bộ đồng thời ba giá trị: từ khóa `keyword`, danh mục `category` và cờ `onlyInStock`. Thay vì phải chọn một giá trị làm `v-model` rồi viết `props` + `emits` thủ công cho hai giá trị còn lại, Vue cho phép gắn **nhiều `v-model` có tên** lên cùng một thẻ component bằng cú pháp đối số `v-model:ten-model`.
+
+Ở component cha `InventoryPage.vue`, mỗi `v-model` có tên đứng rõ ràng như một thuộc tính độc lập:
+
+```vue
+<!-- InventoryPage.vue -->
+<template>
+  <InventoryFilterBar
+    v-model:keyword="keyword"
+    v-model:category="category"
+    v-model:only-in-stock="onlyInStock"
+    :total-matched="filteredProducts.length"
+  />
+</template>
+```
+
+Ở component con `InventoryFilterBar.vue`, bạn truyền tên model làm đối số chuỗi đầu tiên của `defineModel()`:
+
+```vue
+<!-- InventoryFilterBar.vue (trích đoạn) -->
+<script>
+const ALLOWED_CATEGORIES = ['all', 'laptop', 'audio', 'accessory']
+</script>
+
+<script setup>
+const keyword = defineModel('keyword', {
+  type: String,
+  default: '',
+})
+
+const category = defineModel('category', {
+  type: String,
+  default: 'all',
+  validator(value) {
+    return ALLOWED_CATEGORIES.includes(value)
+  },
+})
+
+const onlyInStock = defineModel('onlyInStock', {
+  type: Boolean,
+  default: false,
+})
+</script>
+```
+
+Quy tắc đặt tên giống hệt `props`: trong `<script setup>` của con, khai báo tên theo **`camelCase`** (`onlyInStock`), còn trong `<template>` của cha, viết theo **`kebab-case`** (`v-model:only-in-stock`). Vue tự động ánh xạ tên prop `only-in-stock` và sự kiện `update:only-in-stock` về đúng `defineModel('onlyInStock')`.
+
+Sơ đồ hai tab dưới đây đặt cạnh nhau hợp đồng biên dịch của `v-model` mặc định và nhiều `v-model` có tên để bạn dễ tra cứu tên prop, tên sự kiện và tên prop modifiers tương ứng (đặc biệt hữu ích khi kiểm tra trong Vue DevTools):
+
+```d2 mode=tabs title="So sánh hợp đồng prop và emit của v-model mặc định và có tên"
+direction: right
+
+parent: "Parent template\n<SearchField v-model.uppercase='sku' />"
+contract: "Hợp đồng biên dịch\nProp: modelValue\nEmit: update:modelValue\nModifiers: modelModifiers"
+child: "Child <script setup>\nconst [sku, mods] = defineModel()"
+
+parent -> contract: "Ràng buộc mặc định"
+contract -> child: "Ánh xạ tự động"
+
+scenarios: {
+  "Nhiều v-model có tên": {
+    parent: "Parent template\n<InventoryFilterBar\n  v-model:keyword.collapse='keyword'\n  v-model:category='category'\n  v-model:only-in-stock='onlyInStock' />"
+    contract: "3 hợp đồng tách biệt\n1. keyword / update:keyword / keywordModifiers\n2. category / update:category\n3. onlyInStock / update:onlyInStock"
+    child: "Child <script setup>\ndefineModel('keyword')\ndefineModel('category')\ndefineModel('onlyInStock')"
+
+    (parent -> contract)[0]: "Mỗi đối số tạo 1 cặp prop + emit"
+    (contract -> child)[0]: "camelCase <-> kebab-case"
+  }
+}
+```
+
+### Tách nhiều v-model hay gom thành một object
+
+Đến đây, có thể bạn sẽ đặt câu hỏi: *"Thay vì khai báo ba `v-model` rời, sao không gom tất cả vào một object `filters = ref({ keyword: '', category: 'all', onlyInStock: false })` rồi truyền một `v-model="filters"` duy nhất cho gọn?"*
+
+Trên bề mặt cách gom thành object nhìn ngắn hơn, nhưng nó kéo theo hai chi phí khá đau đầu. Thứ nhất, khi con gắn `<input v-model="filters.keyword">` vào thuộc tính bên trong object, JavaScript sửa trực tiếp vào object gốc của cha mà **không hề phát `update:modelValue`**, nên hàm `set()` của `defineModel()` và các listener `@update:model-value` ở cha đều bị bỏ qua. Thứ hai, bạn không thể gắn modifier hay `validator` riêng gọn gàng cho từng trường như `v-model:keyword.collapse`.
+
+Mình khuyên một ranh giới thực tế như sau:
+
+- Với **2 đến 4 giá trị độc lập** (như thanh bộ lọc, khoảng giá min/max, bộ chọn ngày bắt đầu/kết thúc): hãy **tách thành các `v-model` có tên**. Code rõ ràng, dễ kiểm tra từng trường và giữ trọn hợp đồng emit.
+- Với **biểu mẫu có nhiều trường gắn chặt nhau** (ví dụ hồ sơ 10 trường cần nút "Lưu" và "Hủy"): **đừng dùng `v-model` cho cả object đó**. Hãy truyền dữ liệu khởi tạo qua prop, sao chép ra bản nháp cục bộ ở con và chỉ `emit('submit', payload)` khi người dùng xác nhận.
+
+## Xử lý modifier cho component v-model
+
+### Đọc modifiers và biến đổi giá trị với set và get
+
+Ở bài [Sự kiện và v-model](../template-va-bieu-mau/su-kien-va-v-model.mdx), bạn đã quen với các modifier tích hợp sẵn của HTML như `.trim` hay `.number`. Tuy nhiên, khi bạn gắn modifier lên **component tùy chỉnh** (ví dụ `<SearchField v-model.uppercase="sku" />`), Vue không tự biến đổi giá trị cho bạn. Thay vào đó, Vue thu gom danh sách modifier mà cha yêu cầu thành một object dạng `{ uppercase: true }` và giao lại cho component con tự quyết định cách xử lý.
+
+Với `defineModel()`, bạn nhận cùng lúc cả `Ref` lẫn object `modifiers` bằng cú pháp phân rã mảng (array destructuring), rồi khai báo hàm **`set(value)`** để chuẩn hóa giá trị trước khi phát lên cha:
+
+```vue
+<!-- SkuField.vue: ví dụ minh họa set() với modifier tùy chỉnh -->
+<script setup>
+const MAX_SKU_LENGTH = 24
+
+const [sku, modifiers] = defineModel({
+  type: String,
+  default: '',
+  set(value) {
+    let next = typeof value === 'string' ? value : ''
+
+    if (modifiers.uppercase) {
+      next = next.toUpperCase()
+    }
+
+    if (modifiers.alphanumeric) {
+      // Phòng thủ theo allowlist: chỉ giữ chữ cái, số và dấu gạch ngang
+      next = next.replace(/[^A-Za-z0-9-]/g, '')
+    }
+
+    return next.slice(0, MAX_SKU_LENGTH)
+  },
+})
+</script>
+
+<template>
+  <input
+    v-model="sku"
+    type="text"
+    placeholder="Ví dụ: LAP-2026-01"
+    aria-label="Mã sản phẩm SKU"
+  />
+</template>
+```
+
+Component cha giờ có thể bật hoặc tắt từng quy tắc chuẩn hóa ngay tại nơi sử dụng mà không cần sửa bên trong `SkuField.vue`:
+
+```vue
+<!-- Cha yêu cầu ép chữ hoa và lọc ký tự hợp lệ -->
+<SkuField v-model.uppercase.alphanumeric="sku" />
+```
+
+Mỗi khi `sku.value` nhận giá trị mới (như lúc người dùng gõ vào `<input v-model="sku">`), hàm `set(value)` chạy trước, trả về chuỗi đã chuẩn hóa, rồi Vue mới phát `update:modelValue` kèm giá trị sạch đó lên cha. Ngoài `set(value)`, `defineModel()` cũng hỗ trợ tùy chọn **`get(value)`** để biến đổi giá trị theo chiều đọc ra từ `model.value` (chẳng hạn định dạng hiển thị một chuỗi mã trước khi đưa vào ô nhập). Trong thực tế, `set()` được dùng thường xuyên hơn nhiều; chỉ thêm `get()` khi chiều đọc và chiều ghi thực sự có hai định dạng khác nhau.
+
+Có một điểm tinh tế bạn nên chú ý ngay khi viết modifier: **`set()` chạy sau mỗi lần gán `model.value`**, tức là sau từng phím gõ nếu bạn nối trực tiếp vào `<input v-model="...">`. Các biến đổi cục bộ như `.uppercase`, `.alphanumeric` hay `.collapse` (thu gọn từ 2 khoảng trắng liên tiếp thành 1 khoảng trắng bằng `replace(/\s{2,}/g, ' ')`) chạy rất mượt lúc đang gõ. Riêng **`.trim`** (cắt khoảng trắng ở hai đầu), nếu đặt thẳng vào `set()` cho ô nhập nhiều từ, mỗi lần người dùng bấm phím Space để sang từ thứ hai, khoảng trắng ở cuối lập tức bị cắt mất! Vì vậy, với ô tìm kiếm tên sản phẩm, cách sạch nhất là xử lý `.collapse` và giới hạn độ dài trong `set()`, còn `.trim` chạy khi người dùng rời ô nhập (`@blur`) hoặc nhấn Enter.
+
+### Modifier cho v-model có tên
+
+Modifier hoạt động giống hệt nhau với `v-model` có tên. Bạn chỉ cần thêm tên model vào tham số thứ nhất của `defineModel()` rồi phân rã cặp `[ref, modifiers]` tương ứng:
+
+```vue
+<!-- InventoryFilterBar.vue (trích đoạn xử lý modifier cho keyword) -->
+<script setup>
+const MAX_KEYWORD_LENGTH = 80
+
+const [keyword, keywordModifiers] = defineModel('keyword', {
+  type: String,
+  default: '',
+  set(value) {
+    let next = typeof value === 'string' ? value : ''
+
+    if (keywordModifiers.collapse) {
+      // Thu gọn nhiều khoảng trắng liên tiếp nhưng vẫn cho gõ 1 dấu cách giữa hai từ
+      next = next.replace(/\s{2,}/g, ' ')
+    }
+
+    return next.slice(0, MAX_KEYWORD_LENGTH)
+  },
+})
+
+function handleKeywordBlur() {
+  if (keywordModifiers.trim) {
+    keyword.value = keyword.value.trim()
+  }
+}
+</script>
+
+<template>
+  <input
+    v-model="keyword"
+    type="search"
+    placeholder="Tìm theo tên sản phẩm..."
+    @blur="handleKeywordBlur"
+  />
+</template>
+```
+
+Ở component cha, bạn nối modifier trực tiếp sau tên đối số:
+
+```vue
+<InventoryFilterBar
+  v-model:keyword.collapse.trim="keyword"
+  v-model:category="category"
+  v-model:only-in-stock="onlyInStock"
+/>
+```
+
+Nếu mở Vue DevTools để kiểm tra, bạn sẽ thấy Vue tự động sinh prop tên là `keywordModifiers` (quy tắc `<tenModel>Modifiers`) mang giá trị `{ collapse: true, trim: true }`. Với `v-model` mặc định không có tên, prop đó tên là `modelModifiers`.
+
+## Khi nào nên dùng v-model và khi nào không
+
+`defineModel()` gọn đến mức nhiều nhóm bị cuốn vào thói quen biến mọi prop thành `v-model`. Nhưng dùng `v-model` sai ngữ cảnh sẽ làm luồng dữ liệu khó đoán hơn, nhất là khi component cha không muốn nhận thay đổi tức thì sau từng phím gõ.
+
+Bảng sau giúp bạn quyết định nhanh theo mục đích của component:
+
+| Tình huống thiết kế | Nên chọn | Lý do chính |
+| --- | --- | --- |
+| Ô tìm kiếm, bộ lọc, nút gạt, ô chọn khoảng giá, thanh phân trang | **`v-model` với `defineModel()`** | Giá trị thuộc quyền sở hữu của cha và cần đồng bộ tức thì hai chiều mỗi khi người dùng tương tác. |
+| Hộp thoại sửa hồ sơ có nút "Lưu" và "Hủy" | **Prop khởi tạo + bản nháp `ref` + `emit('save', draft)`** | Cha không nên bị thay đổi dở dang trong lúc người dùng đang gõ thử rồi bấm "Hủy". |
+| Thao tác cần cha duyệt điều kiện nghiệp vụ hoặc hỏi xác nhận trước khi đổi | **Prop chỉ đọc + `emit` theo hành động nghiệp vụ** | Tên sự kiện (như `requestStatusChange`) thể hiện rõ cha có quyền từ chối thay vì mặc định chấp nhận mọi gán giá trị. |
+| Chia sẻ trạng thái bộ lọc qua 3–4 tầng component trung gian | **[Provide và inject](./provide-va-inject.mdx) hoặc [Pinia](../routing-va-trang-thai/pinia.mdx)** | Chuyển tiếp `v-model` qua nhiều tầng trung gian tạo ra code lặp lại rất khó bảo trì. |
+
+Nói ngắn gọn: chỉ dùng `v-model` khi component con đóng vai trò như một **điều khiển nhập liệu trực tiếp** (input control) cho một mảnh state mà cha sẵn sàng cập nhật ngay lập tức.
+
+## Ví dụ hoàn chỉnh bộ lọc kho hàng
+
+Dưới đây là cặp component hoàn chỉnh ghép mọi kỹ thuật trong bài: ba `v-model` có tên (`keyword`, `category`, `onlyInStock`), modifier `.collapse` chạy trong `set()`, modifier `.trim` chạy lúc `@blur`, ràng buộc allowlist + giới hạn độ dài phòng thủ ở cả hai phía, và nút "Đặt lại bộ lọc" ở cha để kiểm chứng đồng bộ từ cha ngược xuống con. Bạn có thể dán hai file này vào dự án Vue 3.4+ hoặc Vue SFC Playground để thử ngay.
+
+<Tabs items={['InventoryFilterBar.vue (Component con)', 'InventoryPage.vue (Component cha)']}>
+  <Tab value="InventoryFilterBar.vue (Component con)">
+```vue
+<script>
+const ALLOWED_CATEGORIES = ['all', 'laptop', 'audio', 'accessory']
+</script>
+
+<script setup>
+import { computed } from 'vue'
+
+const MAX_KEYWORD_LENGTH = 80
+
+defineProps({
+  totalMatched: {
+    type: Number,
+    default: 0,
+  },
+})
+
+const [keyword, keywordModifiers] = defineModel('keyword', {
+  type: String,
+  default: '',
+  set(value) {
+    let next = typeof value === 'string' ? value : ''
+
+    if (keywordModifiers.collapse) {
+      next = next.replace(/\s{2,}/g, ' ')
+    }
+
+    return next.slice(0, MAX_KEYWORD_LENGTH)
+  },
+})
+
+const category = defineModel('category', {
+  type: String,
+  default: 'all',
+  validator(value) {
+    return ALLOWED_CATEGORIES.includes(value)
+  },
+  set(value) {
+    // Phòng thủ lúc chạy thực tế: đưa giá trị ngoài allowlist về 'all'
+    return ALLOWED_CATEGORIES.includes(value) ? value : 'all'
+  },
+})
+
+const onlyInStock = defineModel('onlyInStock', {
+  type: Boolean,
+  default: false,
+})
+
+const remainingChars = computed(() => MAX_KEYWORD_LENGTH - keyword.value.length)
+
+function handleKeywordBlur() {
+  if (keywordModifiers.trim) {
+    keyword.value = keyword.value.trim()
+  }
+}
+
+function clearKeyword() {
+  keyword.value = ''
+}
+</script>
+
+<template>
+  <form class="filter-bar" @submit.prevent="handleKeywordBlur">
+    <div class="field">
+      <label for="inventory-keyword">Từ khóa</label>
+      <div class="input-row">
+        <input
+          id="inventory-keyword"
+          v-model="keyword"
+          type="search"
+          :maxlength="MAX_KEYWORD_LENGTH"
+          placeholder="Nhập tên thiết bị..."
+          @blur="handleKeywordBlur"
+        />
+        <button v-if="keyword" type="button" @click="clearKeyword">
+          Xóa
+        </button>
+      </div>
+      <small>Còn {{ remainingChars }} ký tự</small>
+    </div>
+
+    <div class="field">
+      <label for="inventory-category">Danh mục</label>
+      <select id="inventory-category" v-model="category">
+        <option value="all">Tất cả danh mục</option>
+        <option value="laptop">Laptop</option>
+        <option value="audio">Âm thanh</option>
+        <option value="accessory">Phụ kiện</option>
+      </select>
+    </div>
+
+    <label class="checkbox-field">
+      <input v-model="onlyInStock" type="checkbox" />
+      Chỉ hiện hàng còn trong kho
+    </label>
+
+    <p class="summary" role="status">
+      Tìm thấy <strong>{{ totalMatched }}</strong> sản phẩm khớp bộ lọc.
+    </p>
+  </form>
+</template>
+
+<style scoped>
+.filter-bar {
+  display: grid;
+  gap: 0.75rem;
+  padding: 1rem;
+  border: 1px solid #d4d4d8;
+  border-radius: 8px;
+}
+.field {
+  display: grid;
+  gap: 0.25rem;
+}
+.input-row {
+  display: flex;
+  gap: 0.5rem;
+}
+.input-row input {
+  flex: 1;
+}
+.checkbox-field {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.summary {
+  margin: 0;
+}
+</style>
+```
+  </Tab>
+  <Tab value="InventoryPage.vue (Component cha)">
+```vue
+<script setup>
+import { computed, ref } from 'vue'
+import InventoryFilterBar from './InventoryFilterBar.vue'
+
+const ALLOWED_CATEGORIES = new Set(['all', 'laptop', 'audio', 'accessory'])
+
+const products = ref([
+  { id: 'p-1', name: 'Laptop Ultrabook 14', category: 'laptop', stock: 8 },
+  { id: 'p-2', name: 'Laptop Workstation 16', category: 'laptop', stock: 0 },
+  { id: 'p-3', name: 'Tai nghe chống ồn Studio', category: 'audio', stock: 15 },
+  { id: 'p-4', name: 'Loa để bàn Hi-Fi', category: 'audio', stock: 0 },
+  { id: 'p-5', name: 'Bàn phím cơ không dây', category: 'accessory', stock: 12 },
+  { id: 'p-6', name: 'Chuột công thái học', category: 'accessory', stock: 4 },
+])
+
+// Khởi tạo đủ giá trị ban đầu để khớp với default của defineModel ở con
+const keyword = ref('')
+const category = ref('all')
+const onlyInStock = ref(false)
+
+const filteredProducts = computed(() => {
+  const safeCategory = ALLOWED_CATEGORIES.has(category.value)
+    ? category.value
+    : 'all'
+  const normalizedQuery = keyword.value.trim().toLowerCase()
+
+  return products.value.filter((item) => {
+    const matchesKeyword =
+      !normalizedQuery || item.name.toLowerCase().includes(normalizedQuery)
+    const matchesCategory =
+      safeCategory === 'all' || item.category === safeCategory
+    const matchesStock = !onlyInStock.value || item.stock > 0
+
+    return matchesKeyword && matchesCategory && matchesStock
+  })
+})
+
+const hasActiveFilter = computed(
+  () =>
+    keyword.value.length > 0 ||
+    category.value !== 'all' ||
+    onlyInStock.value,
+)
+
+function resetFilters() {
+  keyword.value = ''
+  category.value = 'all'
+  onlyInStock.value = false
+}
+</script>
+
+<template>
+  <section class="inventory-page">
+    <header class="page-header">
+      <h2>Tra cứu kho thiết bị</h2>
+      <button
+        type="button"
+        :disabled="!hasActiveFilter"
+        @click="resetFilters"
+      >
+        Đặt lại bộ lọc
+      </button>
+    </header>
+
+    <InventoryFilterBar
+      v-model:keyword.collapse.trim="keyword"
+      v-model:category="category"
+      v-model:only-in-stock="onlyInStock"
+      :total-matched="filteredProducts.length"
+    />
+
+    <ul v-if="filteredProducts.length > 0" class="product-list">
+      <li v-for="item in filteredProducts" :key="item.id">
+        <!-- Luôn dùng nội suy văn bản {{ ... }} để Vue tự động escape dữ liệu -->
+        <strong>{{ item.name }}</strong>
+        <span>Danh mục: {{ item.category }}</span>
+        <span>{{ item.stock > 0 ? `Còn ${item.stock}` : 'Hết hàng' }}</span>
+      </li>
+    </ul>
+
+    <p v-else>
+      Không có thiết bị nào khớp với từ khóa "{{ keyword || 'trống' }}".
+    </p>
+  </section>
+</template>
+
+<style scoped>
+.inventory-page {
+  display: grid;
+  gap: 1rem;
+  max-width: 680px;
+}
+.page-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+}
+.product-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+.product-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.75rem;
+  border: 1px solid #e4e4e7;
+  border-radius: 6px;
+}
+</style>
+```
+  </Tab>
+</Tabs>
+
+Hãy thử chạy hai thao tác trên ví dụ này để thấy trọn giá trị của hợp đồng `v-model`: gõ `"  laptop   14  "` rồi bấm ra ngoài ô nhập — nhiều dấu cách giữa hai từ tự gộp thành một lúc đang gõ, còn dấu cách đầu cuối biến mất ngay khi `blur`. Sau đó bấm "Đặt lại bộ lọc" ở `InventoryPage.vue`, cả ba điều khiển bên trong `InventoryFilterBar.vue` đều tự trở về trạng thái ban đầu mà cha không cần chạm vào bất kỳ ref DOM nào của con.
+
+## Lỗi hay gặp và cách tránh
+
+### Lệch giá trị giữa cha và con khi chỉ đặt default trong defineModel
+
+Đây là lỗi âm thầm rất dễ bỏ sót vì ứng dụng vẫn render bình thường không báo lỗi đỏ. Khi component con viết `const category = defineModel('category', { default: 'all' })`, còn component cha quên khởi tạo giá trị và viết `const category = ref()`, ô `<select>` trên màn hình hiển thị `'Tất cả danh mục'`, nhưng ở cha `category.value` lại đang là `undefined`. Nếu cha dùng `category.value` để gửi lên API tìm kiếm ngay khi vừa tải trang, tham số gửi đi sẽ thiếu hoặc sai.
+
+```vue
+<!-- ❌ Tránh: để ref() rỗng khi con đang đặt default: 'all' -->
+<script setup>
+const category = ref()
+</script>
+
+<!-- ✅ Nên làm: khởi tạo tường minh giá trị ban đầu ở cha -->
+<script setup>
+const category = ref('all')
+</script>
+```
+
+Cách tránh dứt điểm là **luôn khởi tạo đầy đủ state ở component cha**, hoặc dùng `{ required: true }` ở `defineModel` nếu component con không nên tự đoán giá trị mặc định.
+
+### Sửa ngầm thuộc tính bên trong model dạng object hoặc mảng
+
+Khi một `defineModel()` giữ giá trị nguyên thủy (`String`, `Number`, `Boolean`), mọi phép gán `model.value = next` đều đi qua `set()` và phát sự kiện `update:...` lên cha. Nhưng nếu bạn truyền cả một object vào `v-model="filters"` rồi viết `model.value.category = 'laptop'` bên trong con, tham chiếu `model.value` không đổi — nên **Vue không chạy `set()` và không phát `update:modelValue`**.
+
+```vue
+<script setup>
+const filters = defineModel({ type: Object, required: true })
+
+// ❌ Tránh: sửa trực tiếp trường lồng nhau, bỏ qua update:modelValue và set()
+function pickCategoryWrong(nextCategory) {
+  filters.value.category = nextCategory
+}
+
+// ✅ Nếu bắt buộc dùng model dạng object: gán object mới để kích hoạt update:modelValue
+function pickCategoryRight(nextCategory) {
+  filters.value = {
+    ...filters.value,
+    category: nextCategory,
+  }
+}
+</script>
+```
+
+Tốt hơn nữa, như đã phân tích ở phần trước, với 2–4 trường độc lập hãy tách hẳn thành các `v-model` có tên dạng giá trị nguyên thủy (`v-model:keyword`, `v-model:category`, `v-model:only-in-stock`) để loại bỏ rủi ro sửa ngầm ngay từ thiết kế.
+
+### Đặt trim trong set làm nuốt dấu cách khi người dùng đang gõ
+
+Khi mới viết modifier cho component con, nhiều bạn sao chép trực tiếp ý tưởng của `.trim` trên thẻ `<input>` rồi đưa `value.trim()` vào trong `set()` của `defineModel()`. Khác biệt nằm ở chỗ: trên thẻ `<input>` gốc, Vue gắn logic `.trim` theo cách không cản trở trải nghiệm nhập; còn với `<input v-model="keyword">` nối vào `defineModel({ set })`, mỗi phím gõ đều kích hoạt `set()` và lập tức ghi ngược chuỗi đã cắt xuống DOM.
+
+Hậu quả là người dùng muốn gõ `"tai nghe"` nhưng hễ bấm Space sau chữ `"tai"`, khoảng trắng biến mất và hai từ dính liền thành `"tainghe"`.
+
+```js
+// ❌ Tránh với ô nhập nhiều từ: trim() chạy trên từng phím gõ
+const [keyword, modifiers] = defineModel('keyword', {
+  set(value) {
+    return modifiers.trim ? value.trim() : value
+  },
+})
+
+// ✅ Nên làm: chỉ chạy biến đổi thân thiện khi gõ trong set(), còn trim() gọi ở @blur
+const [keyword, modifiers] = defineModel('keyword', {
+  set(value) {
+    return modifiers.collapse ? value.replace(/\s{2,}/g, ' ') : value
+  },
+})
+
+function onBlur() {
+  if (modifiers.trim) {
+    keyword.value = keyword.value.trim()
+  }
+}
+```
+
+### Dùng v-model thay cho luồng Lưu và Hủy ở biểu mẫu nhiều trường
+
+Một lỗi thiết kế phổ biến khác là gắn `v-model` trực tiếp từ một hàng dữ liệu trong danh sách vào modal "Chỉnh sửa sản phẩm". Người dùng mở modal, sửa giá sản phẩm từ `15.000.000` thành `1.500.000`, rồi đổi ý bấm nút "Hủy" hoặc phím `Esc`. Vì modal đã gắn `v-model` trực tiếp vào bản ghi gốc ở cha, con số sai `1.500.000` đã kịp ghi thẳng vào bảng bên dưới dù người dùng không hề bấm "Lưu".
+
+Trong mọi tình huống có nút "Lưu / Hủy", hãy truyền bản ghi qua prop bình thường, sao chép sang `ref` bản nháp trong modal, và chỉ phát sự kiện `emit('save', draft)` khi người dùng bấm "Lưu". Giữ `v-model` đúng vai trò của nó: các bộ lọc và ô điều khiển đồng bộ tức thì.
+
+## Bài tập ngắn
+
+Hãy áp dụng trọn bộ kiến thức về `defineModel()`, nhiều `v-model` có tên và modifier tùy chỉnh để xây dựng tính năng lọc phòng khách sạn gồm **`PriceRangePicker.vue`** (component con) và **`HotelSearch.vue`** (component cha) thỏa mãn 4 yêu cầu sau:
+
+1. **`PriceRangePicker.vue` khai báo ba `v-model` có tên:**
+   - `minPrice` (`Number`, mặc định `0`): không cho phép số âm (nếu giá trị nhỏ hơn `0` hoặc không phải số hữu hạn thì đưa về `0` trong `set()`).
+   - `maxPrice` (`Number`, mặc định `5000000`): không cho phép số âm.
+   - `promoCode` (`String`, mặc định `''`): nhận modifier `.uppercase` và `.alphanumeric` qua `set()` (ép chữ in hoa, chỉ giữ chữ cái `A-Z` và chữ số `0-9`, cắt tối đa 16 ký tự).
+2. **Giữ khoảng giá luôn hợp lệ:** trong `PriceRangePicker.vue`, khi người dùng chỉnh `minPrice` lớn hơn `maxPrice`, tự nâng `maxPrice.value = minPrice.value`; ngược lại khi chỉnh `maxPrice` nhỏ hơn `minPrice`, tự hạ `minPrice.value = maxPrice.value`.
+3. **`HotelSearch.vue` sở hữu state gốc** (`minPrice`, `maxPrice`, `promoCode` khởi tạo khớp mặc định) cùng danh sách 4 khách sạn mẫu, gắn `<PriceRangePicker v-model:min-price="..." v-model:max-price="..." v-model:promo-code.uppercase.alphanumeric="..." />`.
+4. Hiển thị danh sách khách sạn có giá nằm trong `[minPrice, maxPrice]` bằng `computed()`, kèm nút **"Đặt lại"** ở `HotelSearch.vue` để đưa cả ba giá trị về mặc định.
+
+<Accordions type="single">
+  <Accordion title="Xem đáp án gợi ý (PriceRangePicker.vue và HotelSearch.vue)">
+
+**`PriceRangePicker.vue` (Component con):**
+
+```vue
+<script setup>
+const MAX_PROMO_LENGTH = 16
+
+function toNonNegativeNumber(raw) {
+  const num = Number(raw)
+  return Number.isFinite(num) && num >= 0 ? num : 0
+}
+
+const minPrice = defineModel('minPrice', {
+  type: Number,
+  default: 0,
+  set(value) {
+    const safeMin = toNonNegativeNumber(value)
+    if (safeMin > maxPrice.value) {
+      maxPrice.value = safeMin
+    }
+    return safeMin
+  },
+})
+
+const maxPrice = defineModel('maxPrice', {
+  type: Number,
+  default: 5000000,
+  set(value) {
+    const safeMax = toNonNegativeNumber(value)
+    if (safeMax < minPrice.value) {
+      minPrice.value = safeMax
+    }
+    return safeMax
+  },
+})
+
+const [promoCode, promoModifiers] = defineModel('promoCode', {
+  type: String,
+  default: '',
+  set(value) {
+    let next = typeof value === 'string' ? value : ''
+    if (promoModifiers.uppercase) {
+      next = next.toUpperCase()
+    }
+    if (promoModifiers.alphanumeric) {
+      next = next.replace(/[^A-Za-z0-9]/g, '')
+    }
+    return next.slice(0, MAX_PROMO_LENGTH)
+  },
+})
+</script>
+
+<template>
+  <div class="price-picker">
+    <label>
+      Giá tối thiểu (VND):
+      <input v-model.number="minPrice" type="number" min="0" step="100000" />
+    </label>
+
+    <label>
+      Giá tối đa (VND):
+      <input v-model.number="maxPrice" type="number" min="0" step="100000" />
+    </label>
+
+    <label>
+      Mã ưu đãi:
+      <input
+        v-model="promoCode"
+        type="text"
+        :maxlength="MAX_PROMO_LENGTH"
+        placeholder="Ví dụ: SUMMER2026"
+      />
+    </label>
+  </div>
+</template>
+```
+
+**`HotelSearch.vue` (Component cha):**
+
+```vue
+<script setup>
+import { computed, ref } from 'vue'
+import PriceRangePicker from './PriceRangePicker.vue'
+
+const hotels = ref([
+  { id: 'h-1', name: 'Phòng tiêu chuẩn Phố Cổ', price: 850000 },
+  { id: 'h-2', name: 'Khách sạn Ven Sông', price: 1650000 },
+  { id: 'h-3', name: 'Resort Bãi Biển', price: 3200000 },
+  { id: 'h-4', name: 'Biệt thự Hướng Vịnh', price: 4900000 },
+])
+
+const minPrice = ref(0)
+const maxPrice = ref(5000000)
+const promoCode = ref('')
+
+const matchedHotels = computed(() =>
+  hotels.value.filter(
+    (hotel) => hotel.price >= minPrice.value && hotel.price <= maxPrice.value,
+  ),
+)
+
+function resetSearch() {
+  minPrice.value = 0
+  maxPrice.value = 5000000
+  promoCode.value = ''
+}
+</script>
+
+<template>
+  <section>
+    <header>
+      <h2>Tìm phòng khách sạn ({{ matchedHotels.length }} kết quả)</h2>
+      <button type="button" @click="resetSearch">Đặt lại</button>
+    </header>
+
+    <PriceRangePicker
+      v-model:min-price="minPrice"
+      v-model:max-price="maxPrice"
+      v-model:promo-code.uppercase.alphanumeric="promoCode"
+    />
+
+    <p v-if="promoCode">Đang áp mã ưu đãi: <strong>{{ promoCode }}</strong></p>
+
+    <ul>
+      <li v-for="hotel in matchedHotels" :key="hotel.id">
+        {{ hotel.name }} — {{ hotel.price.toLocaleString('vi-VN') }} VND
+      </li>
+    </ul>
+  </section>
+</template>
+```
+
+Điểm đáng chú ý trong lời giải: `HotelSearch.vue` truyền `v-model:min-price`, `v-model:max-price`, `v-model:promo-code` bằng `kebab-case` trong template, khớp với `camelCase` trong `defineModel`; `PriceRangePicker.vue` dùng `v-model.number` ở thẻ `<input type="number">` kết hợp `toNonNegativeNumber()` trong `set()` để chặn cả giá trị âm lẫn `NaN` khi ô nhập bị xóa trống.
+
+  </Accordion>
+</Accordions>
+
+## Nguồn chính thức
+
+Toàn bộ cú pháp `defineModel()`, cơ chế biên dịch `modelValue` / `update:modelValue`, nhiều `v-model` có tên, cảnh báo lệch `default` và cách xử lý `v-model` modifiers được đối chiếu trực tiếp từ tài liệu chính thức của Vue 3:
+
+- [Component v-model — Vue.js Guide](https://vuejs.org/guide/components/v-model.html): `defineModel()` (Vue 3.4+), cơ chế bên dưới với `props`/`emits`, tùy chọn và cảnh báo `default`, đối số `v-model` có tên và xử lý modifiers với `set`/`get`.
+- [`<script setup>` (`defineModel`) — Vue.js API](https://vuejs.org/api/sfc-script-setup.html#definemodel): đặc tả compiler macro `defineModel`, chữ ký TypeScript và hành vi biên dịch.
+- [Props — Vue.js Guide](https://vuejs.org/guide/components/props.html): luồng dữ liệu một chiều và xác thực runtime với `type`/`validator`.
+- [Form Input Bindings — Vue.js Guide](https://vuejs.org/guide/essentials/forms.html): so sánh với `v-model` và các modifier tích hợp sẵn trên thẻ biểu mẫu HTML chuẩn.
+
+## Bước tiếp theo
+
+Khi đã nắm vững cách thiết kế hợp đồng hai chiều gọn gàng bằng `defineModel()`, bạn có thể đi tiếp các bài còn lại trong nhóm thiết kế component hoặc xem lại nền tảng props và định kiểu TypeScript:
+
+<Cards>
+  <Card
+    title="Props và emits"
+    href="/docs/thiet-ke-component/props-va-emits"
+    description="Nền tảng luồng dữ liệu một chiều mà component v-model được xây dựng lên trên."
+  />
+  <Card
+    title="Slots"
+    href="/docs/thiet-ke-component/slots"
+    description="Mở vùng nội dung tùy biến từ component cha với default slots, named slots và scoped slots."
+  />
+  <Card
+    title="Provide và inject"
+    href="/docs/thiet-ke-component/provide-va-inject"
+    description="Chia sẻ trạng thái và dependency xuyên nhiều tầng component thay cho việc chuyển tiếp props hay v-model."
+  />
+  <Card
+    title="Vue và TypeScript"
+    href="/docs/typescript-va-kiem-thu/vue-va-typescript"
+    description="Định kiểu chặt chẽ cho defineModel, defineProps, defineEmits và kiểm tra bằng vue-tsc."
+  />
+</Cards>

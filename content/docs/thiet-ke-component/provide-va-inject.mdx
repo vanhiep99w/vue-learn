@@ -3,8 +3,1025 @@ title: "Provide và inject"
 description: "Chia sẻ dependency qua cây component mà không truyền props qua từng tầng."
 ---
 
-Chia sẻ dependency qua cây component mà không truyền props qua từng tầng.
+import { Accordion, Accordions } from 'fumadocs-ui/components/accordion';
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
+import { TypeTable } from 'fumadocs-ui/components/type-table';
+
+Hình dung bạn đang xây dựng một không gian đọc và biên tập tài liệu gồm bốn tầng component lồng nhau: `WorkspaceShell.vue` bọc `WorkspaceLayout.vue`, bên trong có `DocumentPanel.vue`, rồi sâu bên dưới mới tới thanh tùy chỉnh `DisplayControls.vue` và khung xem bài `ArticlePreview.vue`. Cả hai component nằm sâu nhất đó đều cần biết người dùng đang chọn giao diện sáng hay tối (`theme`), mật độ hiển thị thoáng hay gọn (`density`), và cần gọi hàm để đổi chúng. Trong khi đó, hai tầng ở giữa (`WorkspaceLayout` và `DocumentPanel`) chỉ lo chia cột và căn khung — chúng hoàn toàn không quan tâm `theme` hay `density` là gì.
+
+Nếu vẫn dùng `props` và `emits` thông thường, bạn buộc phải khai báo và truyền tiếp `theme`, `density` cùng các sự kiện `@change-theme`, `@toggle-density` đi xuyên qua từng tầng trung gian dù chúng không hề dùng đến. Tình trạng truyền tay qua nhiều tầng như vậy gọi là **prop drilling** (khoan props qua cây component). Vue 3 giải quyết bài toán này bằng cặp hàm **`provide()`** và **`inject()`**: component tổ tiên cấp phát dependency một lần cho cả nhánh cây bên dưới, còn component hậu duệ ở bất kỳ độ sâu nào chỉ việc lấy ra dùng trực tiếp.
 
 <Callout type="info">
-  Đây là bài khung. Nội dung, ví dụ và bài thực hành sẽ được bổ sung ở lượt biên soạn chi tiết.
+  Toàn bộ ví dụ trong bài dùng Vue 3 Composition API với `<script setup>`. Bạn nên nắm trước `ref()`, `readonly()` từ [ref và reactive](../reactivity-va-composition-api/ref-va-reactive.mdx) và hợp đồng cha-con từ [Props và emits](./props-va-emits.mdx). Quản lý state dùng chung trên nhiều route độc lập được trình bày ở [Quản lý trạng thái với Pinia](../routing-va-trang-thai/pinia.mdx), còn định kiểu TypeScript chuyên sâu nằm ở [Vue và TypeScript](../typescript-va-kiem-thu/vue-va-typescript.mdx).
 </Callout>
+
+## Mục lục
+
+- [Prop drilling và cơ chế provide inject](#prop-drilling-và-cơ-chế-provide-inject)
+  - [Từ truyền tay qua từng tầng sang cấp phát theo nhánh cây](#từ-truyền-tay-qua-từng-tầng-sang-cấp-phát-theo-nhánh-cây)
+  - [Bản đồ ví dụ chính WorkspaceShell và nhánh tài liệu](#bản-đồ-ví-dụ-chính-workspaceshell-và-nhánh-tài-liệu)
+- [Cấp phát bằng provide và nhận bằng inject](#cấp-phát-bằng-provide-và-nhận-bằng-inject)
+  - [Cú pháp cơ bản trong script setup](#cú-pháp-cơ-bản-trong-script-setup)
+  - [Giá trị mặc định và factory function trong inject](#giá-trị-mặc-định-và-factory-function-trong-inject)
+  - [Tách khóa bằng Symbol để tránh đụng tên](#tách-khóa-bằng-symbol-để-tránh-đụng-tên)
+- [Giữ reactivity và kiểm soát quyền thay đổi dữ liệu](#giữ-reactivity-và-kiểm-soát-quyền-thay-đổi-dữ-liệu)
+  - [Đặt mọi thao tác ghi tại component provide](#đặt-mọi-thao-tác-ghi-tại-component-provide)
+  - [Cơ chế tìm kiếm theo chuỗi cha và ghi đè cục bộ](#cơ-chế-tìm-kiếm-theo-chuỗi-cha-và-ghi-đè-cục-bộ)
+- [App-level provide và ranh giới phạm vi](#app-level-provide-và-ranh-giới-phạm-vi)
+  - [Đăng ký dependency dùng chung toàn ứng dụng với app.provide](#đăng-ký-dependency-dùng-chung-toàn-ứng-dụng-với-appprovide)
+  - [Ranh giới bảo mật và cô lập trạng thái khi dùng provide](#ranh-giới-bảo-mật-và-cô-lập-trạng-thái-khi-dùng-provide)
+- [Khi nào chọn provide inject thay vì props hay Pinia](#khi-nào-chọn-provide-inject-thay-vì-props-hay-pinia)
+- [Ví dụ hoàn chỉnh không gian làm việc WorkspaceShell](#ví-dụ-hoàn-chỉnh-không-gian-làm-việc-workspaceshell)
+- [Lỗi hay gặp và cách tránh](#lỗi-hay-gặp-và-cách-tránh)
+  - [Truyền giá trị thô thay vì ref khiến inject mất reactivity](#truyền-giá-trị-thô-thay-vì-ref-khiến-inject-mất-reactivity)
+  - [Gọi provide hoặc inject ngoài ngữ cảnh setup đồng bộ](#gọi-provide-hoặc-inject-ngoài-ngữ-cảnh-setup-đồng-bộ)
+  - [Quên tham số thứ ba true khi truyền factory function vào inject](#quên-tham-số-thứ-ba-true-khi-truyền-factory-function-vào-inject)
+  - [Gọi inject trong chính component vừa provide hoặc giữa hai anh em](#gọi-inject-trong-chính-component-vừa-provide-hoặc-giữa-hai-anh-em)
+  - [Destructure object reactive lấy từ inject mà mất liên kết phản ứng](#destructure-object-reactive-lấy-từ-inject-mà-mất-liên-kết-phản-ứng)
+- [Bài tập ngắn](#bài-tập-ngắn)
+- [Nguồn chính thức](#nguồn-chính-thức)
+- [Bước tiếp theo](#bước-tiếp-theo)
+
+## Prop drilling và cơ chế provide inject
+
+### Từ truyền tay qua từng tầng sang cấp phát theo nhánh cây
+
+Bạn có thể hình dung cơ chế này giống hệ thống điện trong một tòa nhà. Nếu không có đường điện âm tường, bạn phải kéo một sợi dây nối dài từ phòng tổng đi qua sảnh, luồn qua hành lang rồi mới vào tới phòng làm việc — đó là **prop drilling**, chỉ cần sửa lại bố cục hành lang là bạn phải gỡ cả mớ dây đi kèm. Với **`provide`** và **`inject`**, tủ điện tầng (`WorkspaceShell`) cấp nguồn sẵn cho toàn bộ các phòng thuộc tầng đó; phòng nào cần (`DisplayControls`, `ArticlePreview`) thì cắm thẳng vào ổ cắm của mình, còn hành lang (`WorkspaceLayout`, `DocumentPanel`) vẫn sạch trơn.
+
+Phép so sánh này dừng lại ở hai điểm quan trọng trong Vue: thứ nhất, `inject()` chỉ đi ngược lên theo **chuỗi component tổ tiên** (từ con lên cha, ông nội...), không thể lấy ngang sang một component anh em cùng cấp; thứ hai, giá trị được cấp phát có thể mang **reactivity** để mọi component tiêu thụ tự cập nhật khi dữ liệu đổi.
+
+Sơ đồ dưới đây đối chiếu hai cách đi dây trên cùng cây 4 tầng của ví dụ chính. Hãy chuyển giữa hai tab để thấy rõ các tầng trung gian được giải phóng như thế nào khi bỏ prop drilling:
+
+```d2 mode=tabs title="So sánh Provide / inject và Prop drilling trong cây 4 tầng"
+direction: down
+
+shell: "WorkspaceShell.vue\n(Sở hữu theme, density)"
+layout: "WorkspaceLayout.vue\n(Chỉ chia bố cục)"
+panel: "DocumentPanel.vue\n(Chỉ bọc khung bài viết)"
+controls: "DisplayControls.vue\n(Đổi theme & density)"
+preview: "ArticlePreview.vue\n(Áp dụng theme & density)"
+
+shell -> layout: "Render con (0 props trung gian)"
+layout -> panel: "Render con (0 props trung gian)"
+panel -> controls: "Render con"
+panel -> preview: "Render con"
+shell -> controls: "provide / inject trực tiếp" {style.stroke-dash: 4}
+shell -> preview: "provide / inject trực tiếp" {style.stroke-dash: 4}
+
+scenarios: {
+  "Prop drilling (truyền qua từng tầng)": {
+    (shell -> layout)[0]: "Truyền theme, density + @change-theme"
+    (layout -> panel)[0]: "Chuyển tiếp lại theme, density + @change-theme"
+    (panel -> controls)[0]: "Truyền xuống controls"
+    (panel -> preview)[0]: "Truyền xuống preview"
+    (shell -> controls)[0]: null
+    (shell -> preview)[0]: null
+  }
+}
+```
+
+Khi bạn thêm một tùy chọn mới như cỡ chữ hay chế độ tập trung vào `WorkspaceShell`, bạn không phải mở `WorkspaceLayout` hay `DocumentPanel` ra sửa thêm một dòng prop nào. Hai component bố cục đó nhờ vậy dễ tái sử dụng ở các màn hình khác không hề có ngữ cảnh tùy chỉnh giao diện.
+
+### Bản đồ ví dụ chính WorkspaceShell và nhánh tài liệu
+
+Xuyên suốt bài này, bạn sẽ xây dựng dần một cụm component nhỏ nhưng đủ mọi tình huống thực tế:
+
+- **`src/keys/workspace.js`:** khai báo khóa injection bằng `Symbol`, danh sách giá trị hợp lệ (allowlist) và hàm tạo ngữ cảnh mặc định khi component được render độc lập.
+- **`WorkspaceShell.vue` (Provider):** nắm giữ state `theme` và `density`, khóa quyền ghi bằng `readonly()` và cấp phát xuống nhánh con qua `provide()`.
+- **`WorkspaceLayout.vue` và `DocumentPanel.vue` (Tầng trung gian):** chỉ sắp xếp bố cục bằng `<slot />`, hoàn toàn không khai báo prop `theme` hay `density`.
+- **`DisplayControls.vue` và `ArticlePreview.vue` (Consumer):** nằm sâu dưới cây, gọi `inject()` để đọc cấu hình hiển thị và kích hoạt thay đổi qua các hàm đã kiểm soát.
+
+Hợp đồng của đối tượng `workspacePreferences` mà `WorkspaceShell.vue` cấp phát gồm 4 thành phần gọn gàng:
+
+<TypeTable
+  type={{
+    theme: {
+      description: 'Ref chỉ đọc phản ánh giao diện hiện tại của không gian làm việc.',
+      type: "Readonly<Ref<'light' | 'dark'>>",
+      required: true,
+    },
+    density: {
+      description: 'Ref chỉ đọc phản ánh mật độ khoảng cách dòng và lề.',
+      type: "Readonly<Ref<'comfortable' | 'compact'>>",
+      required: true,
+    },
+    setTheme: {
+      description: 'Hàm đổi giao diện có kiểm tra allowlist trước khi ghi state tại provider.',
+      type: "(nextTheme: 'light' | 'dark') => void",
+      required: true,
+    },
+    toggleDensity: {
+      description: 'Hàm chuyển đổi qua lại giữa comfortable và compact tại provider.',
+      type: '() => void',
+      required: true,
+    },
+  }}
+/>
+
+## Cấp phát bằng provide và nhận bằng inject
+
+### Cú pháp cơ bản trong script setup
+
+Khác với `defineProps` hay `defineEmits` vốn là compiler macro không cần import, cả **`provide`** và **`inject`** đều là hàm runtime bình thường nên bạn cần import trực tiếp từ `'vue'`.
+
+Ở dạng tối giản nhất, `provide(key, value)` nhận hai đối số: **khóa nhận diện** (injection key) và **giá trị cấp phát** (có thể là dữ liệu tĩnh, `ref`, object, hoặc hàm). Phía dưới cây, component hậu duệ gọi `inject(key)` với đúng khóa đó để lấy giá trị ra:
+
+```vue
+<!-- WorkspaceShell.vue (bản khởi đầu đơn giản) -->
+<script setup>
+import { provide, ref } from 'vue'
+import WorkspaceLayout from './WorkspaceLayout.vue'
+
+const theme = ref('light')
+
+// Cấp phát cho toàn bộ nhánh con bên dưới WorkspaceShell
+provide('workspace-theme', theme)
+</script>
+
+<template>
+  <WorkspaceLayout />
+</template>
+```
+
+```vue
+<!-- ArticlePreview.vue (nằm sâu bên trong WorkspaceLayout -> DocumentPanel) -->
+<script setup>
+import { inject } from 'vue'
+
+// Lấy trực tiếp ref từ tổ tiên gần nhất có provide khóa 'workspace-theme'
+const theme = inject('workspace-theme')
+</script>
+
+<template>
+  <article :data-theme="theme">
+    <h3>Bản xem trước tài liệu</h3>
+    <p>Giao diện hiện tại: {{ theme }}</p>
+  </article>
+</template>
+```
+
+Cả `provide()` lẫn `inject()` đều gắn với **component instance hiện tại** (instance đang được Vue khởi tạo), nên bạn **bắt buộc phải gọi chúng đồng bộ ở cấp cao nhất trong `<script setup>`** (hoặc trong thân `setup()`). Nếu đưa vào bên trong `setTimeout`, sau một lệnh `await`, hay bên trong click handler, Vue không còn biết component nào đang chạy để gắn hoặc tra cứu cây cung cấp nữa.
+
+<Callout type="warn" title="Bản khởi đầu trên còn hai điểm cần nâng cấp">
+  Đoạn code ngắn ở trên mới giúp bạn thấy cú pháp cốt lõi. Trong dự án thật, dùng chuỗi `'workspace-theme'` rất dễ đụng tên và truyền thẳng `theme` có thể sửa được sẽ để lộ quyền ghi cho mọi component con. Hai mục tiếp theo sẽ lần lượt xử lý triệt để cả hai vấn đề này.
+</Callout>
+
+### Giá trị mặc định và factory function trong inject
+
+Chuyện gì xảy ra nếu sau này bạn mang `ArticlePreview.vue` ra trang giới thiệu sản phẩm hoặc vào một unit test — nơi không hề có `WorkspaceShell.vue` bọc bên ngoài?
+
+Khi `inject(key)` leo hết cây tổ tiên mà không tìm thấy khóa nào khớp, Vue trả về `undefined` và in cảnh báo `[Vue warn]: injection "..." not found` ở môi trường dev. Để component vẫn chạy an toàn mà không bị lỗi `Cannot read properties of undefined`, bạn truyền **giá trị mặc định** ở tham số thứ hai của `inject()`:
+
+```js
+// Tham số thứ hai dùng khi không có ancestor nào provide khóa này
+const theme = inject('workspace-theme', 'light')
+```
+
+Nếu giá trị mặc định chỉ là chuỗi, số hoặc boolean thì truyền thẳng như trên là đủ. Nhưng với trường hợp giá trị mặc định là một **object mới** (chứa `ref` dự phòng) hoặc kết quả của một hàm tính toán tốn chi phí, viết `inject(KEY, createFallbackPreferences())` sẽ làm hàm `createFallbackPreferences()` **bị gọi ở mọi lần khởi tạo component** — kể cả khi provider đã tồn tại và giá trị mặc định đó bị vứt đi ngay sau đó.
+
+Giải pháp chuẩn của Vue 3 là truyền một **factory function** (hàm tạo giá trị mặc định chỉ chạy khi thực sự cần) kèm **tham số thứ ba bằng `true`**:
+
+```js
+import { inject, readonly, ref } from 'vue'
+
+function createFallbackPreferences() {
+  const theme = ref('light')
+  const density = ref('comfortable')
+
+  return {
+    theme: readonly(theme),
+    density: readonly(density),
+    setTheme: () => {},
+    toggleDensity: () => {},
+  }
+}
+
+// Tham số thứ ba (true) báo cho Vue: đây là factory function, chỉ gọi khi không tìm thấy provider
+const { theme, density, setTheme, toggleDensity } = inject(
+  WORKSPACE_PREFS_KEY,
+  createFallbackPreferences,
+  true,
+)
+```
+
+Nhớ kỹ ý nghĩa của tham số thứ ba (`treatDefaultAsFactory`): nếu bạn quên đặt `true`, Vue sẽ hiểu rằng **bản thân giá trị mặc định là một hàm**, nên nó trả về đúng hàm `createFallbackPreferences` chứ không gọi hàm đó để lấy object bên trong!
+
+### Tách khóa bằng Symbol để tránh đụng tên
+
+Trong một ứng dụng nhỏ có vài file, đặt khóa là chuỗi `'theme'` nghe có vẻ ổn. Nhưng khi dự án lớn lên — hoặc khi bạn cài thêm thư viện UI bên thứ ba cũng tự `provide('theme', ...)` ở đâu đó trên cây component — hai khóa chuỗi trùng tên sẽ âm thầm ghi đè lên nhau mà không báo lỗi biên dịch.
+
+Cách chuẩn và sạch nhất là khai báo khóa bằng **`Symbol()`** trong một file dùng chung riêng (ví dụ `src/keys/workspace.js`). Mỗi `Symbol()` là duy nhất tuyệt đối trong bộ nhớ JavaScript, dù chuỗi mô tả bên trong có trùng nhau đi nữa.
+
+<Tabs items={['JavaScript (Symbol)', 'TypeScript (InjectionKey, giới thiệu nhanh)']}>
+  <Tab value="JavaScript (Symbol)">
+```js
+// src/keys/workspace.js
+import { readonly, ref } from 'vue'
+
+export const ALLOWED_THEMES = ['light', 'dark']
+export const ALLOWED_DENSITIES = ['comfortable', 'compact']
+
+// Mỗi Symbol là một khóa duy nhất, không bao giờ đụng với chuỗi hay Symbol khác
+export const WORKSPACE_PREFS_KEY = Symbol('workspace-preferences')
+
+export function createFallbackWorkspacePrefs() {
+  const theme = ref('light')
+  const density = ref('comfortable')
+
+  return {
+    theme: readonly(theme),
+    density: readonly(density),
+    setTheme: () => {},
+    toggleDensity: () => {},
+  }
+}
+```
+  </Tab>
+  <Tab value="TypeScript (InjectionKey, giới thiệu nhanh)">
+```ts
+// src/keys/workspace.ts
+import type { InjectionKey, Ref } from 'vue'
+
+export type ThemeMode = 'light' | 'dark'
+export type DensityMode = 'comfortable' | 'compact'
+
+export interface WorkspacePreferences {
+  theme: Readonly<Ref<ThemeMode>>
+  density: Readonly<Ref<DensityMode>>
+  setTheme: (nextTheme: ThemeMode) => void
+  toggleDensity: () => void
+}
+
+// InjectionKey<T> giúp đồng bộ kiểu tự động giữa provide() và inject()
+export const WORKSPACE_PREFS_KEY: InjectionKey<WorkspacePreferences> =
+  Symbol('workspace-preferences')
+```
+  </Tab>
+</Tabs>
+
+Ngoài việc chống đụng tên, tách `Symbol` ra module riêng còn mang lại một lợi ích đóng gói rõ ràng: chỉ những component thực sự `import` đúng khóa đó mới truy cập được ngữ cảnh, đồng thời bạn bấm "Find References" trong trình soạn thảo là thấy ngay toàn bộ nơi đang `provide` và `inject` khóa này.
+
+## Giữ reactivity và kiểm soát quyền thay đổi dữ liệu
+
+### Đặt mọi thao tác ghi tại component provide
+
+Một bẫy thiết kế rất hay gặp khi mới dùng `provide`/`inject` là đưa thẳng `ref` có thể ghi xuống cho mọi tầng con:
+
+```js
+// ❌ Tránh: bất kỳ component nào sâu 5 tầng cũng có thể tự gán theme.value = 'broken'
+provide(WORKSPACE_PREFS_KEY, { theme, density })
+```
+
+Cách viết này chạy được lúc đầu, nhưng sớm biến cây component thành một mớ khó gỡ lỗi: một ngày `theme` đổi sang giá trị lạ, bạn phải đi rà soát toàn bộ các component có gọi `inject()` để xem chỗ nào đã sửa ngầm nó.
+
+Tài liệu chính thức của Vue 3 khuyến nghị một nguyên tắc rất rõ: **mọi thao tác sửa state nên nằm ngay tại component gọi `provide()`**. Để ép buộc nguyên tắc đó trong code, bạn kết hợp hai bước:
+
+1. Bọc state trước khi phát đi bằng **`readonly()`** để component con chỉ đọc được giá trị reactive mà không tự gán đè được.
+2. Cấp phát kèm các **hàm cập nhật có kiểm tra điều kiện** (`setTheme`, `toggleDensity`) để mọi yêu cầu thay đổi đều đi qua một cổng kiểm soát duy nhất tại provider.
+
+```vue
+<!-- WorkspaceShell.vue -->
+<script setup>
+import { provide, readonly, ref } from 'vue'
+import {
+  ALLOWED_THEMES,
+  WORKSPACE_PREFS_KEY,
+} from '../keys/workspace'
+import WorkspaceLayout from './WorkspaceLayout.vue'
+
+const theme = ref('light')
+const density = ref('comfortable')
+
+function setTheme(nextTheme) {
+  // Kiểm tra allowlist để bỏ qua giá trị ngoài danh sách cho phép
+  if (!ALLOWED_THEMES.includes(nextTheme)) return
+  theme.value = nextTheme
+}
+
+function toggleDensity() {
+  density.value = density.value === 'comfortable' ? 'compact' : 'comfortable'
+}
+
+provide(WORKSPACE_PREFS_KEY, {
+  theme: readonly(theme),
+  density: readonly(density),
+  setTheme,
+  toggleDensity,
+})
+</script>
+
+<template>
+  <section class="workspace-shell" :data-theme="theme" :data-density="density">
+    <WorkspaceLayout />
+  </section>
+</template>
+```
+
+Phía consumer (`DisplayControls.vue`), bạn phân rã trực tiếp ở cấp cao nhất trong `<script setup>`:
+
+```vue
+<!-- DisplayControls.vue -->
+<script setup>
+import { inject } from 'vue'
+import {
+  WORKSPACE_PREFS_KEY,
+  createFallbackWorkspacePrefs,
+} from '../keys/workspace'
+
+// theme và density là các ref chỉ đọc ở cấp cao nhất -> tự unwrap trong <template>
+const { theme, density, setTheme, toggleDensity } = inject(
+  WORKSPACE_PREFS_KEY,
+  createFallbackWorkspacePrefs,
+  true,
+)
+</script>
+
+<template>
+  <div class="controls">
+    <button
+      type="button"
+      :aria-pressed="theme === 'light'"
+      @click="setTheme('light')"
+    >
+      Nền sáng
+    </button>
+    <button
+      type="button"
+      :aria-pressed="theme === 'dark'"
+      @click="setTheme('dark')"
+    >
+      Nền tối
+    </button>
+    <button type="button" @click="toggleDensity">
+      Mật độ: {{ density === 'comfortable' ? 'Thoáng' : 'Gọn' }}
+    </button>
+  </div>
+</template>
+```
+
+Để ý một chi tiết tinh tế trong đoạn `DisplayControls.vue` ở trên: vì `WORKSPACE_PREFS_KEY` cấp phát một **object thường chứa các `ref`** (`{ theme: readonly(theme), ... }`), khi bạn destructure `const { theme, density } = inject(...)` ở cấp cao nhất của `<script setup>`, hai biến `theme` và `density` vẫn là các `Ref` độc lập. Nhờ vậy, trong `<template>` bạn viết thẳng `theme === 'dark'` hay `{{ density }}` đều tự mở gói (auto-unwrap) chính xác, còn trong `<script setup>` bạn đọc bằng `theme.value`. Nếu không destructure mà giữ `const prefs = inject(...)`, hãy nhớ truy cập `prefs.theme.value` bên trong các biểu thức như `:aria-pressed="prefs.theme.value === 'light'"` vì ref lồng trong object thường không tự unwrap trong biểu thức so sánh.
+
+### Cơ chế tìm kiếm theo chuỗi cha và ghi đè cục bộ
+
+Khi một component gọi `inject(WORKSPACE_PREFS_KEY)`, Vue không quét toàn bộ ứng dụng. Nó đi từng bước **ngược lên chuỗi component cha** (`parent` → `grandparent` → ... → `app.provide`) và **dừng ngay tại tổ tiên gần nhất có cung cấp khóa đó**.
+
+Sơ đồ luồng dưới đây minh họa cả hai pha hoạt động trên cùng một cây component. Bạn có thể chuyển qua lại hai kịch bản để thấy cách Vue tra cứu khóa và cách hàm `setTheme` cập nhật reactive thẳng tới các consumer mà không chạm vào hai tầng bố cục ở giữa:
+
+```d2 mode=flow layout=dagre title="Tra cứu inject theo chuỗi cha và cập nhật qua mutator"
+# @flow
+# scenarios:
+#   - id: inject-resolve
+#     label: Tra cứu inject() ngược cây component
+#     steps:
+#       - edge: "(controls -> panel)[0]"
+#         description: DisplayControls gọi inject(WORKSPACE_PREFS_KEY); Vue kiểm tra cha trực tiếp là DocumentPanel.
+#       - edge: "(panel -> layout)[0]"
+#         description: DocumentPanel không provide khóa này, nên Vue tiếp tục leo lên WorkspaceLayout.
+#       - edge: "(layout -> shell)[0]"
+#         description: WorkspaceLayout cũng không có; Vue leo tới WorkspaceShell và thấy khớp WORKSPACE_PREFS_KEY.
+#       - edge: "(shell -> controls)[0]"
+#         description: Vue dừng tra cứu tại tổ tiên gần nhất và trả về object gồm theme/density (readonly) cùng hàm mutator.
+#   - id: mutator-update
+#     label: Đổi theme an toàn qua setTheme('dark')
+#     steps:
+#       - edge: "(controls -> shell)[0]"
+#         description: Người dùng bấm nút Nền tối; DisplayControls gọi setTheme('dark') thay vì tự gán theme.value.
+#       - edge: "(shell -> preview)[0]"
+#         description: WorkspaceShell kiểm tra allowlist rồi cập nhật theme.value; reactivity tự đồng bộ xuống ArticlePreview.
+#       - edge: "(shell -> controls)[1]"
+#         description: Đồng thời DisplayControls nhận theme mới qua readonly(theme) để cập nhật trạng thái aria-pressed.
+# @endflow
+direction: right
+
+controls: "DisplayControls.vue\n(Consumer)"
+panel: "DocumentPanel.vue\n(Tầng trung gian)"
+layout: "WorkspaceLayout.vue\n(Tầng trung gian)"
+shell: "WorkspaceShell.vue\n(Provider)"
+preview: "ArticlePreview.vue\n(Consumer)"
+
+controls -> panel: "1. Tìm key ở cha"
+panel -> layout: "2. Không có -> leo tiếp"
+layout -> shell: "3. Không có -> leo tiếp"
+shell -> controls: "4. Trả context đã provide"
+controls -> shell: "Gọi setTheme('dark')"
+shell -> preview: "Reactivity cập nhật giao diện"
+shell -> controls: "Reactivity cập nhật nút bấm"
+```
+
+Chính quy tắc **"tổ tiên gần nhất thắng"** mở ra một kỹ thuật rất hữu ích gọi là **ghi đè cục bộ (shadowing)**. Giả sử toàn bộ `WorkspaceShell` đang chạy giao diện sáng (`light`), nhưng bạn muốn riêng một khung hộp xem trước mẫu email nằm bên trong luôn cố định ở giao diện tối (`dark`) để người dùng so sánh. Bạn chỉ cần bọc riêng khung đó bằng một component trung gian cung cấp lại đúng khóa `WORKSPACE_PREFS_KEY`:
+
+```vue
+<!-- DarkPreviewBoundary.vue -->
+<script setup>
+import { inject, provide, readonly, ref } from 'vue'
+import {
+  WORKSPACE_PREFS_KEY,
+  createFallbackWorkspacePrefs,
+} from '../keys/workspace'
+
+// Kế thừa mật độ (density) từ WorkspaceShell ở ngoài, chỉ ghi đè riêng theme
+const parentPrefs = inject(
+  WORKSPACE_PREFS_KEY,
+  createFallbackWorkspacePrefs,
+  true,
+)
+const forcedTheme = ref('dark')
+
+provide(WORKSPACE_PREFS_KEY, {
+  ...parentPrefs,
+  theme: readonly(forcedTheme),
+  // Khóa không cho đổi theme bên trong khung mẫu cố định
+  setTheme: () => {},
+})
+</script>
+
+<template>
+  <div class="dark-preview-boundary" data-theme="dark">
+    <slot />
+  </div>
+</template>
+```
+
+Mọi `ArticlePreview` nằm bên trong `<DarkPreviewBoundary>` sẽ tự nhận `theme = 'dark'`, trong khi các `ArticlePreview` nằm bên ngoài vẫn tiếp tục nhận `theme` động của `WorkspaceShell` mà không hề bị ảnh hưởng.
+
+## App-level provide và ranh giới phạm vi
+
+### Đăng ký dependency dùng chung toàn ứng dụng với app.provide
+
+Ngoài việc gọi `provide()` bên trong một component, Vue 3 cho phép cấp phát dependency ngay ở cấp gốc ứng dụng bằng **`app.provide(key, value)`** trong `src/main.js`. Mọi component thuộc instance `app` đó đều có thể `inject()` khóa này, kể cả những component nằm ở các nhánh route tách biệt nhau.
+
+```js
+// src/main.js
+import { createApp, readonly } from 'vue'
+import App from './App.vue'
+import { APP_CONFIG_KEY } from './keys/appConfig'
+
+const app = createApp(App)
+
+// Phù hợp cho cấu hình chỉ đọc, bộ định dạng (i18n/date) hoặc plugin dùng chung
+app.provide(
+  APP_CONFIG_KEY,
+  readonly({
+    appName: 'Vue Workspace',
+    locale: 'vi-VN',
+    maxAttachmentSizeMb: 10,
+  }),
+)
+
+app.mount('#app')
+```
+
+`app.provide()` đặc biệt hữu ích cho cấu hình ứng dụng chỉ đọc, bộ định dạng ngày giờ/tiền tệ, hoặc khi bạn viết một Vue plugin muốn cấp dịch vụ cho toàn bộ cây component mà không bắt người dùng bọc thêm một `<Provider>` ở `App.vue`.
+
+Một tiện ích đáng biết đi kèm từ **Vue 3.3+** là **`hasInjectionContext()`**. Nếu bạn viết một hàm tiện ích hoặc composable dùng chung có thể bị gọi cả trong lẫn ngoài `<script setup>`, bạn có thể kiểm tra trước thay vì nhận cảnh báo runtime:
+
+```js
+import { hasInjectionContext, inject } from 'vue'
+import { APP_CONFIG_KEY } from '../keys/appConfig'
+
+export function useAppLocale() {
+  if (!hasInjectionContext()) {
+    return 'vi-VN'
+  }
+  const config = inject(APP_CONFIG_KEY, null)
+  return config?.locale ?? 'vi-VN'
+}
+```
+
+### Ranh giới bảo mật và cô lập trạng thái khi dùng provide
+
+Vì `provide()` mở một kênh truyền dữ liệu xuyên nhiều tầng component, hãy giữ ba nguyên tắc phòng thủ sau ngay từ lúc thiết kế:
+
+1. **Nguyên tắc đặc quyền tối thiểu (least privilege):** chỉ đưa vào `provide()` đúng những trường và hành động mà nhánh con cần dùng. Bọc mọi state chia sẻ bằng `readonly()` và xác thực tham số đầu vào bằng allowlist trong các hàm mutator như `setTheme`, thay vì tin rằng mọi consumer sẽ luôn truyền dữ liệu hợp lệ.
+2. **Không đưa bí mật hoặc thông tin nhạy cảm vào `app.provide()`:** bất cứ thứ gì gắn ở `app.provide()` đều có thể bị đọc bởi *mọi* component trong ứng dụng — kể cả các component từ thư viện bên thứ ba bạn cài vào. Đừng đặt token xác thực, khóa bí mật hay dữ liệu nhạy cảm của người dùng vào ngữ cảnh toàn cục theo cách này; hãy giữ chúng ở tầng service/API có kiểm soát rõ ràng.
+3. **Cô lập theo từng request khi chạy SSR:** trong ứng dụng render phía máy chủ (SSR), mỗi request cần tạo một instance `createSSRApp()` mới và gọi `app.provide()` trên instance riêng của request đó — không chia sẻ một object state toàn cục ở cấp module giữa các request. Việc gắn state theo từng app instance giúp tránh rò rỉ dữ liệu người dùng này sang người dùng khác (xem thêm chi tiết về kiến trúc SSR tại [SSR và SSG với Nuxt](../trien-khai-va-production/ssr-va-ssg-voi-nuxt.mdx)).
+
+## Khi nào chọn provide inject thay vì props hay Pinia
+
+Nhiều người sau khi biết `provide`/`inject` thường đặt câu hỏi: "Vậy có nên thay hết `props` bằng `provide`, hoặc bỏ luôn Pinia không?" Câu trả lời ngắn gọn là **không** — ba công cụ này giải quyết ba phạm vi khác nhau hoàn toàn.
+
+| Tiêu chí | Props và emits | Provide và inject | Pinia store |
+| --- | --- | --- | --- |
+| Phạm vi dữ liệu | Cha và con trực tiếp (1–2 tầng) | Một nhánh cây component (nhiều tầng) hoặc cấp `app` | Toàn ứng dụng, xuyên các nhánh và route không có quan hệ cha-con |
+| Tính tường minh tại nơi gọi | Rất cao — nhìn vào template biết ngay đầu vào và đầu ra | Thấp hơn — phụ thuộc ẩn theo khóa `Symbol` từ tổ tiên | Cao — gọi rõ `useXStore()` và theo dõi được bằng Vue DevTools |
+| Hỗ trợ nhiều bản sao độc lập cùng lúc trên một trang | Có (mỗi component nhận props riêng) | Có (hai `<WorkspaceShell>` đặt cạnh nhau có hai ngữ cảnh tách biệt) | Mặc định mỗi store là một singleton toàn cục |
+| Trường hợp dùng đẹp nhất | Component UI hiển thị dữ liệu, form control cơ bản | Compound components (`Tabs`/`Tab`, `Form`/`FormField`), theme/layout theo vùng, dependency injection | Giỏ hàng, phiên đăng nhập, cache dữ liệu nghiệp vụ dùng chung nhiều màn hình |
+
+Mình khuyên một quy tắc chọn mặc định dễ áp dụng:
+
+- **Bắt đầu bằng `props` và `emits`** cho mọi giao tiếp 1–2 tầng. Hợp đồng hiện rõ ngay trên thẻ component giúp người đọc hiểu code cực nhanh.
+- **Chuyển sang `provide` và `inject`** khi dữ liệu phải đi xuyên qua từ 3 tầng trở lên mà các tầng giữa không dùng tới, khi bạn xây bộ **compound components** (như `Accordion`/`AccordionItem`, `Form`/`Field` cần tự gắn kết với cha bọc ngoài), hoặc khi cần nhiều vùng độc lập trên cùng một màn hình (ví dụ hai khung `WorkspaceShell` song song, mỗi khung có `theme` riêng).
+- **Chọn Pinia** khi nhiều phần không có quan hệ tổ tiên-hậu duệ cần cùng đọc và ghi một state nghiệp vụ, hoặc khi bạn cần lịch sử state, action bất đồng bộ có cấu trúc và plugin mở rộng.
+
+## Ví dụ hoàn chỉnh không gian làm việc WorkspaceShell
+
+Dưới đây là trọn bộ ví dụ đã ghép đầy đủ: module khóa `Symbol` + allowlist, provider `WorkspaceShell.vue`, hai tầng trung gian sạch bóng props (`WorkspaceLayout.vue`, `DocumentPanel.vue`) và hai consumer nằm sâu bên dưới (`DisplayControls.vue`, `ArticlePreview.vue`). Bạn có thể tạo các file này trong `src/` của dự án Vue 3 (hoặc mở trong Vue SFC Playground) để chạy thử ngay.
+
+<Tabs items={['keys/workspace.js', 'WorkspaceShell.vue', 'Tầng trung gian', 'DisplayControls.vue', 'ArticlePreview.vue']}>
+  <Tab value="keys/workspace.js">
+```js
+import { readonly, ref } from 'vue'
+
+export const ALLOWED_THEMES = ['light', 'dark']
+export const ALLOWED_DENSITIES = ['comfortable', 'compact']
+
+export const WORKSPACE_PREFS_KEY = Symbol('workspace-preferences')
+
+export function createFallbackWorkspacePrefs() {
+  const theme = ref('light')
+  const density = ref('comfortable')
+
+  return {
+    theme: readonly(theme),
+    density: readonly(density),
+    setTheme: () => {},
+    toggleDensity: () => {},
+  }
+}
+```
+  </Tab>
+  <Tab value="WorkspaceShell.vue">
+```vue
+<script setup>
+import { provide, readonly, ref } from 'vue'
+import {
+  ALLOWED_THEMES,
+  WORKSPACE_PREFS_KEY,
+} from '../keys/workspace'
+import WorkspaceLayout from './WorkspaceLayout.vue'
+
+const props = defineProps({
+  initialTheme: {
+    type: String,
+    default: 'light',
+    validator: (value) => ALLOWED_THEMES.includes(value),
+  },
+})
+
+const theme = ref(ALLOWED_THEMES.includes(props.initialTheme) ? props.initialTheme : 'light')
+const density = ref('comfortable')
+
+function setTheme(nextTheme) {
+  if (!ALLOWED_THEMES.includes(nextTheme)) return
+  theme.value = nextTheme
+}
+
+function toggleDensity() {
+  density.value = density.value === 'comfortable' ? 'compact' : 'comfortable'
+}
+
+provide(WORKSPACE_PREFS_KEY, {
+  theme: readonly(theme),
+  density: readonly(density),
+  setTheme,
+  toggleDensity,
+})
+</script>
+
+<template>
+  <section class="workspace-shell" :data-theme="theme" :data-density="density">
+    <header class="shell-bar">
+      <strong>Không gian tài liệu</strong>
+      <span>Chế độ: {{ theme }} · Mật độ: {{ density }}</span>
+    </header>
+
+    <!-- Không cần truyền bất kỳ prop theme/density nào xuống tầng giữa -->
+    <WorkspaceLayout />
+  </section>
+</template>
+
+<style scoped>
+.workspace-shell {
+  border: 1px solid #d4d4d8;
+  border-radius: 10px;
+  padding: 1rem;
+  display: grid;
+  gap: 1rem;
+}
+.workspace-shell[data-theme='dark'] {
+  background: #18181b;
+  color: #f4f4f5;
+  border-color: #3f3f46;
+}
+.shell-bar {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+</style>
+```
+  </Tab>
+  <Tab value="Tầng trung gian">
+```vue
+<!-- WorkspaceLayout.vue -->
+<script setup>
+import DocumentPanel from './DocumentPanel.vue'
+</script>
+
+<template>
+  <div class="workspace-layout">
+    <DocumentPanel />
+  </div>
+</template>
+```
+
+```vue
+<!-- DocumentPanel.vue -->
+<script setup>
+import DisplayControls from './DisplayControls.vue'
+import ArticlePreview from './ArticlePreview.vue'
+</script>
+
+<template>
+  <div class="document-panel">
+    <DisplayControls />
+    <ArticlePreview />
+  </div>
+</template>
+
+<style scoped>
+.document-panel {
+  display: grid;
+  gap: 0.75rem;
+}
+</style>
+```
+  </Tab>
+  <Tab value="DisplayControls.vue">
+```vue
+<script setup>
+import { inject } from 'vue'
+import {
+  WORKSPACE_PREFS_KEY,
+  createFallbackWorkspacePrefs,
+} from '../keys/workspace'
+
+const { theme, density, setTheme, toggleDensity } = inject(
+  WORKSPACE_PREFS_KEY,
+  createFallbackWorkspacePrefs,
+  true,
+)
+</script>
+
+<template>
+  <div class="display-controls" role="toolbar" aria-label="Tùy chỉnh hiển thị">
+    <button
+      type="button"
+      :aria-pressed="theme === 'light'"
+      @click="setTheme('light')"
+    >
+      Nền sáng
+    </button>
+    <button
+      type="button"
+      :aria-pressed="theme === 'dark'"
+      @click="setTheme('dark')"
+    >
+      Nền tối
+    </button>
+    <button type="button" @click="toggleDensity">
+      Mật độ: {{ density === 'comfortable' ? 'Thoáng' : 'Gọn' }}
+    </button>
+  </div>
+</template>
+
+<style scoped>
+.display-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+button[aria-pressed='true'] {
+  font-weight: 600;
+  text-decoration: underline;
+}
+</style>
+```
+  </Tab>
+  <Tab value="ArticlePreview.vue">
+```vue
+<script setup>
+import { inject } from 'vue'
+import {
+  WORKSPACE_PREFS_KEY,
+  createFallbackWorkspacePrefs,
+} from '../keys/workspace'
+
+const { theme, density } = inject(
+  WORKSPACE_PREFS_KEY,
+  createFallbackWorkspacePrefs,
+  true,
+)
+</script>
+
+<template>
+  <article class="article-preview" :class="`density-${density}`">
+    <h3>Ghi chú thiết kế component</h3>
+    <p>
+      Khung xem trước này đang hiển thị theo chủ đề
+      <strong>{{ theme }}</strong> với mật độ <strong>{{ density }}</strong>.
+    </p>
+    <p>
+      WorkspaceLayout và DocumentPanel ở giữa không cần khai báo hay chuyển tiếp
+      bất kỳ prop cấu hình giao diện nào.
+    </p>
+  </article>
+</template>
+
+<style scoped>
+.article-preview {
+  border: 1px dashed #a1a1aa;
+  border-radius: 8px;
+}
+.article-preview.density-comfortable {
+  padding: 1.25rem;
+  line-height: 1.7;
+}
+.article-preview.density-compact {
+  padding: 0.65rem;
+  line-height: 1.35;
+}
+</style>
+```
+  </Tab>
+</Tabs>
+
+Bạn có thể kiểm chứng ngay hai đặc tính quan trọng với ví dụ này:
+
+1. Đặt **hai thẻ `<WorkspaceShell />`** cạnh nhau trên cùng một trang — bấm đổi nền tối ở khung thứ nhất hoàn toàn không làm đổi nền ở khung thứ hai, vì mỗi `WorkspaceShell` có một ngữ cảnh `provide` riêng.
+2. Render **`<ArticlePreview />` đứng một mình** bên ngoài `WorkspaceShell` — nhờ factory function mặc định (`createFallbackWorkspacePrefs` cùng tham số `true`), component vẫn hiển thị an toàn ở chế độ `light` và `comfortable` mà không bắn lỗi `undefined`.
+
+## Lỗi hay gặp và cách tránh
+
+### Truyền giá trị thô thay vì ref khiến inject mất reactivity
+
+Nếu bạn giải gói `.value` ngay lúc gọi `provide()`, bạn chỉ đang truyền một chuỗi tĩnh `'light'` tại thời điểm khởi tạo. Khi `theme.value` đổi thành `'dark'`, các component đã `inject()` sẽ không bao giờ cập nhật.
+
+```js
+// ❌ Sai: chỉ truyền chuỗi tĩnh 'light', cắt đứt reactivity
+const theme = ref('light')
+provide(WORKSPACE_PREFS_KEY, theme.value)
+
+// ✅ Đúng: truyền bản thân ref (bọc readonly để chống sửa ngầm)
+provide(WORKSPACE_PREFS_KEY, readonly(theme))
+```
+
+### Gọi provide hoặc inject ngoài ngữ cảnh setup đồng bộ
+
+Vue gắn dữ liệu `provide`/`inject` vào component instance đang chạy đồng bộ trong `<script setup>`. Nếu bạn gọi chúng trong `onMounted`, trong click handler, hoặc **sau một lệnh `await`** trong `<script setup>`, ngữ cảnh instance hiện tại đã mất và Vue sẽ in cảnh báo `provide() can only be used inside setup()` (hoặc `inject() can only be used inside setup() or functional components`).
+
+```vue
+<script setup>
+import { inject, onMounted, provide, ref } from 'vue'
+import { WORKSPACE_PREFS_KEY } from '../keys/workspace'
+
+// ✅ Đúng: gọi đồng bộ ở cấp cao nhất ngay trong <script setup>
+const status = ref('ready')
+provide(WORKSPACE_PREFS_KEY, status)
+const existing = inject(WORKSPACE_PREFS_KEY, null)
+
+onMounted(() => {
+  // ❌ Sai: onMounted chạy sau khi setup kết thúc
+  // provide(WORKSPACE_PREFS_KEY, status)
+})
+</script>
+```
+
+Nếu component của bạn dùng `await` ở cấp cao nhất trong `<script setup>` (ví dụ với `<Suspense>`), hãy đặt mọi lời gọi `provide()` và `inject()` **trước lệnh `await` đầu tiên**.
+
+### Quên tham số thứ ba true khi truyền factory function vào inject
+
+Rất nhiều người quen với cú pháp `default: () => ({ ... })` trong `defineProps` nên viết y hệt cho `inject()`, nhưng hai API này xử lý hàm mặc định khác nhau:
+
+```js
+// ❌ Sai: thiếu tham số thứ ba -> prefs chính là HÀM createFallbackWorkspacePrefs, không phải object!
+const prefs = inject(WORKSPACE_PREFS_KEY, createFallbackWorkspacePrefs)
+
+// ✅ Đúng: thêm true để Vue gọi factory function khi không tìm thấy provider
+const prefs = inject(WORKSPACE_PREFS_KEY, createFallbackWorkspacePrefs, true)
+```
+
+Chỉ bỏ qua tham số thứ ba (hoặc để `false`) khi bản thân giá trị bạn muốn inject thực sự là một callback function (chẳng hạn một hàm logger mặc định `() => {}`).
+
+### Gọi inject trong chính component vừa provide hoặc giữa hai anh em
+
+`inject()` luôn bắt đầu tìm từ **component cha trở lên**, bỏ qua chính component hiện tại. Do đó, nếu bạn vừa `provide(KEY, value)` rồi vài dòng sau lại `inject(KEY)` trong cùng một file `.vue`, kết quả nhận được sẽ là giá trị từ tổ tiên (hoặc mặc định), chứ không phải giá trị bạn vừa provide. Tương tự, hai component anh em đặt cạnh nhau không thể `provide` cho nhau — hãy đưa `provide()` lên component cha chung gần nhất của cả hai.
+
+### Destructure object reactive lấy từ inject mà mất liên kết phản ứng
+
+Nếu provider tạo state bằng `reactive({ theme: 'light', density: 'comfortable' })` rồi truyền thẳng object đó qua `provide()`, việc viết `const { theme } = inject(KEY)` ở consumer sẽ tách ra một chuỗi tĩnh và **làm đứt reactivity** (giống hệt quy tắc của `reactive()` đã học ở bài [ref và reactive](../reactivity-va-composition-api/ref-va-reactive.mdx)).
+
+Để consumer destructure thoải mái mà không dính bẫy này, mình khuyên provider **luôn cấp phát một plain object chứa các `readonly(ref)` và hàm mutator** như trong `WorkspaceShell.vue` ở trên. Khi đó `const { theme, setTheme } = inject(...)` giữ nguyên `theme` là một ref reactive.
+
+## Bài tập ngắn
+
+Hãy xây dựng một hệ thống thông báo nhanh theo phạm vi nhánh component gồm **`src/keys/notifications.js`**, **`NotificationProvider.vue`**, **`PageFrame.vue`** (tầng trung gian), **`SaveToolbar.vue`** và **`NotificationList.vue`** thỏa mãn 4 yêu cầu sau:
+
+1. Khai báo khóa `NOTIFICATIONS_KEY = Symbol('notifications')`, danh sách mức cho phép `ALLOWED_LEVELS = ['info', 'success', 'warning']` và factory function mặc định `createFallbackNotifications()` trong `src/keys/notifications.js`.
+2. **`NotificationProvider.vue`** giữ danh sách `items` bằng `ref([])`, cấp phát xuống nhánh con gồm:
+   - `items`: đã bọc `readonly(items)`
+   - `notify({ level = 'info', message })`: kiểm tra `level` thuộc `ALLOWED_LEVELS`, cắt khoảng trắng đầu/cuối `message`, bỏ qua nếu chuỗi rỗng, giới hạn tối đa 140 ký tự và chỉ giữ tối đa 5 thông báo mới nhất trong danh sách
+   - `dismiss(id)`: xóa thông báo theo `id`
+3. **`PageFrame.vue`** chỉ bọc `<slot />`, không nhận và không truyền tiếp bất kỳ prop nào liên quan đến thông báo.
+4. **`SaveToolbar.vue`** gọi `inject()` (có dùng factory function mặc định với tham số `true`) để phát thông báo khi bấm nút "Lưu bản nháp" hoặc "Cảnh báo chưa lưu"; **`NotificationList.vue`** gọi `inject()` để hiển thị danh sách thông báo và có nút đóng từng dòng gọi `dismiss(id)`.
+
+<Accordions type="single">
+  <Accordion title="Xem đáp án gợi ý (NotificationProvider và các component tiêu thụ)">
+
+**`src/keys/notifications.js`:**
+
+```js
+import { readonly, ref } from 'vue'
+
+export const ALLOWED_LEVELS = ['info', 'success', 'warning']
+export const NOTIFICATIONS_KEY = Symbol('notifications')
+
+export function createFallbackNotifications() {
+  return {
+    items: readonly(ref([])),
+    notify: () => {},
+    dismiss: () => {},
+  }
+}
+```
+
+**`NotificationProvider.vue`:**
+
+```vue
+<script setup>
+import { provide, readonly, ref } from 'vue'
+import { ALLOWED_LEVELS, NOTIFICATIONS_KEY } from '../keys/notifications'
+
+const MAX_ITEMS = 5
+const MAX_MESSAGE_LENGTH = 140
+
+const items = ref([])
+let nextSeq = 1
+
+function notify({ level = 'info', message } = {}) {
+  if (!ALLOWED_LEVELS.includes(level)) return
+  if (typeof message !== 'string') return
+
+  const cleaned = message.trim().slice(0, MAX_MESSAGE_LENGTH)
+  if (!cleaned) return
+
+  const entry = {
+    id: `notice-${nextSeq++}`,
+    level,
+    message: cleaned,
+  }
+
+  items.value = [entry, ...items.value].slice(0, MAX_ITEMS)
+}
+
+function dismiss(id) {
+  items.value = items.value.filter((item) => item.id !== id)
+}
+
+provide(NOTIFICATIONS_KEY, {
+  items: readonly(items),
+  notify,
+  dismiss,
+})
+</script>
+
+<template>
+  <div class="notification-scope">
+    <slot />
+  </div>
+</template>
+```
+
+**`PageFrame.vue` (tầng trung gian không dính prop drilling):**
+
+```vue
+<template>
+  <section class="page-frame">
+    <slot />
+  </section>
+</template>
+```
+
+**`SaveToolbar.vue`:**
+
+```vue
+<script setup>
+import { inject } from 'vue'
+import {
+  NOTIFICATIONS_KEY,
+  createFallbackNotifications,
+} from '../keys/notifications'
+
+const { notify } = inject(
+  NOTIFICATIONS_KEY,
+  createFallbackNotifications,
+  true,
+)
+</script>
+
+<template>
+  <div class="toolbar">
+    <button
+      type="button"
+      @click="notify({ level: 'success', message: 'Đã lưu bản nháp thành công.' })"
+    >
+      Lưu bản nháp
+    </button>
+    <button
+      type="button"
+      @click="notify({ level: 'warning', message: 'Bạn còn thay đổi chưa đồng bộ.' })"
+    >
+      Báo chưa lưu
+    </button>
+  </div>
+</template>
+```
+
+**`NotificationList.vue`:**
+
+```vue
+<script setup>
+import { inject } from 'vue'
+import {
+  NOTIFICATIONS_KEY,
+  createFallbackNotifications,
+} from '../keys/notifications'
+
+const { items, dismiss } = inject(
+  NOTIFICATIONS_KEY,
+  createFallbackNotifications,
+  true,
+)
+</script>
+
+<template>
+  <ul v-if="items.length > 0" class="notice-list" aria-live="polite">
+    <li v-for="item in items" :key="item.id" :data-level="item.level">
+      <span>[{{ item.level }}] {{ item.message }}</span>
+      <button type="button" @click="dismiss(item.id)">Đóng</button>
+    </li>
+  </ul>
+</template>
+```
+
+**Cách ghép thử trong `App.vue`:**
+
+```vue
+<script setup>
+import NotificationProvider from './NotificationProvider.vue'
+import PageFrame from './PageFrame.vue'
+import SaveToolbar from './SaveToolbar.vue'
+import NotificationList from './NotificationList.vue'
+</script>
+
+<template>
+  <NotificationProvider>
+    <PageFrame>
+      <SaveToolbar />
+      <NotificationList />
+    </PageFrame>
+  </NotificationProvider>
+</template>
+```
+
+Điểm cần chú ý trong đáp án: `NotificationProvider` là nơi duy nhất giữ quyền ghi vào mảng `items`, kiểm tra `level` theo allowlist và giới hạn cả độ dài chuỗi lẫn số phần tử tối đa để giao diện không bị tràn. Cả `SaveToolbar` và `NotificationList` đều tự suy biến an toàn nhờ `createFallbackNotifications` nếu sau này được render độc lập trong test.
+
+  </Accordion>
+</Accordions>
+
+## Nguồn chính thức
+
+Toàn bộ cú pháp `provide()`, `inject()`, factory mặc định với `treatDefaultAsFactory`, khóa `Symbol` / `InjectionKey`, `readonly()`, `app.provide()` và `hasInjectionContext()` (Vue 3.3+) được đối chiếu từ tài liệu chính thức của Vue 3:
+
+- [Provide / Inject — Vue.js Guide](https://vuejs.org/guide/components/provide-inject.html): bài toán prop drilling, cấp phát ở cấp component và cấp ứng dụng, làm việc với reactivity (`readonly` + đặt hàm mutator tại provider) và khóa `Symbol`.
+- [Composition API: Dependency Injection — Vue.js API](https://vuejs.org/api/composition-api-dependency-injection.html): đặc tả đầy đủ cho `provide()`, `inject(key, defaultValue, treatDefaultAsFactory)` và `hasInjectionContext()` (Vue 3.3+).
+- [Application API (`app.provide`) — Vue.js API](https://vuejs.org/api/application.html#app-provide): cấp phát dependency ở cấp ứng dụng và quy tắc ghi đè bởi provider gần hơn.
+- [TypeScript with Composition API (Typing Provide / Inject) — Vue.js Guide](https://vuejs.org/guide/typescript/composition-api.html#typing-provide-inject): sử dụng `InjectionKey<T>` để giữ an toàn kiểu giữa provider và consumer.
+
+## Bước tiếp theo
+
+Khi đã làm chủ việc truyền dữ liệu trực tiếp qua props/emits lẫn chia sẻ dependency theo nhánh cây bằng provide/inject, bạn có thể tiếp tục với cách tải component linh hoạt hoặc quản lý state xuyên toàn ứng dụng:
+
+<Cards>
+  <Card
+    title="Props và emits"
+    href="/docs/thiet-ke-component/props-va-emits"
+    description="Ôn lại hợp đồng luồng dữ liệu một chiều cho giao tiếp trực tiếp giữa parent và child."
+  />
+  <Card
+    title="Component động và bất đồng bộ"
+    href="/docs/thiet-ke-component/component-dong-va-bat-dong-bo"
+    description="Đổi component theo trạng thái, trì hoãn tải với defineAsyncComponent và cân nhắc KeepAlive."
+  />
+  <Card
+    title="Quản lý trạng thái với Pinia"
+    href="/docs/routing-va-trang-thai/pinia"
+    description="Chọn state dùng chung toàn ứng dụng, tạo store và truy cập state mà không mất reactivity."
+  />
+  <Card
+    title="Vue và TypeScript"
+    href="/docs/typescript-va-kiem-thu/vue-va-typescript"
+    description="Định kiểu chặt chẽ cho props, emits, InjectionKey và chạy kiểm tra kiểu với vue-tsc."
+  />
+</Cards>

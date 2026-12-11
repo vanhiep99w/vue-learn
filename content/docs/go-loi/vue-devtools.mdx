@@ -3,8 +3,822 @@ title: "Gỡ lỗi với Vue Devtools"
 description: "Dùng cây component, thông tin state và timeline để lần theo thay đổi trên giao diện."
 ---
 
-Dùng cây component, thông tin state và timeline để lần theo thay đổi trên giao diện.
+import { Accordion, Accordions } from 'fumadocs-ui/components/accordion';
+import { File, Files, Folder } from 'fumadocs-ui/components/files';
+import { Step, Steps } from 'fumadocs-ui/components/steps';
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
+import { TypeTable } from 'fumadocs-ui/components/type-table';
 
-<Callout type="info">
-  Đây là bài khung. Nội dung, ví dụ và bài thực hành sẽ được bổ sung ở lượt biên soạn chi tiết.
+Bạn bấm bộ lọc trạng thái trên một màn hình Vue 3 và cả danh sách bỗng trắng trơn. Thử tiếp một nút cập nhật nằm trên thẻ con, trạng thái có đổi nhưng khung chi tiết bên phải lại tự nhảy sang mục khác. Phản xạ quen thuộc lúc đó là rải `console.log()` khắp ba bốn tệp `.vue`, tải lại trang, rồi căng mắt đối chiếu từng dòng log rời rạc trong Console — nhưng cách đó vẫn không cho bạn thấy toàn cảnh component nào đang giữ state gì và chuỗi sự kiện vừa nổ ra theo thứ tự nào.
+
+**Vue DevTools** sinh ra đúng cho khoảnh khắc đó. Thay vì đoán mù qua log tĩnh, bạn nhìn thẳng vào **cây component** đang sống trên trang, đọc và **sửa thử trực tiếp state** để kiểm chứng giả thuyết trong vài giây, rồi mở **Timeline** để xem từng cú click đã kích hoạt những `emit` và lượt render nào. Bài này đi theo một ứng dụng Vue 3 (`<script setup>`) hoàn chỉnh tên là **TicketTriage** — bảng điều phối phiếu hỗ trợ nội bộ có cài sẵn hai lỗi giao diện điển hình — để bạn thực hành khoanh vùng từ triệu chứng ngoài màn hình về đúng dòng mã nguồn.
+
+<Callout type="info" title="Phạm vi bài viết và yêu cầu đầu vào">
+  Bài này giả định bạn đã quen `<script setup>`, `ref()`, `computed()`, `props` và `emits` ([Props và emits](../thiet-ke-component/props-va-emits.mdx), [ref và reactive](../reactivity-va-composition-api/ref-va-reactive.mdx)). Bài chỉ tập trung vào **cách dùng Vue DevTools để quan sát cây component, kiểm tra/sửa state và lần dấu timeline**. Các nguyên nhân sâu về mất reactivity nằm ở [Lỗi reactivity thường gặp](./loi-reactivity.mdx), lỗi 404/hydration nằm ở [Lỗi routing và hydration](./loi-routing-va-hydration.mdx), còn đo tốc độ thực tế trên bản build production nằm ở [Hiệu năng Vue](../trien-khai-va-production/hieu-nang.mdx).
+
+  **Lưu ý thực hành:** Hãy tạo một dự án Vue 3 + Vite riêng ở thư mục bên ngoài repo tài liệu `vue-learn` (bằng `npm create vue@latest`) để gõ lại ví dụ **TicketTriage** và mở Vue DevTools quan sát trực tiếp.
 </Callout>
+
+## Mục lục
+
+- [Cài đặt và mở Vue DevTools cho dự án Vue 3](#cài-đặt-và-mở-vue-devtools-cho-dự-án-vue-3)
+  - [Chọn Vite plugin hay tiện ích mở rộng trình duyệt](#chọn-vite-plugin-hay-tiện-ích-mở-rộng-trình-duyệt)
+  - [Giữ DevTools trong phạm vi phát triển và ranh giới phòng thủ](#giữ-devtools-trong-phạm-vi-phát-triển-và-ranh-giới-phòng-thủ)
+- [Ví dụ chính TicketTriage để thực hành gỡ lỗi](#ví-dụ-chính-tickettriage-để-thực-hành-gỡ-lỗi)
+  - [Cấu trúc cây component của TicketTriage](#cấu-trúc-cây-component-của-tickettriage)
+  - [Mã nguồn hoàn chỉnh kèm hai triệu chứng lỗi để tái hiện](#mã-nguồn-hoàn-chỉnh-kèm-hai-triệu-chứng-lỗi-để-tái-hiện)
+- [Lần theo giao diện qua cây component](#lần-theo-giao-diện-qua-cây-component)
+  - [Định vị phần tử DOM về đúng component chủ sở hữu](#định-vị-phần-tử-dom-về-đúng-component-chủ-sở-hữu)
+  - [Đọc cấu trúc cha con và đặt tên component rõ ràng](#đọc-cấu-trúc-cha-con-và-đặt-tên-component-rõ-ràng)
+- [Đọc và thử nghiệm trực tiếp thông tin state](#đọc-và-thử-nghiệm-trực-tiếp-thông-tin-state)
+  - [Phân biệt props, setup state, computed và attrs trong khung kiểm tra](#phân-biệt-props-setup-state-computed-và-attrs-trong-khung-kiểm-tra)
+  - [Bắt triệu chứng A bằng cách soi và sửa thử state](#bắt-triệu-chứng-a-bằng-cách-soi-và-sửa-thử-state)
+- [Lần dấu chuỗi sự kiện bằng Timeline](#lần-dấu-chuỗi-sự-kiện-bằng-timeline)
+  - [Các lớp sự kiện cần đọc trên Timeline](#các-lớp-sự-kiện-cần-đọc-trên-timeline)
+  - [Bắt triệu chứng B qua Component Events và Performance](#bắt-triệu-chứng-b-qua-component-events-và-performance)
+- [Lỗi hay gặp khi dùng Vue DevTools](#lỗi-hay-gặp-khi-dùng-vue-devtools)
+  - [Cài song song nhiều phiên bản extension Vue DevTools](#cài-song-song-nhiều-phiên-bản-extension-vue-devtools)
+  - [Mở tệp HTML trực tiếp hoặc soi bản build production khiến tab Vue biến mất](#mở-tệp-html-trực-tiếp-hoặc-soi-bản-build-production-khiến-tab-vue-biến-mất)
+  - [Lệch phiên bản vite-plugin-vue-devtools với Vite hoặc sai thứ tự plugin](#lệch-phiên-bản-vite-plugin-vue-devtools-với-vite-hoặc-sai-thứ-tự-plugin)
+  - [Sửa state trong DevTools rồi nhầm tưởng mã nguồn đã được cập nhật](#sửa-state-trong-devtools-rồi-nhầm-tưởng-mã-nguồn-đã-được-cập-nhật)
+  - [Bật cờ DevTools trên production hoặc lưu thông tin nhạy cảm vào state](#bật-cờ-devtools-trên-production-hoặc-lưu-thông-tin-nhạy-cảm-vào-state)
+  - [Mở tab Timeline muộn hoặc dùng số đo dev để kết luận hiệu năng thật](#mở-tab-timeline-muộn-hoặc-dùng-số-đo-dev-để-kết-luận-hiệu-năng-thật)
+- [Bài tập ngắn](#bài-tập-ngắn)
+- [Nguồn chính thức](#nguồn-chính-thức)
+- [Bước tiếp theo](#bước-tiếp-theo)
+
+## Cài đặt và mở Vue DevTools cho dự án Vue 3
+
+### Chọn Vite plugin hay tiện ích mở rộng trình duyệt
+
+Vue DevTools cho Vue 3 (từ bản v7 trở lên, chỉ hỗ trợ Vue 3) có hai cách dùng chính: **Vite plugin (`vite-plugin-vue-devtools`)** nhúng thẳng bảng công cụ vào trang khi chạy `vite dev`, và **Browser Extension** cài từ Chrome Web Store (dùng chung cho Chrome, Edge, Brave, Arc và các trình duyệt nhân Chromium).
+
+Nếu dự án của bạn chạy bằng Vite, **mình khuyên dùng `vite-plugin-vue-devtools` làm mặc định**. Khi tạo dự án mới bằng `npm create vue@latest`, công cụ đã có sẵn lựa chọn bật plugin này ngay từ đầu. Lý do rất thực tế: bạn không bị vướng xung đột giữa các bản extension cũ trên trình duyệt, mọi thành viên trong nhóm đều có cùng bộ tính năng, và bản Vite plugin mở khóa thêm những công cụ cực tiện chỉ có khi biết cấu trúc dự án như **Component Inspector** (chấm chuột lên DOM để mở thẳng tệp `.vue` trong trình soạn thảo), tab **Graph** (xem đồ thị phụ thuộc reactive) và **Inspect** (xem Vite biên dịch module).
+
+Còn **Browser Extension** phát huy tác dụng khi bạn cần soi nhanh một ứng dụng Vue 3 không dùng Vite (hoặc một bản dựng thử không cài sẵn plugin), hoặc khi bạn quen làm việc hoàn toàn bên trong cửa sổ Chrome DevTools (`F12` → tab **Vue**).
+
+<Tabs items={['Vite plugin (Vite 8.3+ / DevTools v9)', 'Vite plugin (Bản v8 / Vite cũ hơn)', 'Browser Extension (Chrome / Edge)']}>
+  <Tab value="Vite plugin (Vite 8.3+ / DevTools v9)">
+    Từ `vite-plugin-vue-devtools` v9, plugin yêu cầu Vite 8.3.0+ kèm gói `@vitejs/devtools` và tùy chọn `devtools: { apply: 'serve' }` để chỉ kích hoạt khi chạy dev server:
+
+    ```npm
+    npm add -D vite-plugin-vue-devtools @vitejs/devtools
+    ```
+
+    ```js title="vite.config.js"
+    import { defineConfig } from 'vite'
+    import vue from '@vitejs/plugin-vue'
+    import vueDevTools from 'vite-plugin-vue-devtools'
+
+    export default defineConfig({
+      devtools: {
+        // Chỉ chạy khung Vite DevTools khi phục vụ môi trường dev
+        apply: 'serve',
+      },
+      plugins: [vue(), vueDevTools()],
+    })
+    ```
+  </Tab>
+  <Tab value="Vite plugin (Bản v8 / Vite cũ hơn)">
+    Nếu dự án đang ở Vite 5–7 hoặc mẫu `create-vue` cài `vite-plugin-vue-devtools@8`, bạn không cần `@vitejs/devtools` hay mục `devtools`:
+
+    ```npm
+    npm add -D vite-plugin-vue-devtools@8
+    ```
+
+    ```js title="vite.config.js"
+    import { defineConfig } from 'vite'
+    import vue from '@vitejs/plugin-vue'
+    import vueDevTools from 'vite-plugin-vue-devtools'
+
+    export default defineConfig({
+      plugins: [vue(), vueDevTools()],
+    })
+    ```
+  </Tab>
+  <Tab value="Browser Extension (Chrome / Edge)">
+    1. Gỡ bỏ hoặc tắt mọi bản Vue DevTools đời cũ (v5, v6 dành cho Vue 2) trong `chrome://extensions` để tránh xung đột.
+    2. Cài bản **Vue.js devtools** chính thức (v7+ dành cho Vue 3) từ Chrome Web Store.
+    3. Khởi động ứng dụng bằng `npm run dev`, mở địa chỉ `http://localhost:5173`, nhấn `F12` (hoặc `Cmd+Option+I` trên macOS) và chuyển sang tab **Vue**.
+  </Tab>
+</Tabs>
+
+Sau khi chạy `npm run dev` với Vite plugin, một thanh nổi (dock) nhỏ xuất hiện ở cạnh màn hình; bạn bấm vào biểu tượng Vue (hoặc nhấn `Ctrl+K` / `Cmd+K` để mở Command Palette khi bảng đang mở) là vào thẳng khu vực kiểm tra. Nếu ứng dụng của bạn dùng nhiều Vue app instance trên cùng một trang, góc trên bên trái của DevTools cho phép chuyển qua lại giữa từng instance.
+
+### Giữ DevTools trong phạm vi phát triển và ranh giới phòng thủ
+
+Vue DevTools cho phép đọc trọn cây component, sửa trực tiếp state trong bộ nhớ và nhảy thẳng vào tệp mã nguồn trên máy. Vì quyền quan sát sâu như vậy, công cụ này **chỉ thuộc về môi trường phát triển cục bộ**, không phải tính năng chạy trên bản phát hành công khai.
+
+Ba nguyên tắc phòng thủ bạn nên kiểm tra trước khi đưa ứng dụng lên mạng:
+
+1. **Giữ `__VUE_PROD_DEVTOOLS__` ở giá trị `false` khi build production:** Với bản Vue `esm-bundler` mà Vite sử dụng, cờ biên dịch (**compile-time flag** — hằng số được bộ đóng gói thay thế lúc build để cắt bỏ nhánh mã thừa) `__VUE_PROD_DEVTOOLS__` mặc định là `false`. Nhờ vậy, nhánh mã tích hợp DevTools bị loại hoàn toàn khỏi bundle cuối qua tree-shaking. Đừng bật `__VUE_PROD_DEVTOOLS__: true` trên bản production công khai vì vừa làm nặng gói JavaScript, vừa để lộ cấu trúc component và toàn bộ state nội bộ cho bất kỳ ai mở trình duyệt.
+2. **Giới hạn Vite plugin ở chế độ `serve` và máy cục bộ:** Dùng `apply: 'serve'` (với v9) và không mở cổng dev server ra mạng công cộng thiếu kiểm soát (ví dụ chạy `--host 0.0.0.0` trên mạng không tin cậy), vì tính năng mở tệp trong trình soạn thảo (Open in Editor) chỉ phục vụ máy đang lập trình.
+3. **Không bao giờ giữ bí mật hay token nhạy cảm trong state client:** Ngay cả khi đã tắt Vue DevTools trên production, bất kỳ dữ liệu nào gửi xuống trình duyệt đều thuộc phía người dùng và có thể đọc được bằng công cụ của trình duyệt. Phiên xác thực nhạy cảm nên để máy chủ kiểm soát (như cookie `HttpOnly`, `Secure`, `SameSite`); state Vue chỉ giữ thông tin hiển thị tối thiểu cần vẽ giao diện.
+
+## Ví dụ chính TicketTriage để thực hành gỡ lỗi
+
+Để mọi thao tác trên **cây component**, **khung state** và **Timeline** đều nhìn thấy tận mắt thay vì đọc lý thuyết suông, mình và bạn sẽ dùng một ứng dụng nhỏ là **TicketTriage** — màn hình lọc và điều phối phiếu hỗ trợ nội bộ. Ứng dụng đủ đơn giản để gõ xong trong vài phút, nhưng vẫn có đầy đủ tầng cha-con, props truyền xuống, sự kiện `emit` đi lên và dữ liệu dẫn xuất `computed`.
+
+### Cấu trúc cây component của TicketTriage
+
+Trong dự án Vue 3 + Vite thực hành riêng của bạn, tổ chức thư mục `src/` như sau:
+
+<Files>
+  <Folder name="src" defaultOpen>
+    <Folder name="data" defaultOpen>
+      <File name="tickets.js" />
+    </Folder>
+    <Folder name="components" defaultOpen>
+      <File name="TicketFilterBar.vue" />
+      <File name="TicketCard.vue" />
+      <File name="TicketList.vue" />
+      <File name="TicketInspectorPanel.vue" />
+    </Folder>
+    <File name="App.vue" />
+    <File name="main.js" />
+  </Folder>
+</Files>
+
+Sơ đồ dưới đây vẽ lại đúng cây component mà bạn sẽ nhìn thấy trong tab **Components** của Vue DevTools, kèm ranh giới dữ liệu đi xuống (`props`) và sự kiện đi lên (`emits`):
+
+```d2 title="Cây component và luồng props/emits trong TicketTriage"
+direction: down
+
+app: "App.vue\nState: tickets, selectedStatus, searchQuery, selectedId\nComputed: filteredTickets, selectedTicket"
+
+filter: "TicketFilterBar.vue\nProps: status, query"
+list: "TicketList.vue\nProps: tickets, selectedId"
+inspector: "TicketInspectorPanel.vue\nProps: ticket"
+card: "TicketCard.vue (lặp theo v-for)\nProps: ticket, active"
+
+app -> filter: "props: status, query"
+filter -> app: "emit: update:status, update:query"
+app -> list: "props: tickets, selectedId"
+list -> card: "props: ticket, active"
+card -> list: "emit: select, advance-status"
+list -> app: "chuyển tiếp: select, advance-status"
+app -> inspector: "props: ticket"
+```
+
+Nhìn sơ đồ trước khi mở code giúp bạn có sẵn "bản đồ" trong đầu: `App.vue` là nơi duy nhất giữ nguồn dữ liệu thật (`tickets`, `selectedStatus`, `searchQuery`, `selectedId`). Ba nhánh con chỉ nhận `props` để hiển thị và báo thao tác ngược lên qua `emits`. Khi giao diện lệch, câu hỏi luôn quy về ba chặng: *dữ liệu ở `App` có đúng không?*, *`props` xuống con có khớp không?*, và *con đã `emit` cái gì lên?*
+
+### Mã nguồn hoàn chỉnh kèm hai triệu chứng lỗi để tái hiện
+
+Trong bộ mã dưới đây có **cố tình đặt sẵn hai lỗi giao diện nhỏ** (được chú thích rõ bằng `// LỖI MẪU A` và `// LỖI MẪU B`) để bạn tự chạy, tự thấy triệu chứng trên màn hình, rồi dùng chính Vue DevTools lần ra ở hai mục kế tiếp.
+
+Trước tiên là danh sách phiếu mẫu cố định ở `src/data/tickets.js`:
+
+```js title="src/data/tickets.js"
+export const INITIAL_TICKETS = [
+  {
+    id: 101,
+    code: 'TK-101',
+    title: 'Không xuất được hóa đơn PDF trên Safari',
+    assignee: 'Lan Anh',
+    status: 'open',
+    priority: 'high',
+  },
+  {
+    id: 102,
+    code: 'TK-102',
+    title: 'Độ trễ đồng bộ tồn kho tăng cao sau 14h',
+    assignee: 'Minh Khôi',
+    status: 'open',
+    priority: 'urgent',
+  },
+  {
+    id: 103,
+    code: 'TK-103',
+    title: 'Cập nhật mẫu email xác nhận đơn hàng',
+    assignee: 'Thu Hà',
+    status: 'in_progress',
+    priority: 'normal',
+  },
+  {
+    id: 104,
+    code: 'TK-104',
+    title: 'Chỉnh khoảng cách nút lưu trên màn hình nhỏ',
+    assignee: 'Quốc Huy',
+    status: 'done',
+    priority: 'normal',
+  },
+]
+
+export const STATUS_LABELS = {
+  open: 'Đang mở',
+  in_progress: 'Đang xử lý',
+  done: 'Hoàn tất',
+}
+```
+
+Tiếp theo là thanh lọc `src/components/TicketFilterBar.vue`. Hãy chú ý giá trị `value` trong các thẻ `<option>` (chứa **Lỗi mẫu A**):
+
+```vue title="src/components/TicketFilterBar.vue"
+<script setup>
+defineOptions({ name: 'TicketFilterBar' })
+
+defineProps({
+  status: { type: String, required: true },
+  query: { type: String, required: true },
+})
+
+const emit = defineEmits(['update:status', 'update:query'])
+</script>
+
+<template>
+  <section class="filter-bar" aria-label="Bộ lọc phiếu hỗ trợ">
+    <input
+      type="search"
+      :value="query"
+      placeholder="Tìm theo mã phiếu hoặc tiêu đề..."
+      @input="emit('update:query', $event.target.value)"
+    />
+
+    <select
+      aria-label="Lọc theo trạng thái"
+      :value="status"
+      @change="emit('update:status', $event.target.value)"
+    >
+      <option value="all">Tất cả trạng thái</option>
+      <!-- LỖI MẪU A: giá trị viết hoa không khớp dữ liệu 'open' / 'in_progress' / 'done' -->
+      <option value="OPEN">Đang mở</option>
+      <option value="IN_PROGRESS">Đang xử lý</option>
+      <option value="DONE">Hoàn tất</option>
+    </select>
+  </section>
+</template>
+```
+
+Sang `src/components/TicketCard.vue`. Mọi trường văn bản từ dữ liệu đều hiển thị bằng nội suy `{{ ... }}` để giữ an toàn render thay vì dùng `v-html`. Hãy để ý nút hành động bên trong thẻ `<article>` (chứa **Lỗi mẫu B**):
+
+```vue title="src/components/TicketCard.vue"
+<script setup>
+import { computed } from 'vue'
+import { STATUS_LABELS } from '../data/tickets'
+
+const props = defineProps({
+  ticket: { type: Object, required: true },
+  active: { type: Boolean, default: false },
+})
+
+const emit = defineEmits(['select', 'advance-status'])
+
+const nextActionLabel = computed(() => {
+  if (props.ticket.status === 'open') return 'Bắt đầu xử lý'
+  if (props.ticket.status === 'in_progress') return 'Đánh dấu hoàn tất'
+  return ''
+})
+</script>
+
+<template>
+  <article
+    class="ticket-card"
+    :class="{ 'is-active': active }"
+    @click="emit('select', ticket.id)"
+  >
+    <div class="ticket-meta">
+      <strong>{{ ticket.code }}</strong>
+      <span>{{ STATUS_LABELS[ticket.status] ?? ticket.status }}</span>
+    </div>
+
+    <h3>{{ ticket.title }}</h3>
+    <p>Phụ trách: {{ ticket.assignee }}</p>
+
+    <!-- LỖI MẪU B: thiếu modifier .stop nên click vào nút sẽ nổi bọt lên <article> -->
+    <button
+      v-if="nextActionLabel"
+      type="button"
+      @click="emit('advance-status', ticket.id)"
+    >
+      {{ nextActionLabel }}
+    </button>
+  </article>
+</template>
+```
+
+Component trung gian `src/components/TicketList.vue` hiển thị danh sách thẻ và chuyển tiếp sự kiện lên cha:
+
+```vue title="src/components/TicketList.vue"
+<script setup>
+import TicketCard from './TicketCard.vue'
+
+defineProps({
+  tickets: { type: Array, required: true },
+  selectedId: { type: Number, default: null },
+})
+
+const emit = defineEmits(['select', 'advance-status'])
+</script>
+
+<template>
+  <section class="ticket-list" aria-label="Danh sách phiếu hỗ trợ">
+    <p v-if="tickets.length === 0">Không có phiếu nào khớp bộ lọc hiện tại.</p>
+
+    <TicketCard
+      v-for="ticket in tickets"
+      :key="ticket.id"
+      :ticket="ticket"
+      :active="ticket.id === selectedId"
+      @select="emit('select', $event)"
+      @advance-status="emit('advance-status', $event)"
+    />
+  </section>
+</template>
+```
+
+Khung chi tiết bên phải `src/components/TicketInspectorPanel.vue`:
+
+```vue title="src/components/TicketInspectorPanel.vue"
+<script setup>
+import { STATUS_LABELS } from '../data/tickets'
+
+defineProps({
+  ticket: { type: Object, default: null },
+})
+</script>
+
+<template>
+  <aside class="inspector-panel" aria-label="Chi tiết phiếu đang chọn">
+    <h2>Chi tiết phiếu</h2>
+
+    <div v-if="ticket">
+      <p><strong>Mã:</strong> {{ ticket.code }}</p>
+      <p><strong>Tiêu đề:</strong> {{ ticket.title }}</p>
+      <p><strong>Trạng thái:</strong> {{ STATUS_LABELS[ticket.status] ?? ticket.status }}</p>
+      <p><strong>Mức ưu tiên:</strong> {{ ticket.priority }}</p>
+      <p><strong>Phụ trách:</strong> {{ ticket.assignee }}</p>
+    </div>
+
+    <p v-else>Chọn một phiếu bên trái để xem chi tiết.</p>
+  </aside>
+</template>
+```
+
+Cuối cùng là component gốc `src/App.vue` nối toàn bộ dữ liệu và thao tác lại với nhau:
+
+```vue title="src/App.vue"
+<script setup>
+import { computed, ref } from 'vue'
+import { INITIAL_TICKETS } from './data/tickets'
+import TicketFilterBar from './components/TicketFilterBar.vue'
+import TicketList from './components/TicketList.vue'
+import TicketInspectorPanel from './components/TicketInspectorPanel.vue'
+
+const NEXT_STATUS = {
+  open: 'in_progress',
+  in_progress: 'done',
+}
+
+const tickets = ref(INITIAL_TICKETS.map((item) => ({ ...item })))
+const selectedStatus = ref('all')
+const searchQuery = ref('')
+const selectedId = ref(101)
+
+const filteredTickets = computed(() => {
+  const keyword = searchQuery.value.trim().toLowerCase()
+
+  return tickets.value.filter((ticket) => {
+    const matchStatus =
+      selectedStatus.value === 'all' || ticket.status === selectedStatus.value
+    if (!matchStatus) return false
+    if (!keyword) return true
+
+    return (
+      ticket.title.toLowerCase().includes(keyword) ||
+      ticket.code.toLowerCase().includes(keyword)
+    )
+  })
+})
+
+const selectedTicket = computed(
+  () => tickets.value.find((ticket) => ticket.id === selectedId.value) ?? null,
+)
+
+function handleAdvanceStatus(ticketId) {
+  const target = tickets.value.find((ticket) => ticket.id === ticketId)
+  if (!target) return
+  const nextStatus = NEXT_STATUS[target.status]
+  if (nextStatus) {
+    target.status = nextStatus
+  }
+}
+</script>
+
+<template>
+  <main class="triage-layout">
+    <header>
+      <h1>TicketTriage</h1>
+      <TicketFilterBar
+        :status="selectedStatus"
+        :query="searchQuery"
+        @update:status="selectedStatus = $event"
+        @update:query="searchQuery = $event"
+      />
+    </header>
+
+    <div class="triage-body">
+      <TicketList
+        :tickets="filteredTickets"
+        :selected-id="selectedId"
+        @select="selectedId = $event"
+        @advance-status="handleAdvanceStatus"
+      />
+      <TicketInspectorPanel :ticket="selectedTicket" />
+    </div>
+  </main>
+</template>
+```
+
+Chạy `npm run dev` và mở ứng dụng trên trình duyệt, bạn sẽ tái hiện ngay được hai triệu chứng rõ ràng:
+
+- **Triệu chứng A:** Đổi dropdown lọc sang **"Đang mở"** → danh sách báo *"Không có phiếu nào khớp bộ lọc hiện tại."* dù rõ ràng `TK-101` và `TK-102` đang mở.
+- **Triệu chứng B:** Giữ phiếu `TK-101` đang mở trong khung **Chi tiết phiếu**, sau đó bấm nút **"Bắt đầu xử lý"** trên thẻ `TK-102` → `TK-102` chuyển sang *Đang xử lý*, nhưng khung **Chi tiết phiếu** cũng tự động bị cướp mất và nhảy sang `TK-102` dù bạn không hề muốn đổi phiếu đang xem.
+
+Bây giờ, thay vì đọc vội mã nguồn, hãy dùng đúng ba công cụ của Vue DevTools để lần ngược từ giao diện về gốc rễ của từng triệu chứng.
+
+## Lần theo giao diện qua cây component
+
+Trong một ứng dụng vài chục màn hình, rào cản đầu tiên khi gỡ lỗi không phải là sửa code, mà là **tìm đúng component đang vẽ ra vùng giao diện bị lỗi**. Tab **Components** của Vue DevTools giải quyết bước này nhanh hơn việc tìm kiếm theo chuỗi trong IDE rất nhiều.
+
+### Định vị phần tử DOM về đúng component chủ sở hữu
+
+Khi bạn nhìn thấy một dòng chữ *"Không có phiếu nào khớp bộ lọc hiện tại."* hoặc một nút bấm hành xử lạ trên màn hình, đừng lần tay mở từng nút cây từ `App` trở xuống. Hãy dùng ngay **Component Inspector** (biểu tượng mũi tên chỉ vào ô vuông trên thanh dock của Vite plugin hoặc ở góc trên tab **Components** của extension):
+
+1. Bấm kích hoạt **Component Inspector** rồi di chuột qua thẻ `TK-102` trên trang. Trình duyệt sẽ tô khung vùng DOM của component và hiện tên component sở hữu nó (`<TicketCard>`).
+2. Bấm chuột vào vùng đó. Vue DevTools lập tức mở rộng đúng nhánh trong cây `App → TicketList → TicketCard` và chọn sẵn đúng instance của `TK-102` (thay vì ba thẻ `TicketCard` còn lại).
+3. Ngay trên thanh tiêu đề của component đang chọn, bạn có ba thao tác đối chiếu hai chiều rất hữu ích:
+   - **Scroll to component:** cuộn trang tới đúng vị trí DOM của component đó (cực tiện trên trang dài có nhiều danh sách).
+   - **Inspect DOM:** nhảy sang tab Elements của trình duyệt và chọn đúng phần tử DOM gốc của component.
+   - **Open in Editor** (khi dùng Vite plugin): mở thẳng tệp `src/components/TicketCard.vue` trong VS Code hoặc trình soạn thảo bạn cấu hình.
+
+Ngoài ra, nếu bạn đã biết tên component nhưng cây quá sâu, gõ trực tiếp vào ô tìm kiếm ngay đầu tab **Components** (ví dụ `Inspector` để nhảy thẳng tới `TicketInspectorPanel`) thay vì bấm mở từng tầng.
+
+### Đọc cấu trúc cha con và đặt tên component rõ ràng
+
+Khi mở cây component của **TicketTriage**, bạn thấy ngay nhánh cấu trúc:
+
+- `<App>`
+  - `<TicketFilterBar>`
+  - `<TicketList>`
+    - `<TicketCard>` (×4 khi chưa lọc)
+  - `<TicketInspectorPanel>`
+
+Vue 3 tự suy ra tên hiển thị trong DevTools từ tên tệp khi bạn viết `<script setup>` (`TicketCard.vue` → `TicketCard`). Tuy nhiên, có hai trường hợp thực tế khiến cây component trở nên khó đọc: dự án gom mỗi component vào một thư mục kèm tệp `index.vue` (lúc đó cả cây toàn chữ `<Index>`), hoặc bạn bọc component động bằng `defineAsyncComponent` / hàm tạo wrapper.
+
+Khi gặp trường hợp đó, hãy khai báo tên tường minh ngay trong `<script setup>` bằng macro **`defineOptions()`** (có sẵn từ Vue 3.3+):
+
+```vue
+<script setup>
+// Giúp cây component trong Vue DevTools luôn hiển thị đúng tên nghiệp vụ
+defineOptions({
+  name: 'TicketFilterBar',
+})
+</script>
+```
+
+Một thói quen nhỏ nữa khi làm việc với ứng dụng lớn hơn **TicketTriage**: ngay cạnh tab **Components** là tab **Pages / Router** (xem route nào đang khớp URL, `params` và `query` thực tế là gì — xem thêm ở [Điều hướng với Vue Router](../routing-va-trang-thai/vue-router.mdx)) và tab **Pinia** (soi toàn bộ store, getter và sửa trực tiếp state dùng chung — xem thêm ở [Quản lý trạng thái với Pinia](../routing-va-trang-thai/pinia.mdx)). Khi một trang trống bất thường, kiểm tra nhanh xem `<RouterView>` có đang render đúng component route hay không trước khi soi state bên trong.
+
+## Đọc và thử nghiệm trực tiếp thông tin state
+
+Khi đã chọn đúng component trên cây bên trái, nửa bên phải của tab **Components** mở ra **khung thông tin state** — nơi mọi biến reactive, prop và giá trị dẫn xuất của component đó hiển thị theo thời gian thực.
+
+### Phân biệt props, setup state, computed và attrs trong khung kiểm tra
+
+Mỗi mục trong khung kiểm tra trả lời một câu hỏi gỡ lỗi khác nhau. Đọc đúng nhóm sẽ giúp bạn thu hẹp phạm vi nghi ngờ ngay trong lần nhìn đầu tiên:
+
+<TypeTable
+  type={{
+    props: {
+      description: 'Giá trị thật mà component cha vừa truyền xuống. Nếu props ở đây đã sai, nguyên nhân nằm ở component cha chứ không phải component hiện tại.',
+      type: 'Đầu vào từ cha',
+    },
+    'setup (ref / reactive)': {
+      description: 'State cục bộ khai báo trong <script setup> (bao gồm cả giá trị trả về từ composable). Có biểu tượng bút chì cho phép sửa trực tiếp trong lúc chạy.',
+      type: 'State sở hữu',
+    },
+    'setup (computed)': {
+      description: 'Giá trị dẫn xuất tính từ state hoặc props. Đối chiếu phần này với ref/props phía trên để kiểm tra công thức tính có cho ra đúng kết quả mong đợi hay không.',
+      type: 'Giá trị dẫn xuất',
+    },
+    attrs: {
+      description: 'Các thuộc tính HTML hoặc listener không được khai báo trong defineProps/defineEmits (fallthrough attributes). Rất hữu ích khi tìm lỗi gõ nhầm tên prop.',
+      type: 'Thuộc tính rơi xuống',
+    },
+    'provided / injected': {
+      description: 'Các khóa dependency mà component này đang cung cấp xuống dưới hoặc nhận từ tầng trên qua provide/inject.',
+      type: 'Ngữ cảnh nhánh cây',
+    },
+  }}
+/>
+
+Chú ý đặc biệt vào nhóm **`attrs`**: đây là chỗ bắt lỗi đánh máy tên prop cực nhanh. Giả sử bạn truyền `:selected-ticket-id="selectedId"` từ `App.vue` trong khi `TicketList.vue` khai báo prop là `selectedId`, giá trị bị gõ sai tên sẽ không hiện ở `props` mà rơi sang mục **`attrs`**! Nhìn thấy tên trường mình cần lại nằm trong `attrs` nghĩa là hợp đồng tên prop giữa cha và con đang lệch nhau.
+
+Một chi tiết nữa khi dùng `<script setup>`: Vue DevTools chỉ hiển thị các biến trong `setup` mà **template hoặc script thực sự tham chiếu** (hoặc các `ref`/`computed` trong phạm vi setup). Nếu bạn viết một hàm tiện ích thuần cục bộ hoặc biến không dùng trong template, nó có thể không hiện ra — đó là tối ưu bình thường của compiler, không phải lỗi của DevTools.
+
+### Bắt triệu chứng A bằng cách soi và sửa thử state
+
+Bây giờ hãy áp dụng khung kiểm tra state để phá **Triệu chứng A** (chọn *"Đang mở"* khiến danh sách phiếu trắng trơn) mà không cần thêm một dòng `console.log()` nào:
+
+<Steps>
+<Step>
+
+#### Tái hiện triệu chứng trên trình duyệt
+
+Trên màn hình **TicketTriage**, đổi ô chọn trạng thái từ *"Tất cả trạng thái"* sang **"Đang mở"**. Danh sách chuyển sang thông báo rỗng.
+
+</Step>
+<Step>
+
+#### Chọn component gốc App và đối chiếu ba giá trị trong mục setup
+
+Mở Vue DevTools → tab **Components** → bấm vào **`<App>`**. Mở rộng mục **`setup`** ở khung bên phải và nhìn cùng lúc ba dòng:
+
+- `selectedStatus`: đang hiển thị **`"OPEN"`** (chữ hoa).
+- `tickets` → mở phần tử `0`: thuộc tính `status` là **`"open"`** (chữ thường).
+- `filteredTickets` (computed): mảng rỗng **`Array[0]`**.
+
+Chỉ bằng một cái liếc mắt, bạn đã thấy hai chuỗi `"OPEN"` và `"open"` không khớp nhau.
+
+</Step>
+<Step>
+
+#### Sửa trực tiếp state trong DevTools để xác nhận giả thuyết
+
+Đưa chuột lên dòng `selectedStatus: "OPEN"` ngay trong khung kiểm tra, bấm biểu tượng **Edit** (hình cây bút), đổi giá trị thành **`"open"`** rồi nhấn `Enter`.
+
+Ngay lập tức, `filteredTickets` nhảy lên `Array[2]` và hai phiếu `TK-101`, `TK-102` hiện ra đầy đủ trên giao diện! Thao tác thử nghiệm trực tiếp này **chứng minh chắc chắn 100%** rằng `filteredTickets` và `TicketList` hoàn toàn không lỗi — thủ phạm duy nhất là nơi đã gán giá trị `"OPEN"` vào `selectedStatus`.
+
+</Step>
+<Step>
+
+#### Soi ngược nguồn phát và sửa mã nguồn
+
+Chọn `<TicketFilterBar>` ngay bên dưới `<App>`, mở tệp nguồn (bằng nút **Open in Editor** nếu dùng Vite plugin) và đổi các `<option>` trong `src/components/TicketFilterBar.vue` về đúng mã trạng thái chữ thường khớp với dữ liệu:
+
+```vue title="src/components/TicketFilterBar.vue (đã sửa Lỗi mẫu A)"
+<option value="all">Tất cả trạng thái</option>
+<option value="open">Đang mở</option>
+<option value="in_progress">Đang xử lý</option>
+<option value="done">Hoàn tất</option>
+```
+
+Lưu tệp, chọn lại **"Đang mở"** trên trình duyệt và xác nhận `selectedStatus` nhận `"open"`, danh sách hiển thị đủ 2 phiếu.
+
+</Step>
+</Steps>
+
+Nếu dùng Vite plugin và muốn kiểm tra nhanh một component đang phụ thuộc vào những tệp hoặc nguồn reactive nào, bạn cũng có thể ghé qua tab **Graph**. Còn khi bạn thấy state trong khung `setup` **đã đổi đúng giá trị mong muốn** nhưng giao diện vẫn đứng yên (hoặc `computed` không tính lại), vấn đề khi đó thuộc về mất liên kết reactivity — bạn hãy tra tiếp các mẫu xử lý chuyên sâu ở [Lỗi reactivity thường gặp](./loi-reactivity.mdx).
+
+## Lần dấu chuỗi sự kiện bằng Timeline
+
+Khung state ở tab **Components** cho bạn **ảnh chụp tại một thời điểm** (snapshot hiện tại). Nhưng với nhiều lỗi giao diện, trạng thái cuối cùng nhìn có vẻ hợp lệ — vấn đề nằm ở chỗ **một chuỗi sự kiện diễn ra quá nhanh giữa chừng** đã ghi đè lên nhau. Để thấy thứ tự xảy ra theo thời gian thực, bạn chuyển sang tab **Timeline**.
+
+### Các lớp sự kiện cần đọc trên Timeline
+
+Timeline ghi lại từng mốc diễn biến trên trang theo trục ngang và tách thành các lớp (layers) để bạn bật/tắt tùy triệu chứng:
+
+- **Mouse / Keyboard:** ghi nhận thao tác đầu vào thật của người dùng (`click`, `mousedown`, `keydown`...). Đây là "điểm nổ" mở đầu cho mọi chuỗi cập nhật.
+- **Component Events:** ghi lại mọi sự kiện `emit` phát ra từ component Vue — kèm **tên sự kiện**, **component phát ra** và **tham số payload** đính kèm. Đây là lớp hữu ích nhất để bắt lỗi sai tên sự kiện, truyền sai payload hoặc phát thừa sự kiện.
+- **Performance:** ghi lại mốc bắt đầu và kết thúc của các pha `render` / `patch` trên từng component. Lưu ý quan trọng từ tài liệu Vue DevTools: **dữ liệu Performance chỉ được ghi trong khi tab Timeline đang mở** (kể cả khi bạn thu gọn bảng dock).
+- **Lớp mở rộng từ hệ sinh thái:** khi ứng dụng cài thêm Pinia hoặc Vue Router, Timeline tự hiện thêm lớp ghi nhận mutation/action của store và các lượt điều hướng route, giúp bạn ghép liền mạch một cú click với đổi URL và cập nhật store.
+
+Sơ đồ luồng dưới đây đặt cạnh nhau hai cách tiếp cận trong Vue DevTools. Chuyển qua lại giữa hai kịch bản để thấy khi nào nên đi qua **Components + State** và khi nào nên bật **Timeline**:
+
+```d2 mode=flow layout=dagre title="Khoanh vùng lỗi giao diện bằng cây component, state và timeline"
+# @flow
+# scenarios:
+#   - id: state-mismatch
+#     label: Lần lỗi lệch dữ liệu (Triệu chứng A)
+#     steps:
+#       - edge: "(ui -> inspector)[0]"
+#         description: Danh sách lọc hiện rỗng bất thường; bật Component Inspector và chấm vào vùng danh sách trên giao diện.
+#       - edge: "(inspector -> tree)[0]"
+#         description: DevTools nhảy tới TicketList rồi bạn chọn lên component cha App đang giữ state lọc.
+#       - edge: "(tree -> state)[0]"
+#         description: Khung setup cho thấy selectedStatus là "OPEN" trong khi dữ liệu tickets dùng "open" và filteredTickets rỗng.
+#       - edge: "(state -> root_state)[0]"
+#         description: Sửa thử selectedStatus thành "open" ngay trong DevTools thấy danh sách hiện lại -> khóa nguyên nhân ở TicketFilterBar.
+#   - id: event-trace
+#     label: Lần lỗi sự kiện chạy thừa (Triệu chứng B)
+#     steps:
+#       - edge: "(ui -> timeline)[0]"
+#         description: Mở sẵn tab Timeline, sau đó bấm nút "Bắt đầu xử lý" trên thẻ TK-102 để ghi trọn chuỗi sự kiện.
+#       - edge: "(timeline -> tree)[0]"
+#         description: Nhấp vào mốc Component Events thấy cùng một TicketCard phát liên tiếp cả advance-status lẫn select.
+#       - edge: "(timeline -> root_event)[0]"
+#         description: Đối chiếu lớp Mouse và Performance xác nhận click nổi bọt lên thẻ cha gây đổi selectedId và re-render TicketInspectorPanel.
+# @endflow
+direction: right
+
+ui: "Triệu chứng trên giao diện\n(sai dữ liệu hoặc nhảy mục)"
+inspector: "Component Inspector\nChọn phần tử trên DOM"
+tree: "Tab Components\nĐịnh vị component chủ"
+state: "Khung State\nĐọc & sửa thử setup/props"
+timeline: "Tab Timeline\nMouse, Component Events, Performance"
+root_state: "Kết luận lệch dữ liệu\nSửa giá trị option ở TicketFilterBar"
+root_event: "Kết luận sự kiện nổi bọt\nThêm @click.stop ở TicketCard"
+
+ui -> inspector: "Chấm phần tử lỗi"
+inspector -> tree: "Mở đúng nhánh cây"
+tree -> state: "Soi props & setup"
+state -> root_state: "Kiểm chứng bằng live-edit"
+ui -> timeline: "Tái hiện thao tác"
+timeline -> tree: "Lần component phát event"
+timeline -> root_event: "Xác nhận chuỗi render"
+```
+
+Nguyên tắc chọn công cụ rất gọn: **nếu giao diện đang đứng ở trạng thái sai, mở tab Components + State trước; nếu một thao tác gây ra hiệu ứng phụ bất ngờ hoặc không biết sự kiện có phát ra không, mở tab Timeline trước.**
+
+### Bắt triệu chứng B qua Component Events và Performance
+
+Giờ ta quay lại **Triệu chứng B** trên **TicketTriage**: bạn đang xem chi tiết phiếu `TK-101`, rồi bấm nút **"Bắt đầu xử lý"** trên thẻ `TK-102`. Trạng thái `TK-102` đổi đúng, nhưng khung **Chi tiết phiếu** cũng nhảy luôn sang `TK-102`.
+
+<Steps>
+<Step>
+
+#### Chuẩn bị đúng trạng thái và mở tab Timeline
+
+Đảm bảo bộ lọc đang ở *"Tất cả trạng thái"* và bấm chọn thẻ `TK-101` để khung bên phải hiển thị `TK-101`. Mở Vue DevTools → chuyển sang tab **Timeline**, bấm nút dọn sạch các mốc cũ (Clear) để dễ quan sát.
+
+</Step>
+<Step>
+
+#### Thực hiện đúng một cú click tái hiện lỗi
+
+Bấm đúng một lần vào nút **"Bắt đầu xử lý"** trên thẻ `TK-102`.
+
+</Step>
+<Step>
+
+#### Đọc lớp Component Events và đối chiếu lớp Performance
+
+Nhìn vào cụm mốc vừa xuất hiện trên trục thời gian:
+
+1. Ở lớp **Mouse**, chỉ có **một** sự kiện `click`.
+2. Ở lớp **Component Events**, ngay dưới cùng một dấu thời gian đó lại xuất hiện **hai chuỗi `emit` nối đuôi nhau**:
+   - Sự kiện 1: `advance-status` từ `<TicketCard>` (payload `[102]`), rồi được `<TicketList>` chuyển tiếp lên `<App>`.
+   - Sự kiện 2: **`select`** từ chính `<TicketCard>` (payload `[102]`), cũng được `<TicketList>` chuyển tiếp lên `<App>` và ghi đè `selectedId = 102`!
+3. Nhìn sang lớp **Performance**, bạn thấy ngay sau cụm sự kiện đó, không chỉ `<TicketCard>` cập nhật mà cả **`<TicketInspectorPanel>`** cũng chạy một lượt `patch` — đúng là khung chi tiết vừa nhận prop `ticket` mới của `TK-102`.
+
+</Step>
+<Step>
+
+#### Sửa lỗi nổi bọt sự kiện và kiểm chứng lại trên Timeline
+
+Nguyên nhân đã hiện ra rõ mười mươi: nút `<button>` nằm bên trong thẻ `<article @click="emit('select', ticket.id)">`, nên khi click nút mà không chặn nổi bọt (event bubbling), sự kiện click truyền tiếp lên `<article>` và kích hoạt thêm `emit('select', ticket.id)`.
+
+Thêm modifier `.stop` vào nút hành động trong `src/components/TicketCard.vue`:
+
+```vue title="src/components/TicketCard.vue (đã sửa Lỗi mẫu B)"
+<button
+  v-if="nextActionLabel"
+  type="button"
+  @click.stop="emit('advance-status', ticket.id)"
+>
+  {{ nextActionLabel }}
+</button>
+```
+
+Lưu tệp, bấm Clear trên Timeline, giữ `TK-101` đang chọn rồi bấm **"Đánh dấu hoàn tất"** trên thẻ `TK-102`. Kiểm tra lại lớp **Component Events**: bây giờ chỉ còn duy nhất sự kiện `advance-status` được phát ra, không còn `select` thừa, và `<TicketInspectorPanel>` giữ nguyên thông tin `TK-101` mà không re-render vô ích.
+
+</Step>
+</Steps>
+
+<Callout type="warn" title="Phân biệt Timeline trong Vue DevTools với đo hiệu năng production">
+  Lớp **Performance** trong Timeline rất tốt để trả lời câu hỏi định tính: *"một cú click vừa làm những component nào chạy lại render?"*. Nhưng **đừng dùng con số mili-giây ở đây để kết luận ứng dụng chậm hay nhanh**, vì bạn đang chạy ở chế độ development (gánh thêm dev warnings, DevTools hooks và module chưa đóng gói). Khi cần đo độ trễ thực tế (INP, Long Tasks), hãy build production (`vite build && vite preview`) và đo bằng Chrome DevTools như hướng dẫn ở [Hiệu năng Vue](../trien-khai-va-production/hieu-nang.mdx).
+</Callout>
+
+## Lỗi hay gặp khi dùng Vue DevTools
+
+### Cài song song nhiều phiên bản extension Vue DevTools
+
+Một trong những nguyên nhân phổ biến nhất khiến tab **Vue** không hiện trong Chrome DevTools (hoặc mở lên trắng trơn) là trình duyệt đang bật cùng lúc bản extension v6 (cũ cho Vue 2) và bản v7+ (mới cho Vue 3), hoặc bật cả extension lẫn Vite plugin mà không để ý.
+
+**Cách xử lý:** Mở `chrome://extensions`, tắt hoặc gỡ toàn bộ các bản Vue DevTools đời cũ (v5, v6). Nếu dự án đã tích hợp `vite-plugin-vue-devtools`, bạn thậm chí có thể tạm tắt extension trên `localhost` để làm việc nhất quán qua một bảng duy nhất.
+
+### Mở tệp HTML trực tiếp hoặc soi bản build production khiến tab Vue biến mất
+
+Hai tình huống rất hay làm người mới tưởng mình cài hỏng DevTools:
+
+- Mở trực tiếp tệp tĩnh qua giao thức `file://` thay vì qua HTTP dev server (`npm run dev`). Với `file://`, trình duyệt hạn chế quyền chạy content script của extension (trừ khi bạn chủ động cấp quyền *Allow access to file URLs*, và Vite cũng không chạy qua `file://`).
+- Chạy `npm run build && npm run preview` rồi thắc mắc vì sao không mở được Vue DevTools. Bản build production tắt tích hợp DevTools theo mặc định — đó là hành vi đúng và an toàn.
+
+**Cách xử lý:** Luôn dùng `npm run dev` khi gỡ lỗi bằng Vue DevTools.
+
+### Lệch phiên bản vite-plugin-vue-devtools với Vite hoặc sai thứ tự plugin
+
+Khi nâng cấp gói, nhiều dự án cài `vite-plugin-vue-devtools` v9 trên nền Vite 6 hoặc quên thêm `@vitejs/devtools` và `devtools: { apply: 'serve' }`, dẫn đến dock không khởi chạy hoặc cảnh báo thiếu Vite DevTools host. Một trường hợp khác được tài liệu chính thức ghi nhận rõ là khi dùng kèm `vite-plugin-html`, nếu đăng ký `createHtmlPlugin()` **trước** `vueDevTools()`, giao diện DevTools có thể bị lồng hoặc vỡ khung.
+
+**Cách xử lý:** Kiểm tra phiên bản Vite hiện tại để chọn đúng v8 hay v9 như bảng hướng dẫn ở đầu bài; nếu có `vite-plugin-html`, luôn đặt `vueDevTools()` đứng **trước** `createHtmlPlugin()` trong mảng `plugins`.
+
+### Sửa state trong DevTools rồi nhầm tưởng mã nguồn đã được cập nhật
+
+Chỉnh sửa trực tiếp `selectedStatus` hay `tickets` trong khung **Components** chỉ thay đổi đối tượng reactive đang sống trong RAM của tab trình duyệt hiện tại. Chỉ cần tải lại trang (`F5`) hoặc có lượt tải lại toàn trang, mọi giá trị bạn sửa trong DevTools sẽ quay về đúng trạng thái khởi tạo từ mã nguồn.
+
+**Cách xử lý:** Coi tính năng live-edit là công cụ **kiểm chứng nhanh giả thuyết** (*"nếu biến này mang giá trị X thì UI có chạy đúng không?"*). Ngay sau khi xác nhận xong, luôn quay lại sửa tệp `.vue` hoặc `.js` tương ứng rồi kiểm tra lại từ trạng thái sạch.
+
+### Bật cờ DevTools trên production hoặc lưu thông tin nhạy cảm vào state
+
+Có nhóm gặp lỗi chỉ xuất hiện trên staging/production nên vội thêm `define: { __VUE_PROD_DEVTOOLS__: true }` vào `vite.config.js` rồi quên gỡ ra trước khi phát hành chính thức. Hậu quả là mọi người dùng cuối cài extension đều soi được tên component nội bộ, cấu trúc props và state reactive của ứng dụng.
+
+**Cách xử lý:** Giữ `__VUE_PROD_DEVTOOLS__` ở mặc định `false` cho bản production công khai (nếu cần soi ở môi trường staging nội bộ được bảo vệ truy cập, tách biến môi trường build riêng và tuyệt đối không bật trên pipeline production). Đồng thời, không lưu bí mật, khóa API riêng tư hay token nhạy cảm trong state Vue.
+
+### Mở tab Timeline muộn hoặc dùng số đo dev để kết luận hiệu năng thật
+
+Nhiều bạn bấm tương tác chán chê trên trang rồi mới mở tab **Timeline**, thấy trống trơn ở mục Performance và tưởng ứng dụng không hề re-render. Trong Vue DevTools bản mới, sự kiện Performance của component chỉ được thu thập **trong lúc tab Timeline đang mở**.
+
+**Cách xử lý:** Mở sẵn tab **Timeline**, bấm Clear để xóa nhiễu cũ, rồi mới thực hiện đúng thao tác cần theo dõi. Và luôn nhớ tách bạch: Timeline dùng để lần thứ tự sự kiện và phạm vi component cập nhật; đo tốc độ thật thuộc về bản production build.
+
+## Bài tập ngắn
+
+Thực hành trọn quy trình gỡ lỗi trên chính ví dụ **TicketTriage** (sau khi đã sửa xong Lỗi mẫu A và Lỗi mẫu B) với ba nhiệm vụ ngắn sau:
+
+1. **Tự tạo và bắt lỗi sai tên prop bằng `attrs`:** Thêm một prop mới `showAssignee` (boolean, mặc định `true`) vào `TicketCard.vue` để ẩn/hiện dòng *"Phụ trách: ..."*. Ở `TicketList.vue`, cố tình truyền nhầm thành `:show-owner="false"` thay vì `:show-assignee="false"`. Không sửa vội — hãy mở tab **Components**, chọn một `<TicketCard>` và xác nhận bạn nhìn thấy `show-owner: false` nằm ở mục nào, rồi sửa lại cho đúng.
+2. **Kiểm chứng trạng thái rỗng bằng live-edit state:** Không sửa tệp `src/data/tickets.js`, hãy dùng trực tiếp khung **setup** của `<App>` trong Vue DevTools để đổi `selectedId` sang một số không tồn tại (ví dụ `999`). Quan sát `selectedTicket` (computed) và giao diện của `<TicketInspectorPanel>` phản ứng ra sao.
+3. **Lần dấu sự kiện mới trên Timeline:** Thêm một nút **"Đổi mức ưu tiên"** trong `TicketCard.vue` phát ra sự kiện `toggle-priority` (nhớ dùng `@click.stop`) và nối qua `TicketList.vue` lên `App.vue` để xoay vòng giữa `'normal'` → `'high'` → `'urgent'`. Mở sẵn tab **Timeline**, bấm nút một lần và kiểm tra:
+   - Lớp **Component Events** có chỉ hiện `toggle-priority` (không phát kèm `select`) hay không?
+   - Nếu bạn đang chọn đúng thẻ đó ở `TicketInspectorPanel`, lớp **Performance** cho thấy những component nào cập nhật? Còn nếu bạn đang chọn thẻ *khác*, `TicketInspectorPanel` có cập nhật không?
+
+<Accordions type="single">
+  <Accordion title="Gợi ý và cách tự kiểm tra trong Vue DevTools">
+    **1. Nhận diện prop sai tên qua mục `attrs`:**
+
+    - Khi `TicketList.vue` truyền `:show-owner="false"` nhưng `TicketCard.vue` chỉ khai báo `showAssignee` trong `defineProps`, mở `<TicketCard>` trong tab **Components** bạn sẽ thấy:
+      - `props`: `showAssignee: true` (vẫn dùng giá trị mặc định).
+      - `attrs`: `show-owner: false` (rơi sang fallthrough attributes vì không khớp tên prop nào).
+    - Đổi ở `TicketList.vue` thành `:show-assignee="false"`, kiểm tra lại thấy `showAssignee: false` xuất hiện đúng trong mục `props` và `attrs` sạch bóng.
+
+    **2. Kết quả khi sửa `selectedId` thành `999` ngay trong DevTools:**
+
+    - Trong `<App>` → `setup`: `selectedTicket` lập tức chuyển từ object sang `null`.
+    - Chọn xuống `<TicketInspectorPanel>` → `props`: `ticket` là `null`, còn giao diện bên phải chuyển ngay sang dòng dự phòng *"Chọn một phiếu bên trái để xem chi tiết."* nhờ nhánh `v-else`. Khi tải lại trang (`F5`), `selectedId` tự trở về `101` vì sửa trên DevTools chỉ lưu trong RAM phiên hiện tại.
+
+    **3. Nối sự kiện `toggle-priority` và đọc Timeline:**
+
+    Trong `TicketCard.vue`:
+
+    ```vue
+    <button type="button" @click.stop="emit('toggle-priority', ticket.id)">
+      Đổi ưu tiên
+    </button>
+    ```
+
+    Trong `App.vue`:
+
+    ```js
+    const PRIORITY_CYCLE = {
+      normal: 'high',
+      high: 'urgent',
+      urgent: 'normal',
+    }
+
+    function handleTogglePriority(ticketId) {
+      const target = tickets.value.find((item) => item.id === ticketId)
+      if (!target) return
+      target.priority = PRIORITY_CYCLE[target.priority] ?? 'normal'
+    }
+    ```
+
+    - Khi mở sẵn **Timeline** và bấm **"Đổi ưu tiên"** trên `TK-102` lúc đang xem `TK-101`: lớp **Component Events** chỉ ghi nhận `toggle-priority` (payload `[102]`) đi từ `TicketCard` → `TicketList`, tuyệt đối không có `select`.
+    - Ở lớp **Performance**, chỉ `<TicketCard>` của `TK-102` (và nhánh danh sách liên quan) cập nhật; `<TicketInspectorPanel>` không chạy `patch` vì `selectedTicket` vẫn trỏ tới `TK-101` không đổi thuộc tính nào. Ngược lại, nếu bạn đang xem chính `TK-102`, `<TicketInspectorPanel>` sẽ cập nhật ngay để hiển thị mức ưu tiên mới.
+  </Accordion>
+</Accordions>
+
+## Nguồn chính thức
+
+Toàn bộ tính năng, cách tích hợp Vite plugin / extension và cờ biên dịch production trong bài được đối chiếu từ tài liệu chính thức của Vue DevTools và Vue.js:
+
+- [Vue DevTools — Features](https://devtools.vuejs.org/getting-started/features): tổng quan các tab Components, Timeline (gồm ghi nhận Performance khi tab đang mở), Pages/Router, Pinia, Graph, Component Inspector và hỗ trợ nhiều Vue app.
+- [Vue DevTools — Installation](https://devtools.vuejs.org/getting-started/installation): lựa chọn giữa Vite Plugin và Chrome/Chromium Browser Extension, kèm lưu ý tương thích Vue 3.
+- [Vue DevTools — Vite Plugin](https://devtools.vuejs.org/guide/vite-plugin): cấu hình `vite-plugin-vue-devtools`, khác biệt giữa v9 (Vite 8.3.0+, `@vitejs/devtools`, `devtools: { apply: 'serve' }`) và các bản trước đó.
+- [Vue DevTools — Troubleshooting](https://devtools.vuejs.org/help/troubleshooting): xử lý lỗi hiển thị khi kết hợp `vite-plugin-html` và kiểm tra cấu hình plugin v9.
+- [Vue.js — Compile-Time Flags (`__VUE_PROD_DEVTOOLS__`)](https://vuejs.org/api/compile-time-flags.html#vue-prod-devtools): tài liệu chính thức về cờ tắt/bật DevTools trên bản build `esm-bundler`.
+- [Vue.js — Production Deployment](https://vuejs.org/guide/best-practices/production-deployment.html): sự khác nhau giữa bản development và bản production (cảnh báo, hook gỡ lỗi, tích hợp DevTools).
+- [Vue.js — `<script setup>` & `defineOptions`](https://vuejs.org/api/sfc-script-setup.html#defineoptions): cách đặt tên component tường minh để hiển thị rõ ràng trong cây component của Vue DevTools.
+
+## Bước tiếp theo
+
+Khi đã thành thạo soi cây component, đọc/sửa state và lần dấu sự kiện trên Timeline, bạn có thể chuyển sang hai nhóm lỗi chuyên sâu còn lại của chương Gỡ lỗi hoặc các bài liên quan trực tiếp:
+
+<Cards>
+  <Card
+    title="Lỗi reactivity thường gặp"
+    href="/docs/go-loi/loi-reactivity"
+    description="Khoanh vùng trường hợp state trong DevTools đã đổi nhưng UI đứng im, computed lỗi thời hoặc watcher chạy ngoài dự kiến."
+  />
+  <Card
+    title="Lỗi routing và hydration"
+    href="/docs/go-loi/loi-routing-va-hydration"
+    description="Phân biệt lỗi 404 khi tải lại route SPA với cảnh báo lệch HTML giữa server và client."
+  />
+  <Card
+    title="Hiệu năng Vue"
+    href="/docs/trien-khai-va-production/hieu-nang"
+    description="Đo tốc độ thực tế trên bản build production bằng Chrome DevTools thay vì dựa vào số đo trong môi trường dev."
+  />
+  <Card
+    title="Quản lý trạng thái với Pinia"
+    href="/docs/routing-va-trang-thai/pinia"
+    description="Tổ chức store dùng chung và theo dõi biến động state qua tích hợp Pinia trên Vue DevTools."
+  />
+</Cards>

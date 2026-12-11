@@ -3,8 +3,1155 @@ title: "Quản lý trạng thái với Pinia"
 description: "Chọn state phù hợp để chia sẻ, tạo store và truy cập state mà không mất reactivity."
 ---
 
-Chọn state phù hợp để chia sẻ, tạo store và truy cập state mà không mất reactivity.
+import { Accordion, Accordions } from 'fumadocs-ui/components/accordion';
+import { File, Files, Folder } from 'fumadocs-ui/components/files';
+import { Step, Steps } from 'fumadocs-ui/components/steps';
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
+import { TypeTable } from 'fumadocs-ui/components/type-table';
+
+Hình dung bạn đang xây **BookNest** — một cửa hàng sách trực tuyến bằng Vue 3. Trên thanh điều hướng (`AppHeader`) có huy hiệu đếm số sách trong giỏ và tên thành viên đang đăng nhập. Ở danh sách sản phẩm (`CatalogView`), người dùng bấm thêm sách vào giỏ. Trong khung giỏ hàng (`CartSummary`), họ đổi số lượng, nhập mã giảm giá và thấy tổng tiền cập nhật ngay lập tức.
+
+Ba vùng giao diện này nằm ở các nhánh khác nhau trong cây component, thậm chí trải qua nhiều màn hình khác nhau. Nếu kéo toàn bộ dữ liệu lên `App.vue` rồi truyền props xuống nhiều tầng và bắn `emit` ngược lên, bạn sẽ rơi vào cảnh **prop drilling** (chuyền dữ liệu qua nhiều component trung gian vốn không hề dùng tới nó). Ngược lại, nếu đặt vài biến `ref` ở đầu một file JavaScript rồi `import` khắp nơi, code chạy tạm được trên trình duyệt nhưng thiếu tích hợp Vue DevTools và dễ gây rò rỉ dữ liệu giữa nhiều người dùng nếu ứng dụng chạy **SSR** (Server-Side Rendering — render HTML trên máy chủ).
+
+**Pinia** là thư viện quản lý trạng thái chính thức cho Vue 3, giúp gom phần dữ liệu thật sự cần dùng chung vào các **store** (kho trạng thái tập trung) mà vẫn giữ trọn **reactivity** (khả năng tự động cập nhật giao diện khi dữ liệu đổi) của Composition API. Bài này dẫn bạn làm theo ví dụ **BookNest** để biết state nào nên đưa vào Pinia, cách tạo store bằng `<script setup>` và cách đọc ghi state mà không đánh mất reactivity.
 
 <Callout type="info">
-  Đây là bài khung. Nội dung, ví dụ và bài thực hành sẽ được bổ sung ở lượt biên soạn chi tiết.
+  Bài này giả định bạn đã quen `ref()`, `computed()`, `watch()` trong `<script setup>` cùng hợp đồng `props`/`emits`. Nếu cần ôn phạm vi truyền dữ liệu trong một cây con, xem [Provide và inject](../thiet-ke-component/provide-va-inject.mdx); phần rủi ro của state đặt ở phạm vi module trong composable nằm ở [Composables](../reactivity-va-composition-api/composables.mdx). Cách đọc Pinia bên trong navigation guard có minh họa thêm ở [Navigation guards và lazy routes](./guards-va-lazy-routes.mdx), còn quản lý loading/error và hủy request API nằm ở [Tải dữ liệu từ API](./tai-du-lieu-tu-api.mdx).
 </Callout>
+
+## Mục lục
+
+- [Chọn state phù hợp để chia sẻ](#chọn-state-phù-hợp-để-chia-sẻ)
+  - [Phân loại state theo phạm vi sử dụng](#phân-loại-state-theo-phạm-vi-sử-dụng)
+  - [Bản đồ ví dụ chính cửa hàng sách BookNest](#bản-đồ-ví-dụ-chính-cửa-hàng-sách-booknest)
+- [Cài đặt Pinia và tạo store đầu tiên](#cài-đặt-pinia-và-tạo-store-đầu-tiên)
+  - [Cài đặt và đăng ký Pinia vào ứng dụng Vue 3](#cài-đặt-và-đăng-ký-pinia-vào-ứng-dụng-vue-3)
+  - [Chọn Setup Store hay Option Store](#chọn-setup-store-hay-option-store)
+  - [Xây dựng useCartStore cho giỏ hàng BookNest](#xây-dựng-usecartstore-cho-giỏ-hàng-booknest)
+- [Truy cập state mà không mất reactivity](#truy-cập-state-mà-không-mất-reactivity)
+  - [Vì sao destructure trực tiếp làm đứt reactivity](#vì-sao-destructure-trực-tiếp-làm-đứt-reactivity)
+  - [Dùng storeToRefs cho state và getters còn actions tách trực tiếp](#dùng-storetorefs-cho-state-và-getters-còn-actions-tách-trực-tiếp)
+  - [Luồng cập nhật reactive giữa các component BookNest](#luồng-cập-nhật-reactive-giữa-các-component-booknest)
+- [Cập nhật trạng thái an toàn và phối hợp toàn ứng dụng](#cập-nhật-trạng-thái-an-toàn-và-phối-hợp-toàn-ứng-dụng)
+  - [Khi nào sửa trực tiếp gọi action hay dùng $patch](#khi-nào-sửa-trực-tiếp-gọi-action-hay-dùng-patch)
+  - [Kết nối hoàn chỉnh các component BookNest](#kết-nối-hoàn-chỉnh-các-component-booknest)
+  - [Theo dõi thay đổi với $subscribe và ranh giới bảo mật phòng thủ](#theo-dõi-thay-đổi-với-subscribe-và-ranh-giới-bảo-mật-phòng-thủ)
+- [Lỗi hay gặp và cách sửa](#lỗi-hay-gặp-và-cách-sửa)
+  - [Destructure state hoặc getter trực tiếp từ store](#destructure-state-hoặc-getter-trực-tiếp-từ-store)
+  - [Gọi useStore ở cấp module trước khi đăng ký createPinia](#gọi-usestore-ở-cấp-module-trước-khi-đăng-ký-createpinia)
+  - [Quên return một state ref trong Setup Store](#quên-return-một-state-ref-trong-setup-store)
+  - [Gọi $reset trên Setup Store mà chưa tự cài đặt](#gọi-reset-trên-setup-store-mà-chưa-tự-cài-đặt)
+  - [Đưa mọi trạng thái giao diện tạm thời vào Pinia](#đưa-mọi-trạng-thái-giao-diện-tạm-thời-vào-pinia)
+  - [Tin tưởng dữ liệu khôi phục từ localStorage mà không kiểm tra](#tin-tưởng-dữ-liệu-khôi-phục-từ-localstorage-mà-không-kiểm-tra)
+- [Bài tập ngắn](#bài-tập-ngắn)
+- [Nguồn chính thức](#nguồn-chính-thức)
+- [Bước tiếp theo](#bước-tiếp-theo)
+
+## Chọn state phù hợp để chia sẻ
+
+### Phân loại state theo phạm vi sử dụng
+
+Sai lầm phổ biến nhất khi mới dùng Pinia không phải là viết sai cú pháp, mà là **đưa mọi thứ vào store**. Khi ô đang gõ tìm kiếm, trạng thái đóng mở hộp thoại hay biến tạm của một form đều nằm trong kho dùng chung, các component bắt đầu phụ thuộc ngầm vào nhau. Người dùng rời trang rồi quay lại vẫn gặp dữ liệu cũ còn kẹt từ lần mở trước.
+
+Quy tắc chọn nơi đặt state rất thẳng thắn: **luôn bắt đầu từ phạm vi nhỏ nhất có thể**, và chỉ nâng state lên Pinia khi nhiều màn hình hoặc nhiều nhánh component tách biệt cần dùng chung một **single source of truth** (nguồn dữ liệu chuẩn duy nhất).
+
+| Nơi đặt state | Phù hợp với loại dữ liệu nào | Ví dụ trong BookNest | Khi nào không nên dùng |
+| --- | --- | --- | --- |
+| **Local state (`ref`)** | Trạng thái giao diện riêng của đúng một component | Ô đang gõ mã giảm giá `couponInput`, cờ đóng mở ngăn giỏ hàng `isCartOpen` | Khi hai component khác nhánh đều cần đọc hoặc sửa cùng giá trị |
+| **`props` và `emits`** | Dữ liệu trao đổi trực tiếp cha-con trong 1–2 tầng | Component `BookCard` nhận `book` qua prop và bắn `add` lên `CatalogView` | Khi phải truyền tiếp qua 3–4 tầng component trung gian |
+| **URL (`params`, `query`)** | Bộ lọc, từ khóa tìm kiếm, số trang cần chia sẻ link hoặc giữ sau khi F5 | `/books?category=vue&q=pinia` | Dữ liệu nhạy cảm hoặc danh sách lớn không thể đặt lên thanh địa chỉ |
+| **`provide` / `inject`** | Ngữ cảnh dùng chung trong một nhánh cây component cụ thể | Cấu hình theme của một khối `Tabs` hoặc cụm form lồng nhiều tầng | Khi hai màn hình hoàn toàn khác nhánh (hoặc router guard) cùng cần truy cập |
+| **Pinia store** | State nghiệp vụ sống xuyên suốt nhiều route và nhiều vùng giao diện | Giỏ hàng (`items`, `appliedCoupon`), thông tin thành viên đang hiển thị (`memberName`, `tier`) | State tạm của form nhập liệu, trạng thái hover hoặc dữ liệu chỉ một component dùng |
+
+Nói ngắn gọn: nếu câu trả lời cho câu hỏi *"khi component này unmount, dữ liệu đó có cần sống tiếp hoặc có component nào khác đang đọc cùng nó không?"* là **không**, hãy giữ nó là `ref` cục bộ. Đừng đưa vào Pinia chỉ để đỡ phải viết hai dòng prop.
+
+### Bản đồ ví dụ chính cửa hàng sách BookNest
+
+Để bạn gõ theo và chạy thử ngay trên một dự án Vue 3 tạo bằng `create-vue` mà không cần dựng backend, toàn bộ ví dụ **BookNest** tổ chức gọn trong 8 file dưới `src/`:
+
+<Files>
+  <Folder name="src" defaultOpen>
+    <Folder name="data" defaultOpen>
+      <File name="books.js" />
+    </Folder>
+    <Folder name="stores" defaultOpen>
+      <File name="session.js" />
+      <File name="cart.js" />
+    </Folder>
+    <Folder name="components" defaultOpen>
+      <File name="AppHeader.vue" />
+      <File name="CatalogView.vue" />
+      <File name="CartSummary.vue" />
+    </Folder>
+    <File name="App.vue" />
+    <File name="main.js" />
+  </Folder>
+</Files>
+
+Sơ đồ dưới đây cho thấy ranh giới tách bạch giữa dữ liệu cục bộ nằm trong từng component với hai Pinia store dùng chung toàn ứng dụng:
+
+```d2 title="Phân ranh giới state trong ứng dụng BookNest"
+direction: right
+
+components: "Các component độc lập" {
+  header: "AppHeader.vue\nĐọc badge giỏ & hạng thành viên"
+  catalog: "CatalogView.vue\nLocal: searchQuery, selectedCategory"
+  summary: "CartSummary.vue\nLocal: couponInput"
+  app: "App.vue\nLocal: isCartOpen"
+}
+
+pinia: "Pinia instance (gắn vào Vue app)" {
+  cartStore: "useCartStore ('cart')\nitems, appliedCoupon\ntotalItems, finalTotal\naddItem(), updateQuantity(), applyCoupon()"
+  sessionStore: "useSessionStore ('session')\nmember, tier\ndiscountRate, isSignedIn\nsignInDemo(), signOut()"
+  cartStore -> sessionStore: "Đọc discountRate\ntheo hạng thành viên"
+}
+
+storage: "localStorage\nChỉ lưu [{ bookId, quantity }]\n(đã kiểm tra trước khi đọc)" {
+  shape: cylinder
+}
+
+components.header -> pinia.cartStore: "storeToRefs(totalItems)"
+components.header -> pinia.sessionStore: "storeToRefs(member, isSignedIn)"
+components.catalog -> pinia.cartStore: "Gọi addItem(book.id)"
+components.summary -> pinia.cartStore: "storeToRefs + gọi actions"
+pinia.cartStore -> storage: "\$subscribe lưu an toàn"
+storage -> pinia.cartStore: "Khôi phục & lọc hợp lệ"
+```
+
+Nhìn vào sơ đồ, bạn thấy rõ hai nguyên tắc đi song song. Thứ nhất, `searchQuery`, `selectedCategory`, `couponInput` và `isCartOpen` ở lại đúng component sở hữu chúng vì không nơi nào khác cần biết người dùng đang gõ dở chữ gì. Thứ hai, `useCartStore` và `useSessionStore` nằm gọn trong một Pinia instance duy nhất gắn vào ứng dụng Vue, nên `AppHeader`, `CatalogView` và `CartSummary` luôn thấy cùng một trạng thái giỏ hàng mà không phải nối dây qua `App.vue`.
+
+## Cài đặt Pinia và tạo store đầu tiên
+
+### Cài đặt và đăng ký Pinia vào ứng dụng Vue 3
+
+Pinia chỉ có một bước khởi tạo ở entrypoint của ứng dụng: gọi `createPinia()` để tạo root store container rồi đăng ký bằng `app.use(pinia)` **trước** khi gọi `app.mount('#app')`.
+
+<Steps>
+<Step>
+
+#### Cài gói pinia
+
+```npm
+npm install pinia
+```
+
+</Step>
+<Step>
+
+#### Đăng ký Pinia trong src/main.js
+
+Nếu dự án có cả Vue Router, hãy đăng ký `app.use(pinia)` trước `app.use(router)` để các navigation guard luôn tìm thấy Pinia đang hoạt động khi điều hướng đầu tiên chạy.
+
+```js title="src/main.js"
+import { createApp } from 'vue'
+import { createPinia } from 'pinia'
+import App from './App.vue'
+
+const app = createApp(App)
+const pinia = createPinia()
+
+app.use(pinia)
+app.mount('#app')
+```
+
+</Step>
+<Step>
+
+#### Chuẩn bị dữ liệu sách mẫu trong src/data/books.js
+
+Tách danh mục sách chuẩn ra một file dữ liệu cố định. Ở ứng dụng thật, dữ liệu này sẽ đến từ API, nhưng cách tổ chức tra cứu theo `id` giúp giỏ hàng chỉ cần lưu `bookId` và `quantity` thay vì sao chép nguyên bản ghi giá bán.
+
+```js title="src/data/books.js"
+export const BOOKS = [
+  {
+    id: 'vue-core',
+    title: 'Vue 3 Thực Chiến với Composition API',
+    category: 'frontend',
+    price: 220000,
+    stock: 5,
+  },
+  {
+    id: 'pinia-patterns',
+    title: 'Thiết Kế State Hiệu Quả với Pinia',
+    category: 'frontend',
+    price: 185000,
+    stock: 3,
+  },
+  {
+    id: 'clean-api',
+    title: 'Thiết Kế HTTP API Dễ Bảo Trì',
+    category: 'backend',
+    price: 260000,
+    stock: 4,
+  },
+  {
+    id: 'testing-guide',
+    title: 'Kiểm Thử Ứng Dụng Web Hiện Đại',
+    category: 'testing',
+    price: 195000,
+    stock: 6,
+  },
+]
+
+export const BOOKS_BY_ID = Object.fromEntries(BOOKS.map((book) => [book.id, book]))
+```
+
+</Step>
+</Steps>
+
+### Chọn Setup Store hay Option Store
+
+Pinia hỗ trợ hai cú pháp khai báo `defineStore(id, ...)`: **Setup Store** (truyền vào một hàm giống `<script setup>`) và **Option Store** (truyền vào một object gồm `state`, `getters`, `actions`). Tham số đầu tiên — chuỗi `'session'` hay `'cart'` — là **ID duy nhất** mà Pinia dùng để kết nối store với Vue DevTools và các plugin.
+
+Hãy xem cùng một store quản lý phiên thành viên `src/stores/session.js` viết theo hai cách để thấy ánh xạ 1-1 giữa chúng:
+
+<Tabs items={['Setup Store (Khuyên dùng)', 'Option Store']}>
+  <Tab value="Setup Store (Khuyên dùng)">
+    ```js title="src/stores/session.js"
+    import { computed, ref } from 'vue'
+    import { defineStore } from 'pinia'
+
+    const TIER_DISCOUNT = {
+      guest: 0,
+      member: 0.05,
+      vip: 0.1,
+    }
+
+    export const useSessionStore = defineStore('session', () => {
+      // ref() -> state
+      const member = ref(null)
+
+      // computed() -> getters
+      const isSignedIn = computed(() => member.value !== null)
+      const tier = computed(() => member.value?.tier ?? 'guest')
+      const discountRate = computed(() => TIER_DISCOUNT[tier.value] ?? 0)
+
+      // function() -> actions
+      function signInDemo(nextTier = 'member') {
+        const safeTier = nextTier === 'vip' ? 'vip' : 'member'
+        member.value = {
+          name: safeTier === 'vip' ? 'Minh Anh (VIP)' : 'Quốc Bảo (Thành viên)',
+          tier: safeTier,
+        }
+      }
+
+      function signOut() {
+        member.value = null
+      }
+
+      // Bắt buộc return mọi state ref, getter và action muốn công khai
+      return {
+        member,
+        isSignedIn,
+        tier,
+        discountRate,
+        signInDemo,
+        signOut,
+      }
+    })
+    ```
+  </Tab>
+  <Tab value="Option Store">
+    ```js title="src/stores/session.js"
+    import { defineStore } from 'pinia'
+
+    const TIER_DISCOUNT = {
+      guest: 0,
+      member: 0.05,
+      vip: 0.1,
+    }
+
+    export const useSessionStore = defineStore('session', {
+      state: () => ({
+        member: null,
+      }),
+      getters: {
+        isSignedIn: (state) => state.member !== null,
+        tier: (state) => state.member?.tier ?? 'guest',
+        discountRate() {
+          return TIER_DISCOUNT[this.tier] ?? 0
+        },
+      },
+      actions: {
+        signInDemo(nextTier = 'member') {
+          const safeTier = nextTier === 'vip' ? 'vip' : 'member'
+          this.member = {
+            name: safeTier === 'vip' ? 'Minh Anh (VIP)' : 'Quốc Bảo (Thành viên)',
+            tier: safeTier,
+          }
+        },
+        signOut() {
+          this.member = null
+        },
+      },
+    })
+    ```
+  </Tab>
+</Tabs>
+
+Trong thực tế, **mình khuyên bạn chọn Setup Store làm mặc định cho dự án Vue 3 dùng Composition API**. Lý do rất thực dụng: bạn dùng lại chính `ref`, `computed`, `watch` quen thuộc từ `<script setup>`, không phải nhớ quy tắc `this` trong `getters`/`actions`, và dễ tách logic dùng chung sang composable khi store lớn dần. Option Store vẫn hoàn toàn hợp lệ nếu bạn đang bảo trì mã nguồn cũ hoặc team thích cấu trúc khung cố định kèm phương thức `$reset()` có sẵn.
+
+<Callout type="warn" title="Hai lưu ý riêng của Setup Store">
+  Thứ nhất, bạn **bắt buộc phải `return` mọi biến state (`ref`)** trong Setup Store để Pinia nhận diện đó là state, hiển thị đúng trên Vue DevTools và hoạt động chuẩn khi SSR hydration. Thứ hai, Setup Store **không có sẵn hàm `$reset()`** — khi cần đặt lại toàn bộ store về mặc định, bạn hãy tự định nghĩa một hàm `reset...()` hoặc tự viết hàm `$reset()` rồi `return` ra ngoài.
+</Callout>
+
+### Xây dựng useCartStore cho giỏ hàng BookNest
+
+Bây giờ hãy tạo store chính của ví dụ tại `src/stores/cart.js`. Chú ý ba quyết định thiết kế quan trọng trong file này:
+
+1. **Lưu tối thiểu `{ bookId, quantity }`, không lưu bản sao giá tiền trong state:** chi tiết sách và đơn giá được tính ra qua getter `detailedItems` dựa trên `BOOKS_BY_ID`. Nhờ vậy giá trong giỏ không bao giờ bị lệch khi danh mục cập nhật, và giảm nguy cơ sai lệch nếu khôi phục từ `localStorage`.
+2. **Phối hợp liên store (cross-store composition):** `useCartStore` gọi `useSessionStore()` ngay trong thân setup để đọc `discountRate` của thành viên. Khi người dùng đổi từ khách vãng lai sang VIP ở `AppHeader`, tổng tiền trong `CartSummary` tự tính lại ngay.
+3. **Giữ bất biến nghiệp vụ (invariants) trong actions:** số lượng sách luôn nằm trong khoảng `1..book.stock`, mã giảm giá được chuẩn hóa chữ hoa trước khi kiểm tra theo danh sách cho phép (`COUPON_RULES`), và trạng thái đơn hàng được kiểm tra trước khi gửi.
+
+```js title="src/stores/cart.js"
+import { computed, ref } from 'vue'
+import { defineStore } from 'pinia'
+import { BOOKS_BY_ID } from '../data/books'
+import { useSessionStore } from './session'
+
+export const CART_STORAGE_KEY = 'booknest:cart:v1'
+
+const COUPON_RULES = {
+  READ10: { label: 'Giảm 10% tối đa 50.000đ', rate: 0.1, maxDiscount: 50000 },
+  SHIP20: { label: 'Giảm thẳng 20.000đ cho đơn từ 200.000đ', flat: 20000, minSubtotal: 200000 },
+}
+
+export function sanitizeCartItems(rawItems) {
+  if (!Array.isArray(rawItems)) return []
+
+  const merged = new Map()
+
+  for (const entry of rawItems) {
+    if (!entry || typeof entry !== 'object') continue
+
+    const bookId = typeof entry.bookId === 'string' ? entry.bookId : ''
+    const book = BOOKS_BY_ID[bookId]
+    if (!book) continue
+
+    const parsedQty = Number.parseInt(entry.quantity, 10)
+    if (!Number.isInteger(parsedQty) || parsedQty <= 0) continue
+
+    const existing = merged.get(bookId) ?? 0
+    merged.set(bookId, Math.min(existing + parsedQty, book.stock))
+  }
+
+  return Array.from(merged, ([bookId, quantity]) => ({ bookId, quantity }))
+}
+
+function loadInitialCartItems() {
+  if (typeof window === 'undefined') return []
+
+  try {
+    const raw = window.localStorage.getItem(CART_STORAGE_KEY)
+    if (!raw) return []
+    return sanitizeCartItems(JSON.parse(raw))
+  } catch {
+    return []
+  }
+}
+
+export const useCartStore = defineStore('cart', () => {
+  const sessionStore = useSessionStore()
+
+  // State
+  const items = ref(loadInitialCartItems())
+  const appliedCoupon = ref('')
+  const checkoutStatus = ref('idle') // 'idle' | 'submitting' | 'success' | 'error'
+  const lastError = ref('')
+
+  // Getters
+  const detailedItems = computed(() =>
+    items.value
+      .map((item) => {
+        const book = BOOKS_BY_ID[item.bookId]
+        if (!book) return null
+        return {
+          ...book,
+          quantity: item.quantity,
+          lineTotal: book.price * item.quantity,
+        }
+      })
+      .filter(Boolean),
+  )
+
+  const totalItems = computed(() =>
+    items.value.reduce((sum, item) => sum + item.quantity, 0),
+  )
+
+  const isEmpty = computed(() => items.value.length === 0)
+
+  const subtotal = computed(() =>
+    detailedItems.value.reduce((sum, item) => sum + item.lineTotal, 0),
+  )
+
+  const memberDiscount = computed(() =>
+    Math.round(subtotal.value * sessionStore.discountRate),
+  )
+
+  const couponDiscount = computed(() => {
+    const rule = COUPON_RULES[appliedCoupon.value]
+    if (!rule) return 0
+
+    if (rule.rate) {
+      return Math.min(Math.round(subtotal.value * rule.rate), rule.maxDiscount)
+    }
+
+    if (rule.flat && subtotal.value >= rule.minSubtotal) {
+      return rule.flat
+    }
+
+    return 0
+  })
+
+  const finalTotal = computed(() =>
+    Math.max(0, subtotal.value - memberDiscount.value - couponDiscount.value),
+  )
+
+  // Actions
+  function addItem(bookId) {
+    const book = BOOKS_BY_ID[bookId]
+    if (!book) {
+      lastError.value = 'Không tìm thấy đầu sách hợp lệ.'
+      return
+    }
+
+    lastError.value = ''
+    checkoutStatus.value = 'idle'
+
+    const existing = items.value.find((item) => item.bookId === bookId)
+    if (existing) {
+      if (existing.quantity >= book.stock) {
+        lastError.value = `Sách "${book.title}" chỉ còn tối đa ${book.stock} cuốn.`
+        return
+      }
+      existing.quantity += 1
+      return
+    }
+
+    items.value.push({ bookId, quantity: 1 })
+  }
+
+  function updateQuantity(bookId, nextQuantity) {
+    const book = BOOKS_BY_ID[bookId]
+    if (!book) return
+
+    lastError.value = ''
+    const parsedQty = Number.parseInt(nextQuantity, 10)
+    if (!Number.isInteger(parsedQty) || parsedQty <= 0) {
+      removeItem(bookId)
+      return
+    }
+
+    const clampedQty = Math.min(parsedQty, book.stock)
+    const target = items.value.find((item) => item.bookId === bookId)
+    if (target) {
+      target.quantity = clampedQty
+    }
+  }
+
+  function removeItem(bookId) {
+    lastError.value = ''
+    items.value = items.value.filter((item) => item.bookId !== bookId)
+  }
+
+  function applyCoupon(rawCode) {
+    const normalized = String(rawCode ?? '').trim().toUpperCase()
+    if (!normalized) {
+      appliedCoupon.value = ''
+      lastError.value = ''
+      return true
+    }
+
+    const rule = COUPON_RULES[normalized]
+    if (!rule) {
+      lastError.value = 'Mã giảm giá không tồn tại. Thử READ10 hoặc SHIP20.'
+      return false
+    }
+
+    if (rule.minSubtotal && subtotal.value < rule.minSubtotal) {
+      lastError.value = `Mã ${normalized} chỉ áp dụng cho đơn từ ${rule.minSubtotal.toLocaleString('vi-VN')}đ.`
+      return false
+    }
+
+    appliedCoupon.value = normalized
+    lastError.value = ''
+    return true
+  }
+
+  function resetCart() {
+    items.value = []
+    appliedCoupon.value = ''
+    checkoutStatus.value = 'idle'
+    lastError.value = ''
+  }
+
+  async function submitOrder() {
+    if (isEmpty.value) {
+      lastError.value = 'Giỏ hàng đang trống.'
+      return false
+    }
+
+    checkoutStatus.value = 'submitting'
+    lastError.value = ''
+
+    // Chỉ gửi ID sách, số lượng và mã giảm giá — không gửi giá tự tính từ client
+    const payload = {
+      items: items.value.map(({ bookId, quantity }) => ({ bookId, quantity })),
+      couponCode: appliedCoupon.value || null,
+    }
+
+    try {
+      // Giả lập độ trễ mạng 400 ms để minh họa action bất đồng bộ
+      await new Promise((resolve) => setTimeout(resolve, 400))
+      console.info('Payload gửi lên máy chủ để xác thực giá:', payload)
+
+      items.value = []
+      appliedCoupon.value = ''
+      checkoutStatus.value = 'success'
+      return true
+    } catch {
+      checkoutStatus.value = 'error'
+      lastError.value = 'Không thể gửi đơn hàng lúc này. Vui lòng thử lại.'
+      return false
+    }
+  }
+
+  return {
+    items,
+    appliedCoupon,
+    checkoutStatus,
+    lastError,
+    detailedItems,
+    totalItems,
+    isEmpty,
+    subtotal,
+    memberDiscount,
+    couponDiscount,
+    finalTotal,
+    addItem,
+    updateQuantity,
+    removeItem,
+    applyCoupon,
+    resetCart,
+    submitOrder,
+  }
+})
+```
+
+Lưu ý một điểm nhỏ khi phối hợp hai store với nhau: `useCartStore` đọc `useSessionStore` theo **một chiều**. Tránh để hai store gọi lẫn nhau vòng tròn ngay trong thân setup (ví dụ store A đọc getter của store B trong lúc store B cũng đọc getter của store A), vì sẽ gây lỗi đệ quy. Nếu hai store buộc phải tương tác qua lại trong một thao tác, hãy gọi store còn lại ở bên trong thân hàm **action**.
+
+## Truy cập state mà không mất reactivity
+
+### Vì sao destructure trực tiếp làm đứt reactivity
+
+Đây là cái bẫy khiến nhiều lập trình viên Vue 3 mất hàng giờ gỡ lỗi nhất khi mới dùng Pinia. Dưới nắp máy, một đối tượng store trả về từ `useCartStore()` thực chất là một object được bọc bằng **`reactive()`** của Vue.
+
+Khi bạn khai báo `const totalItems = computed(...)` trong store rồi trả về, Vue tự động **unwrap** (bóc vỏ `.value`) mỗi khi bạn đọc `cartStore.totalItems`. Do đó, nếu bạn dùng cú pháp destructuring của JavaScript ngay lúc component khởi tạo:
+
+```js
+// ❌ Sai: totalItems và appliedCoupon chỉ là bản sao giá trị tại thời điểm setup chạy
+const cartStore = useCartStore()
+const { totalItems, appliedCoupon } = cartStore
+```
+
+JavaScript lúc này chỉ đơn thuần sao chép con số `0` vào biến cục bộ `totalItems` và chuỗi `''` vào `appliedCoupon`. Mọi lần gọi `cartStore.addItem(...)` sau đó vẫn cập nhật đúng bên trong store, nhưng biến `totalItems` của component đã đứt hẳn mối liên kết với Proxy của Pinia nên giao diện đứng im mãi ở số `0`.
+
+### Dùng storeToRefs cho state và getters còn actions tách trực tiếp
+
+Pinia cung cấp sẵn hàm **`storeToRefs(store)`** để giải quyết dứt điểm tình huống này. Hàm sẽ duyệt qua các thuộc tính state và getter có tính reactive của store, bọc mỗi thuộc tính lại thành một `Ref` giữ nguyên liên kết với store gốc, đồng thời **tự động bỏ qua các action và thuộc tính không reactive**.
+
+```vue
+<script setup>
+import { storeToRefs } from 'pinia'
+import { useCartStore } from '../stores/cart'
+
+const cartStore = useCartStore()
+
+// ✅ Đúng: state và getters đi qua storeToRefs để giữ reactivity
+const { detailedItems, totalItems, finalTotal, appliedCoupon } = storeToRefs(cartStore)
+
+// ✅ Đúng: actions là hàm thường đã gắn sẵn với store, destructure trực tiếp từ cartStore
+const { addItem, updateQuantity, removeItem, resetCart } = cartStore
+</script>
+```
+
+Bạn có bắt buộc lúc nào cũng phải gọi `storeToRefs()` không? **Không.** Nếu bạn chỉ đọc trực tiếp `cartStore.totalItems` trong `<template>` hoặc bên trong `computed(() => cartStore.totalItems)`, Vue vẫn theo dõi reactivity bình thường vì mỗi lần render đều đi qua thuộc tính của đối tượng `reactive`. Hãy chọn `storeToRefs()` khi bạn muốn tách tên biến ngắn gọn trong `<script setup>`, hoặc cần truyền riêng một trường state/getter vào `watch()` hay một composable khác.
+
+<TypeTable
+  type={{
+    'cartStore.totalItems': {
+      description: 'Đọc trực tiếp qua biến store trong template hoặc computed(). Giữ nguyên reactivity, ngắn gọn khi chỉ dùng vài thuộc tính.',
+      type: 'Giữ reactivity',
+    },
+    'const { totalItems } = storeToRefs(cartStore)': {
+      description: 'Tạo Ref liên kết tới state và getters của store. Dùng .value trong script và tự unwrap trong template.',
+      type: 'Giữ reactivity',
+    },
+    'const { addItem } = cartStore': {
+      description: 'Destructure trực tiếp các hàm action từ store. Không truyền action qua storeToRefs vì hàm này cố ý bỏ qua action.',
+      type: 'An toàn cho actions',
+    },
+    'const { totalItems } = cartStore': {
+      description: 'Đọc giá trị đã unwrap đúng một lần lúc setup, tách rời khỏi Proxy của store. Giao diện sẽ không tự cập nhật khi state thay đổi.',
+      type: 'Mất reactivity (Tránh)',
+    },
+  }}
+/>
+
+### Luồng cập nhật reactive giữa các component BookNest
+
+Chuyển qua lại ba kịch bản trong sơ đồ luồng dưới đây để thấy rõ đường đi của một thay đổi từ thao tác bấm nút đến khi giao diện tự cập nhật — và lý do nhánh destructure trực tiếp bị đứng yên:
+
+```d2 mode=flow layout=dagre title="Luồng cập nhật state trong Pinia và tác động của storeToRefs"
+# @flow
+# scenarios:
+#   - id: add-item-reactive
+#     label: Thêm sách và đọc bằng storeToRefs (cập nhật đủ)
+#     steps:
+#       - edge: "(catalog -> action)[0]"
+#         description: Người dùng bấm nút thêm sách trong CatalogView; component gọi cartStore.addItem(bookId).
+#       - edge: "(action -> state)[0]"
+#         description: Action kiểm tra tồn kho hợp lệ rồi cập nhật mảng items.value trong useCartStore.
+#       - edge: "(state -> getter)[0]"
+#         description: Thay đổi ở items đánh dấu các getter computed (totalItems, subtotal, finalTotal) cần tính lại.
+#       - edge: "(getter -> header)[0]"
+#         description: AppHeader đọc totalItems qua storeToRefs nên nhận thông báo và cập nhật huy hiệu ngay.
+#       - edge: "(getter -> summary)[0]"
+#         description: CartSummary đọc detailedItems và finalTotal qua storeToRefs nên tự render tổng tiền mới.
+#   - id: coupon-and-persist
+#     label: Đổi hạng thành viên và lưu giỏ hàng qua $subscribe
+#     steps:
+#       - edge: "(summary -> action)[0]"
+#         description: Người dùng áp mã giảm giá trong CartSummary; component gọi applyCoupon().
+#       - edge: "(action -> session)[0]"
+#         description: Store giỏ hàng đọc mức chiết khấu hiện tại từ useSessionStore (cross-store).
+#       - edge: "(session -> getter)[0]"
+#         description: Getter memberDiscount và finalTotal tính lại dựa trên cả hạng thành viên lẫn mã giảm giá.
+#       - edge: "(action -> state)[0]"
+#         description: appliedCoupon và dữ liệu giỏ hàng được ghi vào state của useCartStore.
+#       - edge: "(state -> storage)[0]"
+#         description: Callback $subscribe nhận biến động state và lưu bản rút gọn [{ bookId, quantity }] xuống localStorage.
+#   - id: plain-destructure
+#     label: Destructure trực tiếp từ store (đứt reactivity)
+#     steps:
+#       - edge: "(catalog -> action)[0]"
+#         description: Người dùng bấm thêm sách; CatalogView gọi cartStore.addItem(bookId).
+#       - edge: "(action -> state)[0]"
+#         description: Mảng items.value bên trong store vẫn tăng lên bình thường.
+#       - edge: "(state -> getter)[0]"
+#         description: Getter totalItems trong store đã tính lại ra giá trị mới.
+#       - edge: "(getter -> stale)[0]"
+#         description: Component nào từng viết const { totalItems } = cartStore chỉ giữ bản sao giá trị cũ lúc setup nên không nhận cập nhật.
+# @endflow
+direction: right
+
+catalog: "CatalogView.vue\nBấm Thêm vào giỏ"
+summary: "CartSummary.vue\nÁp mã & xem tổng"
+action: "Actions của useCartStore\naddItem / applyCoupon"
+session: "useSessionStore\ndiscountRate"
+state: "State của useCartStore\nitems, appliedCoupon"
+getter: "Getters (computed)\ntotalItems, finalTotal"
+header: "AppHeader.vue\nĐọc qua storeToRefs"
+storage: "localStorage\nQua \$subscribe" {shape: cylinder}
+stale: "Biến copy thô\nconst { totalItems } = cartStore\n(kẹt giá trị cũ)"
+
+catalog -> action: "1. Gọi addItem()"
+summary -> action: "Gọi applyCoupon()"
+action -> session: "Đọc hạng thành viên"
+session -> getter: "Cung cấp discountRate"
+action -> state: "2. Cập nhật ref state"
+state -> getter: "3. Tính lại computed"
+state -> storage: "Ghi bản rút gọn"
+getter -> header: "4a. Ref tự cập nhật badge"
+getter -> summary: "4b. Ref tự cập nhật giỏ"
+getter -> stale: "Đứt liên kết reactive"
+```
+
+Điểm quan trọng nhất khi nhìn ba kịch bản trên là: **Pinia store vẫn hoạt động hoàn toàn đúng ngay cả khi bạn destructure sai**. Chính vì `items.value` bên trong store vẫn tăng bình thường (bạn thậm chí thấy dữ liệu đúng trong Vue DevTools), lỗi mất reactivity rất dễ gây hoang mang nếu bạn không kiểm tra lại cách lấy biến từ store trong component.
+
+## Cập nhật trạng thái an toàn và phối hợp toàn ứng dụng
+
+### Khi nào sửa trực tiếp gọi action hay dùng $patch
+
+Khác với Vuex đời cũ bắt buộc phải viết thêm một tầng `mutations`, Pinia cho phép bạn cập nhật state theo ba cách. Mỗi cách hợp với một ngữ cảnh cụ thể:
+
+1. **Gọi action (`cartStore.addItem(id)`, `cartStore.applyCoupon(code)`):** **mình khuyên dùng mặc định cho mọi thay đổi có quy tắc nghiệp vụ**. Khi toàn bộ bước kiểm tra tồn kho, chuẩn hóa mã giảm giá và xóa thông báo lỗi nằm trong action, mọi component gọi vào đều tuân theo đúng một luật duy nhất.
+2. **Gán trực tiếp (`cartStore.lastError = ''`):** tiện khi bạn chỉ cần xóa một cờ thông báo đơn giản không kéo theo logic phụ. Tuy nhiên, nếu có từ hai component trở lên cùng sửa trực tiếp một trường, hãy gói lại thành action để dễ lần dấu vết khi gỡ lỗi.
+3. **Dùng `$patch`:** gom nhiều phép gán cùng lúc thành **một lần ghi nhận duy nhất** trên lịch sử Vue DevTools và chỉ kích hoạt `$subscribe` đúng một lần. `$patch` có hai dạng:
+
+```js
+// Dạng object: gọn khi cập nhật vài trường đơn lẻ
+cartStore.$patch({
+  appliedCoupon: 'READ10',
+  lastError: '',
+})
+
+// Dạng callback: nên dùng khi cần thao tác trực tiếp trên mảng (push, splice...)
+cartStore.$patch((state) => {
+  state.items.push({ bookId: 'vue-core', quantity: 1 })
+  state.lastError = ''
+})
+```
+
+Nếu bạn dùng dạng object để thêm một phần tử vào mảng `items`, bạn phải tạo và truyền vào một mảng mới hoàn toàn. Dạng callback `cartStore.$patch((state) => { ... })` gọn hơn hẳn vì cho phép gọi `state.items.push(...)` trực tiếp mà vẫn gom chung vào một giao dịch cập nhật duy nhất.
+
+### Kết nối hoàn chỉnh các component BookNest
+
+Dưới đây là 4 component Vue 3 hoàn chỉnh kết nối trực tiếp với `useCartStore` và `useSessionStore`. Chú ý cách mỗi component chỉ lấy đúng phần nó cần bằng `storeToRefs`, tách riêng action, và giữ state giao diện tạm thời ở phạm vi cục bộ.
+
+```vue title="src/components/AppHeader.vue"
+<script setup>
+import { storeToRefs } from 'pinia'
+import { useCartStore } from '../stores/cart'
+import { useSessionStore } from '../stores/session'
+
+defineEmits(['toggleCart'])
+
+const cartStore = useCartStore()
+const sessionStore = useSessionStore()
+
+const { totalItems } = storeToRefs(cartStore)
+const { member, isSignedIn, discountRate } = storeToRefs(sessionStore)
+const { signInDemo, signOut } = sessionStore
+</script>
+
+<template>
+  <header class="header">
+    <div>
+      <strong>BookNest</strong>
+      <span v-if="isSignedIn">
+        — Xin chào {{ member.name }} (giảm {{ Math.round(discountRate * 100) }}%)
+      </span>
+      <span v-else> — Khách vãng lai</span>
+    </div>
+
+    <div class="actions">
+      <button v-if="!isSignedIn" type="button" @click="signInDemo('member')">
+        Đăng nhập Thành viên
+      </button>
+      <button v-if="!isSignedIn" type="button" @click="signInDemo('vip')">
+        Đăng nhập VIP
+      </button>
+      <button v-else type="button" @click="signOut">
+        Đăng xuất
+      </button>
+
+      <button type="button" @click="$emit('toggleCart')">
+        Giỏ hàng ({{ totalItems }})
+      </button>
+    </div>
+  </header>
+</template>
+```
+
+Ở `CatalogView.vue`, hai biến lọc `searchQuery` và `selectedCategory` ở lại làm `ref` cục bộ (hoặc đưa lên URL `query` nếu bạn muốn chia sẻ link lọc). Component không cần lưu danh sách lọc vào Pinia — nó chỉ gọi `addItem(book.id)` khi người dùng chọn sách:
+
+```vue title="src/components/CatalogView.vue"
+<script setup>
+import { computed, ref } from 'vue'
+import { BOOKS } from '../data/books'
+import { useCartStore } from '../stores/cart'
+
+// State lọc cục bộ của màn hình danh mục — không đưa vào Pinia
+const searchQuery = ref('')
+const selectedCategory = ref('all')
+
+const cartStore = useCartStore()
+const { addItem } = cartStore
+
+const filteredBooks = computed(() => {
+  const keyword = searchQuery.value.trim().toLowerCase()
+  return BOOKS.filter((book) => {
+    const matchCategory =
+      selectedCategory.value === 'all' || book.category === selectedCategory.value
+    const matchKeyword = !keyword || book.title.toLowerCase().includes(keyword)
+    return matchCategory && matchKeyword
+  })
+})
+</script>
+
+<template>
+  <section aria-label="Danh mục sách">
+    <h2>Danh mục sách</h2>
+
+    <div class="filters">
+      <input
+        v-model="searchQuery"
+        type="search"
+        placeholder="Tìm tên sách..."
+      />
+
+      <select v-model="selectedCategory" aria-label="Lọc theo chủ đề">
+        <option value="all">Tất cả chủ đề</option>
+        <option value="frontend">Frontend</option>
+        <option value="backend">Backend</option>
+        <option value="testing">Kiểm thử</option>
+      </select>
+    </div>
+
+    <ul>
+      <li v-for="book in filteredBooks" :key="book.id">
+        <div>
+          <strong>{{ book.title }}</strong>
+          <span> — {{ book.price.toLocaleString('vi-VN') }}đ (còn {{ book.stock }})</span>
+        </div>
+        <button type="button" @click="addItem(book.id)">
+          Thêm vào giỏ
+        </button>
+      </li>
+    </ul>
+  </section>
+</template>
+```
+
+Sang `CartSummary.vue`, chuỗi người dùng đang gõ trong ô mã giảm giá (`couponInput`) cũng giữ cục bộ cho tới khi họ bấm nút **Áp dụng**. Chỉ khi mã hợp lệ, `applyCoupon()` mới ghi kết quả đã chuẩn hóa vào Pinia:
+
+```vue title="src/components/CartSummary.vue"
+<script setup>
+import { ref } from 'vue'
+import { storeToRefs } from 'pinia'
+import { useCartStore } from '../stores/cart'
+
+const couponInput = ref('')
+
+const cartStore = useCartStore()
+const {
+  detailedItems,
+  isEmpty,
+  subtotal,
+  memberDiscount,
+  couponDiscount,
+  finalTotal,
+  appliedCoupon,
+  checkoutStatus,
+  lastError,
+} = storeToRefs(cartStore)
+
+const { updateQuantity, removeItem, applyCoupon, resetCart, submitOrder } = cartStore
+
+function handleApplyCoupon() {
+  if (applyCoupon(couponInput.value)) {
+    couponInput.value = ''
+  }
+}
+</script>
+
+<template>
+  <aside aria-label="Giỏ hàng hiện tại">
+    <h2>Giỏ hàng</h2>
+
+    <p v-if="lastError" role="alert">{{ lastError }}</p>
+    <p v-if="checkoutStatus === 'success'" role="status">
+      Đơn hàng đã được gửi thành công.
+    </p>
+
+    <p v-if="isEmpty">Chưa có cuốn sách nào trong giỏ.</p>
+
+    <template v-else>
+      <ul>
+        <li v-for="item in detailedItems" :key="item.id">
+          <span>{{ item.title }} ({{ item.price.toLocaleString('vi-VN') }}đ)</span>
+          <button
+            type="button"
+            aria-label="Giảm số lượng"
+            @click="updateQuantity(item.id, item.quantity - 1)"
+          >
+            -
+          </button>
+          <span>{{ item.quantity }}</span>
+          <button
+            type="button"
+            aria-label="Tăng số lượng"
+            @click="updateQuantity(item.id, item.quantity + 1)"
+          >
+            +
+          </button>
+          <button type="button" @click="removeItem(item.id)">Xóa</button>
+        </li>
+      </ul>
+
+      <form @submit.prevent="handleApplyCoupon">
+        <label>
+          Mã giảm giá (READ10 hoặc SHIP20):
+          <input v-model="couponInput" type="text" placeholder="Nhập mã..." />
+        </label>
+        <button type="submit">Áp dụng</button>
+      </form>
+
+      <p v-if="appliedCoupon">
+        Đang áp dụng mã: <strong>{{ appliedCoupon }}</strong>
+      </p>
+
+      <dl>
+        <dt>Tạm tính</dt>
+        <dd>{{ subtotal.toLocaleString('vi-VN') }}đ</dd>
+        <dt>Ưu đãi thành viên</dt>
+        <dd>-{{ memberDiscount.toLocaleString('vi-VN') }}đ</dd>
+        <dt>Mã giảm giá</dt>
+        <dd>-{{ couponDiscount.toLocaleString('vi-VN') }}đ</dd>
+        <dt><strong>Tổng tạm tính</strong></dt>
+        <dd><strong>{{ finalTotal.toLocaleString('vi-VN') }}đ</strong></dd>
+      </dl>
+
+      <div>
+        <button
+          type="button"
+          :disabled="checkoutStatus === 'submitting'"
+          @click="submitOrder"
+        >
+          {{ checkoutStatus === 'submitting' ? 'Đang gửi...' : 'Đặt hàng' }}
+        </button>
+        <button type="button" @click="resetCart">Xóa giỏ</button>
+      </div>
+    </template>
+  </aside>
+</template>
+```
+
+Cuối cùng, `App.vue` ghép ba vùng giao diện lại với cờ `isCartOpen` cục bộ và đăng ký `$subscribe()` một lần duy nhất để đồng bộ giỏ hàng an toàn xuống `localStorage`:
+
+```vue title="src/App.vue"
+<script setup>
+import { ref } from 'vue'
+import AppHeader from './components/AppHeader.vue'
+import CatalogView from './components/CatalogView.vue'
+import CartSummary from './components/CartSummary.vue'
+import { CART_STORAGE_KEY, useCartStore } from './stores/cart'
+
+const isCartOpen = ref(true)
+const cartStore = useCartStore()
+
+cartStore.$subscribe((_mutation, state) => {
+  if (typeof window === 'undefined') return
+
+  try {
+    // Chỉ lưu bookId và quantity — không lưu giá tiền hay dữ liệu nhạy cảm
+    const minimalItems = state.items.map(({ bookId, quantity }) => ({
+      bookId,
+      quantity,
+    }))
+    window.localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(minimalItems))
+  } catch {
+    // Bỏ qua an toàn khi trình duyệt chặn storage hoặc hết dung lượng
+  }
+})
+</script>
+
+<template>
+  <AppHeader @toggle-cart="isCartOpen = !isCartOpen" />
+  <main>
+    <CatalogView />
+    <CartSummary v-if="isCartOpen" />
+  </main>
+</template>
+```
+
+### Theo dõi thay đổi với $subscribe và ranh giới bảo mật phòng thủ
+
+Phương thức **`$subscribe(callback)`** trên store chạy mỗi khi state thay đổi — dù thay đổi đó đến từ gán trực tiếp, action hay `$patch`. Khác với `watch()`, nếu bạn cập nhật 3 trường bên trong một lần gọi `$patch()`, `$subscribe` chỉ chạy đúng **một lần** sau khi lô cập nhật hoàn tất.
+
+Lưu ý vòng đời của `$subscribe`: khi bạn gọi `$subscribe` bên trong một component, Pinia tự động hủy đăng ký lúc component đó unmount để tránh rò rỉ bộ nhớ. Đó là lý do ví dụ đặt `$subscribe` trong component gốc `App.vue` (tồn tại suốt phiên ứng dụng). Nếu bạn muốn một subscription tiếp tục chạy ngay cả khi component đăng ký bị gỡ khỏi DOM, truyền thêm tùy chọn `{ detached: true }`, hoặc chuyển logic đồng bộ đó sang một Pinia plugin ở `main.js`.
+
+Khi lưu trữ và chia sẻ state trên trình duyệt, hãy luôn giữ bốn ranh giới bảo mật phòng thủ sau:
+
+- **Không lưu bí mật hay token nhạy cảm vào `localStorage` hoặc store lưu lâu dài:** mật khẩu, refresh token, hay thông tin thẻ thanh toán không nên lưu dạng văn bản trong Web Storage. Phiên đăng nhập an toàn nên để máy chủ quản lý (ví dụ qua cookie `HttpOnly` kết hợp cờ `Secure` và `SameSite`). Store trên client chỉ giữ thông tin hiển thị tối thiểu như tên hoặc hạng thành viên để vẽ giao diện.
+- **Xem mọi dữ liệu đọc từ `localStorage` là đầu vào chưa được xác thực:** người dùng hoặc tiện ích mở rộng trên trình duyệt có thể sửa hoặc làm hỏng chuỗi JSON bất cứ lúc nào. Luôn bọc `JSON.parse()` trong `try/catch` và đi qua hàm lọc như `sanitizeCartItems()` để kiểm tra kiểu dữ liệu, kiểm tra `bookId` có nằm trong danh mục và giới hạn `quantity` trong khoảng hợp lệ.
+- **Client chỉ tính giá tạm, máy chủ là nguồn quyết định cuối:** các getter `memberDiscount`, `couponDiscount`, `finalTotal` trong Pinia chỉ dùng để phản hồi nhanh cho người dùng xem trước. Khi đặt hàng, chỉ gửi danh sách `{ bookId, quantity }` và `couponCode`; mọi phép tính giá, kiểm tra mã giảm giá, quyền hạn và trừ tồn kho phải do backend xác thực lại hoàn toàn.
+- **Cô lập Pinia theo từng request trong ứng dụng SSR:** khi ứng dụng render trên máy chủ (như Nuxt hoặc Vite SSR), mỗi request phải có một `createPinia()` instance riêng gắn vào app instance của request đó. Không bao giờ giữ một store dùng chung ở phạm vi biến toàn cục cấp module, vì request của người dùng sau sẽ đọc nhầm state của người dùng trước (lỗi **cross-request state pollution**).
+
+## Lỗi hay gặp và cách sửa
+
+### Destructure state hoặc getter trực tiếp từ store
+
+Đây là lỗi phổ biến nhất khiến UI không tự cập nhật dù dữ liệu trong Vue DevTools đã đổi.
+
+```js
+// ❌ Sai: totalItems và isEmpty trở thành giá trị tĩnh ngay sau setup()
+const cartStore = useCartStore()
+const { totalItems, isEmpty, addItem } = cartStore
+
+// ✅ Đúng: state và getters qua storeToRefs, actions lấy trực tiếp từ cartStore
+const { totalItems, isEmpty } = storeToRefs(cartStore)
+const { addItem } = cartStore
+```
+
+### Gọi useStore ở cấp module trước khi đăng ký createPinia
+
+Khi viết file `src/router/index.js` hoặc một module tiện ích, nhiều người gọi `const sessionStore = useSessionStore()` ngay ở đầu file. Vì file đó thường được `import` **trước** khi `app.use(pinia)` chạy trong `main.js`, Pinia sẽ ném lỗi runtime `getActivePinia() was called but there was no active Pinia`.
+
+```js
+// ❌ Sai: gọi store ở top-level khi file router mới được import
+import { useSessionStore } from '../stores/session'
+const sessionStore = useSessionStore()
+
+router.beforeEach((to) => {
+  if (to.meta.requiresAuth && !sessionStore.isSignedIn) return '/login'
+})
+
+// ✅ Đúng: gọi useSessionStore() bên trong callback guard (lúc app.use(pinia) đã chạy)
+router.beforeEach((to) => {
+  const sessionStore = useSessionStore()
+  if (to.meta.requiresAuth && !sessionStore.isSignedIn) return '/login'
+})
+```
+
+Ngoài ra, cách gọi store bên trong `beforeEach` còn giúp ứng dụng SSR luôn lấy đúng Pinia instance của request hiện tại thay vì dùng nhầm một biến tĩnh cho mọi người dùng.
+
+### Quên return một state ref trong Setup Store
+
+Trong Setup Store, Pinia dựa vào object được `return` để biết thuộc tính nào là state của store. Nếu bạn khai báo một biến `ref` làm state nhưng quên đưa vào `return`, Pinia sẽ không theo dõi được biến đó khi tuần tự hóa SSR, không hiện trên Vue DevTools và plugin cũng không nhìn thấy.
+
+```js
+// ❌ Sai: appliedCoupon không được return nên bị ẩn khỏi Pinia state/SSR/DevTools
+export const useCartStore = defineStore('cart', () => {
+  const items = ref([])
+  const appliedCoupon = ref('')
+  return { items }
+})
+
+// ✅ Đúng: return đầy đủ mọi state ref cần Pinia quản lý
+export const useCartStore = defineStore('cart', () => {
+  const items = ref([])
+  const appliedCoupon = ref('')
+  return { items, appliedCoupon }
+})
+```
+
+### Gọi $reset trên Setup Store mà chưa tự cài đặt
+
+Nếu bạn chuyển từ Option Store sang Setup Store rồi gọi `cartStore.$reset()`, Pinia sẽ báo lỗi runtime vì Setup Store không có hàm `state()` gốc để Pinia tự tạo lại bản sao mặc định.
+
+Cách sửa rất gọn: tự định nghĩa hàm `$reset()` (hoặc `resetCart()`) ngay trong Setup Store và `return` ra ngoài.
+
+```js
+export const useCartStore = defineStore('cart', () => {
+  const items = ref([])
+  const appliedCoupon = ref('')
+
+  function $reset() {
+    items.value = []
+    appliedCoupon.value = ''
+  }
+
+  return { items, appliedCoupon, $reset }
+})
+```
+
+### Đưa mọi trạng thái giao diện tạm thời vào Pinia
+
+Một bẫy kiến trúc hay gặp ở dự án mới là tạo luôn `isModalOpen`, `activeTab`, `searchDraft` trong Pinia store. Hậu quả là khi người dùng mở hộp thoại trên trang A, bấm điều hướng sang trang B rồi quay lại, hộp thoại vẫn tự mở hoặc dữ liệu nhập dở cũ còn nguyên gây khó hiểu.
+
+Hãy rà lại danh sách state của store: bất kỳ biến nào chỉ phục vụ thao tác tức thời trên một component nên trả về `ref` cục bộ; còn bộ lọc cần giữ khi F5 hoặc chia sẻ link nên đưa lên `query` của Vue Router.
+
+### Tin tưởng dữ liệu khôi phục từ localStorage mà không kiểm tra
+
+Nếu bạn viết thẳng `items.value = JSON.parse(localStorage.getItem(KEY) || '[]')`, chỉ cần một chuỗi JSON bị lỗi cú pháp hoặc một bản ghi cũ chứa `bookId` đã xóa khỏi danh mục là cả ứng dụng có thể trắng trang ngay khi khởi chạy. Tương tự, nếu bạn lưu cả trường `price` vào `localStorage` rồi tin dùng lại trực tiếp, giỏ hàng sẽ hiển thị sai giá khi cửa hàng đổi bảng giá.
+
+Luôn bọc `JSON.parse()` trong `try/catch`, chuẩn hóa và lọc dữ liệu theo schema cho phép như hàm `sanitizeCartItems()`, đồng thời chỉ lưu mã nhận diện và số lượng.
+
+## Bài tập ngắn
+
+Hãy thực hành trên chính bộ code **BookNest** ở trên với ba yêu cầu nhỏ sau trước khi mở gợi ý lời giải:
+
+1. **Mở rộng giỏ hàng với danh sách lưu đọc sau:** thêm state `savedBookIds` (`ref([])`), getter `savedCount`, và action `toggleSaved(bookId)` vào `useCartStore` (chỉ nhận `bookId` hợp lệ có trong `BOOKS_BY_ID`). Sau đó hiển thị số lượng sách đã lưu trên `AppHeader.vue` bằng `storeToRefs` sao cho bấm lưu ở `CatalogView.vue` là con số trên header tự cập nhật ngay.
+2. **Viết `$reset()` đầy đủ cho Setup Store:** bổ sung hàm `$reset()` trong `useCartStore` để đưa `items`, `appliedCoupon`, `checkoutStatus`, `lastError` về giá trị mặc định và dọn luôn khóa `CART_STORAGE_KEY` trong `localStorage` một cách an toàn với môi trường không có `window`.
+3. **Phân loại 5 trạng thái thực tế:** quyết định vị trí phù hợp nhất (Local `ref`, URL `query`, `provide`/`inject`, hay Pinia) cho từng state sau và giải thích ngắn gọn trong một câu:
+   - (a) Trạng thái đang mở hay đóng của menu thả xuống trên một nút.
+   - (b) Từ khóa tìm kiếm và số trang hiện tại của bảng danh sách sách.
+   - (c) Giỏ hàng dùng chung giữa thanh header, trang danh mục và trang thanh toán.
+   - (d) Kích thước hiển thị (`compact` / `comfortable`) truyền xuống một cụm 4 tầng component bảng biểu tái sử dụng.
+   - (e) Thông tin hồ sơ cơ bản của người dùng đang đăng nhập cần đọc ở nhiều route và trong navigation guard.
+
+<Accordions type="single">
+  <Accordion title="Gợi ý lời giải và điểm tự đối chiếu">
+    **Bài 1 & Bài 2 — bổ sung trong `src/stores/cart.js`:**
+
+    ```js
+    const savedBookIds = ref([])
+
+    const savedCount = computed(() => savedBookIds.value.length)
+
+    function toggleSaved(bookId) {
+      if (!BOOKS_BY_ID[bookId]) return
+
+      if (savedBookIds.value.includes(bookId)) {
+        savedBookIds.value = savedBookIds.value.filter((id) => id !== bookId)
+      } else {
+        savedBookIds.value.push(bookId)
+      }
+    }
+
+    function $reset() {
+      items.value = []
+      appliedCoupon.value = ''
+      checkoutStatus.value = 'idle'
+      lastError.value = ''
+      savedBookIds.value = []
+
+      if (typeof window !== 'undefined') {
+        try {
+          window.localStorage.removeItem(CART_STORAGE_KEY)
+        } catch {
+          // Bỏ qua an toàn khi storage không khả dụng
+        }
+      }
+    }
+
+    // Nhớ return thêm savedBookIds, savedCount, toggleSaved và $reset
+    ```
+
+    Trong `AppHeader.vue`, tách `savedCount` cùng với `totalItems` qua `storeToRefs(cartStore)`:
+
+    ```js
+    const { totalItems, savedCount } = storeToRefs(cartStore)
+    ```
+
+    **Bài 3 — đối chiếu phân loại state:**
+
+    - **(a) Local `ref`:** chỉ đúng component nút/menu cần biết trạng thái đóng mở; khi component unmount không cần giữ lại.
+    - **(b) URL `query`:** đưa lên URL giúp người dùng tải lại trang (F5), bấm Back/Forward hoặc gửi link cho đồng nghiệp mà vẫn giữ đúng bộ lọc và số trang.
+    - **(c) Pinia store:** nhiều màn hình độc lập cần đọc và cập nhật cùng một giỏ hàng xuyên suốt quá trình điều hướng.
+    - **(d) `provide` / `inject`:** chia sẻ cấu hình hiển thị trong phạm vi một cụm component lồng nhau mà không làm ô nhiễm global store; hai bảng biểu trên cùng một trang vẫn có thể có mật độ hiển thị khác nhau.
+    - **(e) Pinia store:** nhiều route và navigation guard đều cần đọc cùng một trạng thái phiên hiển thị và cần cô lập an toàn theo từng request nếu chạy SSR.
+  </Accordion>
+</Accordions>
+
+## Nguồn chính thức
+
+Các khái niệm, cú pháp Setup Store, `storeToRefs()`, `$patch()`, `$subscribe()`, gọi store ngoài component và nguyên tắc SSR trong bài được đối chiếu theo tài liệu chính thức của Pinia và Vue 3:
+
+- [Introduction — Pinia](https://pinia.vuejs.org/introduction.html): tổng quan kiến trúc Pinia, so sánh với Vuex và thiết kế cho Vue 3 Composition API.
+- [Defining a Store — Pinia](https://pinia.vuejs.org/core-concepts/): cú pháp `defineStore`, so sánh Option Store với Setup Store, quy tắc bắt buộc `return` state và cách dùng `storeToRefs()`.
+- [State — Pinia](https://pinia.vuejs.org/core-concepts/state.html): truy cập state, tự viết `$reset()` cho Setup Store, cập nhật lô bằng `$patch()` và theo dõi thay đổi qua `$subscribe()`.
+- [Getters — Pinia](https://pinia.vuejs.org/core-concepts/getters.html): khai báo dữ liệu dẫn xuất bằng `computed()` và đọc getter từ một store khác.
+- [Actions — Pinia](https://pinia.vuejs.org/core-concepts/actions.html): đóng gói thao tác đồng bộ, bất đồng bộ và gọi action giữa các store.
+- [Using a store outside of a component — Pinia](https://pinia.vuejs.org/core-concepts/outside-component-usage.html): tránh lỗi `getActivePinia()` khi dùng store trong navigation guard của Vue Router hoặc file ngoài component.
+- [Server Side Rendering (SSR) — Pinia](https://pinia.vuejs.org/ssr/): cô lập Pinia instance theo từng request để ngăn cross-request state pollution.
+- [State Management — Vue.js Guide](https://vuejs.org/guide/scaling-up/state-management.html): hướng dẫn chính thức của Vue về ranh giới giữa local state, composable đơn giản và thời điểm nên chuyển sang Pinia.
+
+## Bước tiếp theo
+
+Khi đã tách rõ state cục bộ với state dùng chung trong Pinia và truy cập an toàn bằng `storeToRefs()`, bạn có thể đi tiếp sang phần tải dữ liệu bất đồng bộ từ máy chủ hoặc kết hợp store với điều hướng:
+
+<Cards>
+  <Card
+    title="Tải dữ liệu từ API"
+    href="/docs/routing-va-trang-thai/tai-du-lieu-tu-api"
+    description="Mô hình hóa loading, error, empty state và hủy request cũ khi route hoặc bộ lọc đổi."
+  />
+  <Card
+    title="Navigation guards và lazy routes"
+    href="/docs/routing-va-trang-thai/guards-va-lazy-routes"
+    description="Đọc Pinia store đúng thời điểm bên trong beforeEach để kiểm soát điều hướng an toàn."
+  />
+  <Card
+    title="Provide và inject"
+    href="/docs/thiet-ke-component/provide-va-inject"
+    description="So sánh ranh giới chia sẻ state theo cây component con với store toàn cục của Pinia."
+  />
+  <Card
+    title="Composables"
+    href="/docs/reactivity-va-composition-api/composables"
+    description="Hiểu vì sao biến ref đặt ở cấp module trong composable không thay thế được Pinia khi chạy SSR."
+  />
+</Cards>

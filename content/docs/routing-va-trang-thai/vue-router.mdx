@@ -3,8 +3,1353 @@ title: "Điều hướng với Vue Router"
 description: "Khai báo route, đọc params và query, lồng route và xử lý đường dẫn không tồn tại."
 ---
 
-Khai báo route, đọc params và query, lồng route và xử lý đường dẫn không tồn tại.
+import { Accordion, Accordions } from 'fumadocs-ui/components/accordion';
+import { File, Files, Folder } from 'fumadocs-ui/components/files';
+import { Step, Steps } from 'fumadocs-ui/components/steps';
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
 
 <Callout type="info">
-  Đây là bài khung. Nội dung, ví dụ và bài thực hành sẽ được bổ sung ở lượt biên soạn chi tiết.
+  Bài này giả định bạn đã quen Vue 3 với `<script setup>`, `ref()`, `computed()` và `watch()`. Toàn bộ ví dụ dùng **Vue 3** cùng **Vue Router 4**. Phạm vi bài tập trung vào khai báo route, đọc `params`/`query`, route lồng nhau và trang 404; phần phân quyền điều hướng và chia gói mã theo màn hình nằm ở [Navigation guards và lazy routes](./guards-va-lazy-routes.mdx), còn gọi API và hủy request khi đổi route nằm ở [Tải dữ liệu từ API](./tai-du-lieu-tu-api.mdx).
 </Callout>
+
+Khi ứng dụng Vue mới chỉ có một màn hình, bạn có thể bật tắt giao diện bằng vài biến `ref` kết hợp `v-if`. Nhưng ngay khi sản phẩm có trang chủ, danh sách khóa học có bộ lọc, trang chi tiết khóa học và tab bài học, cách chuyển màn hình bằng `v-if` sẽ bộc lộ ngay ba vấn đề: người dùng bấm nút **Back** của trình duyệt bị thoát khỏi ứng dụng, gửi link trang chi tiết cho đồng nghiệp thì họ lại rơi về trang chủ, và tải lại trang là mất sạch bộ lọc đang chọn.
+
+**Vue Router** giải quyết bài toán này bằng cách gắn từng **URL** (đường dẫn trên thanh địa chỉ) với đúng một hoặc một chuỗi component Vue, đồng thời cập nhật giao diện ngay trên trình duyệt mà không phải tải lại toàn bộ trang HTML như web truyền thống. Bài này dẫn bạn xây trọn một ứng dụng nhỏ **Danh mục khóa học** theo từng bước, từ cấu hình bảng route đến xử lý các đường dẫn không tồn tại.
+
+## Mục lục
+
+- [Kiến trúc ví dụ và cài đặt Vue Router](#kiến-trúc-ví-dụ-và-cài-đặt-vue-router)
+  - [Cấu trúc thư mục dự án thực hành](#cấu-trúc-thư-mục-dự-án-thực-hành)
+  - [Cài đặt và đăng ký router vào ứng dụng](#cài-đặt-và-đăng-ký-router-vào-ứng-dụng)
+  - [Luồng khớp URL và render component](#luồng-khớp-url-và-render-component)
+- [Khai báo route và chọn chế độ history](#khai-báo-route-và-chọn-chế-độ-history)
+  - [Bảng cấu hình route hoàn chỉnh](#bảng-cấu-hình-route-hoàn-chỉnh)
+  - [Chọn createWebHistory hay createWebHashHistory](#chọn-createwebhistory-hay-createwebhashhistory)
+  - [Điều hướng bằng RouterLink và hiển thị với RouterView](#điều-hướng-bằng-routerlink-và-hiển-thị-với-routerview)
+- [Đọc params và query trong Composition API](#đọc-params-và-query-trong-composition-api)
+  - [Phân biệt params và query](#phân-biệt-params-và-query)
+  - [Đọc và đồng bộ query cho màn hình lọc khóa học](#đọc-và-đồng-bộ-query-cho-màn-hình-lọc-khóa-học)
+  - [Đọc params bằng useRoute hay props và cơ chế tái sử dụng component](#đọc-params-bằng-useroute-hay-props-và-cơ-chế-tái-sử-dụng-component)
+  - [Điều hướng bằng code với useRouter](#điều-hướng-bằng-code-với-userouter)
+  - [Xác thực params và query theo hướng phòng thủ](#xác-thực-params-và-query-theo-hướng-phòng-thủ)
+- [Lồng route và chia sẻ layout với children](#lồng-route-và-chia-sẻ-layout-với-children)
+  - [Hai tầng RouterView hoạt động ra sao](#hai-tầng-routerview-hoạt-động-ra-sao)
+  - [Tạo khung khóa học và hai trang con](#tạo-khung-khóa-học-và-hai-trang-con)
+- [Xử lý đường dẫn không tồn tại](#xử-lý-đường-dẫn-không-tồn-tại)
+  - [Bắt mọi URL lạ với catch-all route](#bắt-mọi-url-lạ-với-catch-all-route)
+  - [Phân biệt 404 cấp route và 404 cấp tài nguyên](#phân-biệt-404-cấp-route-và-404-cấp-tài-nguyên)
+- [Lỗi hay gặp và cách sửa](#lỗi-hay-gặp-và-cách-sửa)
+  - [Destructure route params hoặc query làm mất reactivity](#destructure-route-params-hoặc-query-làm-mất-reactivity)
+  - [Chỉ đọc dữ liệu trong onMounted khi đổi cùng route động](#chỉ-đọc-dữ-liệu-trong-onmounted-khi-đổi-cùng-route-động)
+  - [Thêm dấu gạch chéo ở đầu path của route con](#thêm-dấu-gạch-chéo-ở-đầu-path-của-route-con)
+  - [Dùng cú pháp dấu sao cũ của Vue Router 3](#dùng-cú-pháp-dấu-sao-cũ-của-vue-router-3)
+  - [Dùng thẻ a href thay vì RouterLink cho đường dẫn nội bộ](#dùng-thẻ-a-href-thay-vì-routerlink-cho-đường-dẫn-nội-bộ)
+  - [Nút Trang chủ luôn sáng vì dùng nhầm router-link-active](#nút-trang-chủ-luôn-sáng-vì-dùng-nhầm-router-link-active)
+- [Bài tập ngắn](#bài-tập-ngắn)
+  - [Bài 1 thêm tab con tài liệu tham khảo cho khóa học](#bài-1-thêm-tab-con-tài-liệu-tham-khảo-cho-khóa-học)
+  - [Bài 2 đồng bộ thứ tự sắp xếp vào query và thêm nút xóa bộ lọc](#bài-2-đồng-bộ-thứ-tự-sắp-xếp-vào-query-và-thêm-nút-xóa-bộ-lọc)
+  - [Bài 3 phân biệt đường dẫn rơi vào 404 cấp route hay 404 cấp tài nguyên](#bài-3-phân-biệt-đường-dẫn-rơi-vào-404-cấp-route-hay-404-cấp-tài-nguyên)
+- [Nguồn chính thức](#nguồn-chính-thức)
+- [Bước tiếp theo](#bước-tiếp-theo)
+
+## Kiến trúc ví dụ và cài đặt Vue Router
+
+Để bạn có thể gõ theo từ đầu đến cuối mà không cần dựng thêm backend, toàn bộ bài dùng chung một ví dụ nhỏ: **Danh mục khóa học Vue** với dữ liệu lưu trực tiếp trong tệp `src/data/courses.js`. Ứng dụng gồm bốn nhóm màn hình:
+
+- `/` — Trang chủ giới thiệu nhanh và vài đường dẫn tắt sang bộ lọc sẵn.
+- `/courses` — Danh sách khóa học, hỗ trợ lọc theo cấp độ và tìm theo từ khóa qua `query` (ví dụ `/courses?level=co-ban&q=router`).
+- `/courses/:id` — Khung chi tiết một khóa học theo `params.id`, có hai tab lồng bên trong là **Tổng quan** (`/courses/:id`) và **Danh sách bài học** (`/courses/:id/lessons`).
+- Mọi URL khác — Trang thông báo 404 thân thiện để người dùng quay lại.
+
+### Cấu trúc thư mục dự án thực hành
+
+Trên một dự án Vue 3 tạo bằng `create-vue` ở thư mục thực hành riêng của bạn, tổ chức các tệp dưới `src/` như sau:
+
+<Files>
+  <Folder name="src" defaultOpen>
+    <Folder name="data" defaultOpen>
+      <File name="courses.js" />
+    </Folder>
+    <Folder name="router" defaultOpen>
+      <File name="index.js" />
+    </Folder>
+    <Folder name="views" defaultOpen>
+      <File name="HomeView.vue" />
+      <File name="CourseListView.vue" />
+      <File name="CourseLayoutView.vue" />
+      <File name="CourseOverviewView.vue" />
+      <File name="CourseLessonsView.vue" />
+      <File name="NotFoundView.vue" />
+    </Folder>
+    <File name="App.vue" />
+    <File name="main.js" />
+  </Folder>
+</Files>
+
+Quy ước tách riêng `src/views/` cho các component đại diện màn hình gắn trực tiếp vào router và `src/components/` cho các khối UI nhỏ tái sử dụng giúp bạn nhìn sơ qua là phân biệt được file nào ứng với một URL.
+
+### Cài đặt và đăng ký router vào ứng dụng
+
+<Steps>
+<Step>
+
+#### Cài đặt gói `vue-router` bản 4
+
+Trong thư mục dự án Vue 3 của bạn, cài đặt Vue Router 4 (phiên bản chính thức dành cho Vue 3):
+
+```npm
+npm install vue-router@4
+```
+
+</Step>
+<Step>
+
+#### Tạo nguồn dữ liệu mẫu `src/data/courses.js`
+
+Tạo tệp dữ liệu cục bộ để các màn hình danh sách, chi tiết và tab bài học cùng dùng chung:
+
+```js
+// src/data/courses.js
+export const COURSES = [
+  {
+    id: 'vue-3-co-ban',
+    title: 'Vue 3 cơ bản với Composition API',
+    level: 'co-ban',
+    levelLabel: 'Cơ bản',
+    summary: 'Làm quen SFC, template, ref, reactive và thiết kế component.',
+    goals: [
+      'Hiểu cách Vue biên dịch template và cập nhật DOM theo dữ liệu.',
+      'Tổ chức state rõ ràng bằng ref và computed trong script setup.',
+    ],
+    lessons: [
+      { id: 'bai-1', title: 'Cú pháp template và directive', duration: '15 phút' },
+      { id: 'bai-2', title: 'State với ref và reactive', duration: '20 phút' },
+      { id: 'bai-3', title: 'Truyền dữ liệu qua props và emits', duration: '25 phút' },
+    ],
+  },
+  {
+    id: 'vue-router-4',
+    title: 'Điều hướng SPA với Vue Router 4',
+    level: 'co-ban',
+    levelLabel: 'Cơ bản',
+    summary: 'Khai báo route động, đồng bộ query bộ lọc, lồng layout và xử lý 404.',
+    goals: [
+      'Thiết kế cấu trúc URL gọn, dễ chia sẻ và bấm Back tự nhiên.',
+      'Tách layout cha và màn hình con bằng children và RouterView.',
+    ],
+    lessons: [
+      { id: 'bai-1', title: 'Khai báo routes và chọn chế độ history', duration: '15 phút' },
+      { id: 'bai-2', title: 'Đọc params và đồng bộ query', duration: '20 phút' },
+      { id: 'bai-3', title: 'Route lồng nhau và catch-all 404', duration: '20 phút' },
+    ],
+  },
+  {
+    id: 'pinia-thuc-chien',
+    title: 'Quản lý trạng thái ứng dụng với Pinia',
+    level: 'trung-cap',
+    levelLabel: 'Trung cấp',
+    summary: 'Tách state dùng chung giữa nhiều màn hình mà không mất reactivity.',
+    goals: [
+      'Phân biệt state cục bộ của component với state chia sẻ trong store.',
+      'Dùng storeToRefs và tổ chức actions dễ kiểm thử.',
+    ],
+    lessons: [
+      { id: 'bai-1', title: 'Tạo setup store đầu tiên', duration: '18 phút' },
+      { id: 'bai-2', title: 'Destructure state an toàn với storeToRefs', duration: '15 phút' },
+    ],
+  },
+]
+
+export function findCourseById(id) {
+  return COURSES.find((course) => course.id === id) ?? null
+}
+```
+
+</Step>
+<Step>
+
+#### Đăng ký router plugin trong `src/main.js`
+
+Gắn thể hiện `router` (sẽ viết ở phần ngay sau) vào ứng dụng Vue thông qua `.use(router)` trước khi gọi `.mount('#app')`:
+
+```js
+// src/main.js
+import { createApp } from 'vue'
+import App from './App.vue'
+import router from './router'
+
+createApp(App).use(router).mount('#app')
+```
+
+Gọi `.use(router)` làm hai việc cùng lúc: đăng ký toàn cục hai component `<RouterLink>` và `<RouterView>`, đồng thời cung cấp ngữ cảnh để các hàm `useRoute()` và `useRouter()` hoạt động trong mọi component con.
+
+</Step>
+</Steps>
+
+### Luồng khớp URL và render component
+
+Trước khi viết từng tệp view, hãy nhìn bức tranh tổng thể về cách Vue Router xử lý một URL. Chuyển qua lại hai kịch bản trong sơ đồ dưới đây để thấy rõ đường đi của một đường dẫn khớp route lồng nhau và một đường dẫn không tồn tại:
+
+```d2 mode=flow layout=dagre title="Luồng khớp URL và render component trong Vue Router"
+# @flow
+# scenarios:
+#   - id: matched
+#     label: Khớp route lồng nhau (/courses/vue-router-4/lessons)
+#     steps:
+#       - edge: "(user -> history)[0]"
+#         description: Người dùng bấm RouterLink hoặc mở URL /courses/vue-router-4/lessons.
+#       - edge: "(history -> matcher)[0]"
+#         description: createWebHistory cập nhật thanh địa chỉ bằng History API mà không tải lại trang, rồi chuyển vị trí mới cho bộ khớp route.
+#       - edge: "(matcher -> outerView)[0]"
+#         description: Bộ khớp tìm thấy chuỗi route khớp gồm route cha /courses/:id và route con lessons, kèm params.id = "vue-router-4".
+#       - edge: "(outerView -> layoutView)[0]"
+#         description: RouterView cấp 1 trong App.vue render component cha CourseLayoutView.
+#       - edge: "(layoutView -> innerView)[0]"
+#         description: CourseLayoutView hiển thị tiêu đề, thanh tab khóa học và chuyển phần route con cho RouterView cấp 2.
+#       - edge: "(innerView -> lessonsView)[0]"
+#         description: RouterView cấp 2 render CourseLessonsView ứng với route con lessons.
+#   - id: not-found
+#     label: Không khớp route nào (/duong-dan-cu/khong-ton-tai)
+#     steps:
+#       - edge: "(user -> history)[0]"
+#         description: Người dùng truy cập đường dẫn /duong-dan-cu/khong-ton-tai.
+#       - edge: "(history -> matcher)[0]"
+#         description: History chuyển đường dẫn cho bộ khớp route của Vue Router.
+#       - edge: "(matcher -> catchAll)[0]"
+#         description: Không có route cụ thể nào khớp, nên bộ khớp chọn route dự phòng /:pathMatch(.*)*.
+#       - edge: "(catchAll -> outerView)[0]"
+#         description: Route dự phòng chỉ định NotFoundView cho tầng RouterView gốc.
+#       - edge: "(outerView -> notFoundView)[0]"
+#         description: RouterView trong App.vue render NotFoundView với thông báo 404 và lối quay lại.
+# @endflow
+direction: right
+
+user: "Người dùng\n(Bấm RouterLink / Nhập URL)"
+history: "History API\n(createWebHistory)"
+matcher: "Route Matcher\n(So khớp bảng routes)"
+catchAll: "Route dự phòng\n/:pathMatch(.*)*"
+outerView: "RouterView cấp 1\n(App.vue)"
+layoutView: "CourseLayoutView\n(Header + Tabs)"
+innerView: "RouterView cấp 2\n(Trong CourseLayoutView)"
+lessonsView: "CourseLessonsView\n(Danh sách bài học)"
+notFoundView: "NotFoundView\n(Trang 404)"
+
+user -> history: "Điều hướng"
+history -> matcher: "Đọc đường dẫn"
+matcher -> outerView: "Khớp /courses/:id + lessons"
+matcher -> catchAll: "Không khớp route cụ thể"
+catchAll -> outerView: "Trả NotFoundView"
+outerView -> layoutView: "Render route cha"
+layoutView -> innerView: "Nhúng RouterView con"
+innerView -> lessonsView: "Render route con"
+outerView -> notFoundView: "Render trang 404"
+```
+
+Lưu ý đây là sơ đồ luồng logic minh họa các tầng khớp route; trong dự án có thêm guard hoặc lazy route (xem bài tiếp theo), bước kiểm tra và tải chunk sẽ chen vào giữa bộ khớp và bước render.
+
+## Khai báo route và chọn chế độ history
+
+### Bảng cấu hình route hoàn chỉnh
+
+Toàn bộ bản đồ điều hướng của ứng dụng **Danh mục khóa học** nằm gọn trong `src/router/index.js`:
+
+```js
+// src/router/index.js
+import { createRouter, createWebHistory } from 'vue-router'
+import HomeView from '../views/HomeView.vue'
+import CourseListView from '../views/CourseListView.vue'
+import CourseLayoutView from '../views/CourseLayoutView.vue'
+import CourseOverviewView from '../views/CourseOverviewView.vue'
+import CourseLessonsView from '../views/CourseLessonsView.vue'
+import NotFoundView from '../views/NotFoundView.vue'
+
+const routes = [
+  {
+    path: '/',
+    name: 'home',
+    component: HomeView,
+  },
+  {
+    path: '/courses',
+    name: 'course-list',
+    component: CourseListView,
+  },
+  {
+    path: '/courses/:id',
+    component: CourseLayoutView,
+    props: true,
+    children: [
+      {
+        path: '',
+        name: 'course-overview',
+        component: CourseOverviewView,
+      },
+      {
+        path: 'lessons',
+        name: 'course-lessons',
+        component: CourseLessonsView,
+      },
+    ],
+  },
+  {
+    // Route dự phòng (catch-all) bắt mọi đường dẫn không khớp các route trên
+    path: '/:pathMatch(.*)*',
+    name: 'not-found',
+    component: NotFoundView,
+  },
+]
+
+const router = createRouter({
+  history: createWebHistory(import.meta.env.BASE_URL),
+  routes,
+})
+
+export default router
+```
+
+Có ba lựa chọn đáng chú ý ngay trong tệp cấu hình này:
+
+- **Đặt `name` cho từng route lá (named routes):** Thay vì viết cứng chuỗi `` `/courses/${course.id}/lessons` `` ở khắp các component, bạn điều hướng bằng đối tượng `{ name: 'course-lessons', params: { id: course.id } }`. Sau này nếu đổi URL từ `/courses/:id` sang `/khoa-hoc/:id`, bạn chỉ sửa đúng một dòng trong `src/router/index.js` mà mọi liên kết trong ứng dụng vẫn chạy đúng, đồng thời Vue Router tự mã hóa (encode) ký tự đặc biệt trong `params`.
+- **Bỏ `name` ở route cha có child mặc định `path: ''`:** Khi một route cha có route con mặc định `path: ''` (`course-overview`), Vue Router khuyến nghị đặt tên ở route con thay vì route cha. Nếu bạn đặt `name` ở route cha rồi điều hướng tới tên đó, route con mặc định `path: ''` sẽ không được render.
+- **Truyền `import.meta.env.BASE_URL` vào `createWebHistory()`:** Trong dự án Vite, biến này khớp với tùy chọn `base` trong `vite.config.js` (mặc định là `'/'`). Giữ sẵn tham số này giúp ứng dụng vẫn định tuyến đúng nếu sau này bạn triển khai dưới một đường dẫn con như `/app/`.
+
+### Chọn createWebHistory hay createWebHashHistory
+
+Vue Router 4 cung cấp ba chế độ **history** (cách router đọc và ghi URL của trình duyệt):
+
+| Chế độ | Dạng URL | Cần cấu hình fallback trên server? | Khi nào nên chọn |
+| --- | --- | --- | --- |
+| `createWebHistory()` | `/courses/vue-router-4` | **Có** — server cần trả `index.html` cho các route phía client | **Lựa chọn mặc định** cho hầu hết ứng dụng SPA hiện đại, URL sạch và thân thiện chia sẻ |
+| `createWebHashHistory()` | `/#/courses/vue-router-4` | **Không** — trình duyệt không gửi phần sau `#` lên server | Môi trường tĩnh không thể cấu hình rewrite phía server, hoặc ứng dụng nội bộ mở trực tiếp tệp tĩnh |
+| `createMemoryHistory()` | Không đổi thanh địa chỉ trình duyệt | Không | Môi trường Node/SSR, unit test hoặc nhúng micro-frontend không nắm quyền thanh địa chỉ |
+
+**Khuyến nghị mặc định:** Mình chọn **`createWebHistory()`** cho mọi dự án SPA mới vì URL gọn gàng và khớp chuẩn web. Điểm duy nhất cần lưu ý là khi triển khai thật: nếu người dùng đang ở `/courses/vue-router-4` rồi bấm **F5 (tải lại trang)**, trình duyệt gửi thẳng yêu cầu `GET /courses/vue-router-4` lên máy chủ. Máy chủ tĩnh không thấy tệp vật lý tên `vue-router-4` nên sẽ trả về lỗi **404** trừ khi bạn cấu hình chuyển các đường dẫn chưa khớp tệp tĩnh về `index.html`. Cách cấu hình fallback chi tiết cho máy chủ tĩnh và Cloudflare/Nginx nằm ở [Build và hosting SPA](../trien-khai-va-production/build-va-hosting-spa.mdx) và [Lỗi routing và hydration](../go-loi/loi-routing-va-hydration.mdx).
+
+### Điều hướng bằng RouterLink và hiển thị với RouterView
+
+Bây giờ hãy tạo vỏ ứng dụng `src/App.vue` và trang chủ `src/views/HomeView.vue`:
+
+```vue
+<!-- src/App.vue -->
+<script setup>
+import { RouterLink, RouterView } from 'vue-router'
+</script>
+
+<template>
+  <div class="app-shell">
+    <header class="topbar">
+      <RouterLink :to="{ name: 'home' }" class="brand">
+        Danh mục Vue
+      </RouterLink>
+
+      <nav class="nav" aria-label="Điều hướng chính">
+        <RouterLink :to="{ name: 'home' }" class="nav-link">
+          Trang chủ
+        </RouterLink>
+        <RouterLink :to="{ name: 'course-list' }" class="nav-link">
+          Khóa học
+        </RouterLink>
+      </nav>
+    </header>
+
+    <main class="content">
+      <!-- Nơi render component ứng với route cấp 1 hiện tại -->
+      <RouterView />
+    </main>
+  </div>
+</template>
+
+<style scoped>
+.app-shell {
+  max-width: 820px;
+  margin: 0 auto;
+  padding: 1.5rem 1rem;
+  font-family: system-ui, -apple-system, sans-serif;
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 1rem;
+  margin-bottom: 1.5rem;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.brand {
+  font-weight: 700;
+  color: #111827;
+  text-decoration: none;
+}
+
+.nav {
+  display: flex;
+  gap: 1rem;
+}
+
+.nav-link {
+  color: #4b5563;
+  text-decoration: none;
+  padding-bottom: 0.25rem;
+}
+
+/* Sáng đúng nút đang khớp chính xác URL, tránh làm nút "/" luôn sáng */
+.nav-link.router-link-exact-active {
+  color: #059669;
+  font-weight: 600;
+  border-bottom: 2px solid #059669;
+}
+</style>
+```
+
+Còn đây là `src/views/HomeView.vue`, nơi bạn dùng `<RouterLink>` để chuyển sang cả danh sách đầy đủ lẫn danh sách đã gắn sẵn bộ lọc qua `query`:
+
+```vue
+<!-- src/views/HomeView.vue -->
+<script setup>
+import { RouterLink } from 'vue-router'
+</script>
+
+<template>
+  <section>
+    <h1>Lộ trình học Vue 3 thực hành</h1>
+    <p>
+      Chọn danh mục khóa học đầy đủ hoặc đi thẳng tới các khóa cơ bản.
+    </p>
+
+    <div class="actions">
+      <RouterLink :to="{ name: 'course-list' }" class="btn-primary">
+        Xem tất cả khóa học
+      </RouterLink>
+      <RouterLink
+        :to="{ name: 'course-list', query: { level: 'co-ban' } }"
+        class="btn-secondary"
+      >
+        Chỉ xem khóa cơ bản
+      </RouterLink>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.actions {
+  display: flex;
+  gap: 0.75rem;
+  margin-top: 1.25rem;
+}
+
+.btn-primary,
+.btn-secondary {
+  padding: 0.55rem 0.9rem;
+  border-radius: 8px;
+  text-decoration: none;
+  font-weight: 500;
+}
+
+.btn-primary {
+  background: #059669;
+  color: #ffffff;
+}
+
+.btn-secondary {
+  border: 1px solid #d1d5db;
+  color: #1f2937;
+}
+</style>
+```
+
+Lưu ý hai class trạng thái tự động mà `<RouterLink>` gắn lên thẻ `<a>`:
+
+- **`router-link-active`**: được gắn khi đường dẫn hiện tại *bắt đầu bằng* đường dẫn của link (ví dụ khi bạn ở `/courses/vue-router-4`, link `/courses` và cả link `/` đều có class này).
+- **`router-link-exact-active`**: chỉ được gắn khi URL khớp *chính xác* hoàn toàn.
+
+Vì vậy, với thanh điều hướng có mục Trang chủ (`/`), hãy gắn style active theo `.router-link-exact-active` cho nút `/` (hoặc dùng `.router-link-active` cho các mục thư mục như `/courses` nếu bạn muốn nút **Khóa học** vẫn sáng khi đang xem chi tiết `/courses/vue-router-4`).
+
+## Đọc params và query trong Composition API
+
+Một URL thường mang dữ liệu theo hai cách rất khác nhau: **dynamic segment (`params`)** nằm ngay trong phần đường dẫn, và **query string (`query`)** nằm sau dấu `?`.
+
+### Phân biệt params và query
+
+| Tiêu chí | `route.params` | `route.query` |
+| --- | --- | --- |
+| Vị trí trong URL | Nằm trong path theo mẫu khai báo: `/courses/:id` → `/courses/vue-router-4` | Nằm sau dấu `?`: `/courses?level=co-ban&q=router` |
+| Vai trò thiết kế | Định danh **tài nguyên cụ thể** (mã khóa học, mã bài viết, slug sản phẩm) | Biểu diễn **trạng thái tùy chọn** của màn hình (bộ lọc, từ khóa tìm kiếm, trang số, thứ tự sắp xếp) |
+| Có bắt buộc khai báo trong `routes`? | Có (trừ catch-all); thiếu param bắt buộc sẽ không khớp route | Không — mọi cặp `key=value` sau `?` đều tự động vào `route.query` |
+| Khi thiếu giá trị | Khớp sang route khác hoặc 404 | Vẫn giữ nguyên màn hình và dùng giá trị mặc định |
+
+Quy tắc chọn nhanh: nếu thiếu mảnh dữ liệu đó thì màn hình **không biết hiển thị đối tượng nào**, hãy đặt nó vào **`params`**. Nếu thiếu nó mà màn hình vẫn hiển thị được trạng thái mặc định (ví dụ hiện toàn bộ khóa học), hãy đặt nó vào **`query`**.
+
+### Đọc và đồng bộ query cho màn hình lọc khóa học
+
+Ở màn hình `src/views/CourseListView.vue`, thay vì chỉ giữ `level` và `q` trong biến `ref` cục bộ, bạn đọc thẳng chúng từ `route.query` (nguồn sự thật là URL). Khi người dùng đổi bộ lọc, component cập nhật URL bằng `useRouter()`, nhờ đó copy link gửi cho người khác sẽ mở ra đúng kết quả đang lọc.
+
+```vue
+<!-- src/views/CourseListView.vue -->
+<script setup>
+import { computed } from 'vue'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { COURSES } from '../data/courses'
+
+const ALLOWED_LEVELS = new Set(['all', 'co-ban', 'trung-cap'])
+
+const route = useRoute()
+const router = useRouter()
+
+// Chuẩn hóa giá trị query: nếu URL lặp key (?q=a&q=b) thì chỉ lấy phần tử đầu
+function getSingleQuery(value) {
+  if (Array.isArray(value)) return value[0] ?? ''
+  return typeof value === 'string' ? value : ''
+}
+
+const activeLevel = computed(() => {
+  const raw = getSingleQuery(route.query.level)
+  return ALLOWED_LEVELS.has(raw) ? raw : 'all'
+})
+
+const searchKeyword = computed(() => getSingleQuery(route.query.q))
+
+const filteredCourses = computed(() => {
+  const keyword = searchKeyword.value.trim().toLowerCase()
+
+  return COURSES.filter((course) => {
+    const matchesLevel =
+      activeLevel.value === 'all' || course.level === activeLevel.value
+    const matchesKeyword =
+      !keyword ||
+      course.title.toLowerCase().includes(keyword) ||
+      course.summary.toLowerCase().includes(keyword)
+
+    return matchesLevel && matchesKeyword
+  })
+})
+
+function buildQuery(nextLevel, nextKeyword) {
+  const query = {}
+  if (nextLevel && nextLevel !== 'all') query.level = nextLevel
+  if (nextKeyword.trim()) query.q = nextKeyword.trim()
+  return query
+}
+
+// Bấm nút chuyển cấp độ: dùng push để nút Back quay lại bộ lọc trước
+function selectLevel(level) {
+  router.push({
+    name: 'course-list',
+    query: buildQuery(level, searchKeyword.value),
+  })
+}
+
+// Gõ vào ô tìm kiếm: dùng replace để không làm đầy lịch sử trình duyệt theo từng phím
+function onSearchInput(event) {
+  const nextKeyword = event.target.value
+  router.replace({
+    name: 'course-list',
+    query: buildQuery(activeLevel.value, nextKeyword),
+  })
+}
+</script>
+
+<template>
+  <section>
+    <h1>Danh sách khóa học</h1>
+
+    <div class="filters">
+      <div class="level-buttons" role="group" aria-label="Lọc theo cấp độ">
+        <button
+          type="button"
+          :class="{ active: activeLevel === 'all' }"
+          @click="selectLevel('all')"
+        >
+          Tất cả
+        </button>
+        <button
+          type="button"
+          :class="{ active: activeLevel === 'co-ban' }"
+          @click="selectLevel('co-ban')"
+        >
+          Cơ bản
+        </button>
+        <button
+          type="button"
+          :class="{ active: activeLevel === 'trung-cap' }"
+          @click="selectLevel('trung-cap')"
+        >
+          Trung cấp
+        </button>
+      </div>
+
+      <input
+        :value="searchKeyword"
+        type="search"
+        placeholder="Tìm theo tên hoặc mô tả..."
+        aria-label="Tìm khóa học"
+        @input="onSearchInput"
+      />
+    </div>
+
+    <p v-if="filteredCourses.length === 0" class="empty">
+      Không tìm thấy khóa học nào khớp với "{{ searchKeyword }}".
+    </p>
+
+    <ul v-else class="course-list">
+      <li v-for="course in filteredCourses" :key="course.id" class="course-card">
+        <span class="badge">{{ course.levelLabel }}</span>
+        <h2>
+          <RouterLink
+            :to="{ name: 'course-overview', params: { id: course.id } }"
+          >
+            {{ course.title }}
+          </RouterLink>
+        </h2>
+        <p>{{ course.summary }}</p>
+      </li>
+    </ul>
+  </section>
+</template>
+
+<style scoped>
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin: 1rem 0 1.5rem;
+}
+
+.level-buttons {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.level-buttons button {
+  padding: 0.45rem 0.75rem;
+  border: 1px solid #d1d5db;
+  border-radius: 6px;
+  background: #ffffff;
+  cursor: pointer;
+}
+
+.level-buttons button.active {
+  background: #059669;
+  border-color: #059669;
+  color: #ffffff;
+}
+
+.filters input {
+  flex: 1;
+  min-width: 220px;
+  padding: 0.45rem 0.75rem;
+  border: 1px solid #d1d5db;
+  border-radius: 6px;
+}
+
+.course-list {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 1rem;
+}
+
+.course-card {
+  padding: 1rem;
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+}
+
+.course-card h2 {
+  margin: 0.35rem 0;
+  font-size: 1.15rem;
+}
+
+.badge {
+  font-size: 0.8rem;
+  color: #047857;
+  font-weight: 600;
+}
+
+.empty {
+  color: #6b7280;
+}
+</style>
+```
+
+Để ý cách `buildQuery()` chủ động bỏ qua `level` khi giá trị là `'all'` và bỏ qua `q` khi chuỗi rỗng. Nhờ vậy, khi người dùng quay về trạng thái mặc định, URL trở lại sạch đẹp là `/courses` thay vì `/courses?level=all&q=`. Ngoài ra, việc tách `router.push()` cho nút lọc và `router.replace()` cho ô tìm kiếm giúp nút Back của trình duyệt nhảy thẳng về bộ lọc trước thay vì phải bấm Back 6 lần cho 6 chữ cái vừa gõ.
+
+### Đọc params bằng useRoute hay props và cơ chế tái sử dụng component
+
+Khi truy cập `/courses/vue-router-4`, Vue Router trích đoạn `:id` vào `route.params.id`. Bạn có hai cách nhận giá trị này trong component: đọc qua **`useRoute()`**, hoặc bật **`props: true`** trên route để Vue Router truyền `route.params` thẳng vào `defineProps()`.
+
+<Tabs items={['Nhận qua props: true (Khuyên dùng)', 'Đọc qua useRoute()']}>
+  <Tab value="Nhận qua props: true (Khuyên dùng)">
+```vue
+<script setup>
+import { computed } from 'vue'
+import { findCourseById } from '../data/courses'
+
+// Route khai báo { path: '/courses/:id', component: CourseLayoutView, props: true }
+const props = defineProps({
+  id: {
+    type: String,
+    required: true,
+  },
+})
+
+const course = computed(() => findCourseById(props.id))
+</script>
+```
+  </Tab>
+  <Tab value="Đọc qua useRoute()">
+```vue
+<script setup>
+import { computed } from 'vue'
+import { useRoute } from 'vue-router'
+import { findCourseById } from '../data/courses'
+
+const route = useRoute()
+
+// Đọc route.params.id BÊN TRONG computed để luôn phản ứng khi URL đổi
+const course = computed(() => {
+  const id = Array.isArray(route.params.id) ? route.params.id[0] : route.params.id
+  return findCourseById(id)
+})
+</script>
+```
+  </Tab>
+</Tabs>
+
+**Lập trường mặc định:** Mình ưu tiên bật **`props: true`** cho các component màn hình nhận `params`. Component không bị dính chặt vào `useRoute()`, nên bạn dễ tái sử dụng nó ở nơi khác (ví dụ hiển thị bản xem trước trong modal) và viết unit test chỉ bằng cách truyền prop `id` bình thường. Khi cần đọc thêm `query`, `fullPath` hay các trường khác của URL, bạn kết hợp thêm `useRoute()` hoặc hàm `props: (route) => ({ ... })`.
+
+Có một cơ chế cực kỳ quan trọng của Vue Router mà bạn cần nắm ngay từ đầu: **component reuse (tái sử dụng thể hiện component)**.
+
+Khi người dùng đang đứng ở `/courses/vue-3-co-ban` rồi bấm chuyển sang `/courses/vue-router-4`, cả hai URL đều khớp cùng một route `/courses/:id` và cùng một component `CourseLayoutView`. Để tối ưu hiệu năng, Vue Router **không hủy và tạo lại** `CourseLayoutView`, mà giữ nguyên thể hiện đang mount và chỉ cập nhật `props.id` / `route.params.id`.
+
+Hệ quả thực tế là:
+- Các lifecycle hook như `onMounted()` **không chạy lại** khi đổi từ khóa học này sang khóa học khác.
+- Vì `course` được tính bằng `computed(() => findCourseById(props.id))`, giao diện tự cập nhật ngay lập tức mà không cần mount lại.
+- Nếu sau này bạn cần chạy tác vụ phụ (như gọi API) mỗi khi `:id` thay đổi, hãy dùng `watch(() => props.id, ..., { immediate: true })` (xem thêm cách dọn request cũ ở [watch và watchEffect](../reactivity-va-composition-api/watch-va-watcheffect.mdx) và [Tải dữ liệu từ API](./tai-du-lieu-tu-api.mdx)).
+
+### Điều hướng bằng code với useRouter
+
+`<RouterLink>` phù hợp cho các liên kết cố định trong template. Nhưng khi bạn cần chuyển trang *sau một hành động logic* — ví dụ sau khi gửi biểu mẫu, sau khi bấm nút chuyển sang khóa học kế tiếp, hoặc nút "Quay lại" trên trang 404 — hãy gọi `useRouter()` trong `<script setup>`:
+
+```js
+import { useRouter } from 'vue-router'
+
+const router = useRouter()
+
+// 1. Thêm mục mới vào lịch sử trình duyệt (người dùng bấm Back để quay lại được)
+router.push({ name: 'course-overview', params: { id: 'pinia-thuc-chien' } })
+
+// 2. Thay thế mục lịch sử hiện tại (không để lại trang trước trong nút Back)
+router.replace({ name: 'course-list', query: { level: 'co-ban' } })
+
+// 3. Đi lùi / đi tới theo lịch sử trình duyệt (giống window.history.go)
+router.back()   // tương đương router.go(-1)
+router.go(1)    // tiến 1 bước
+```
+
+Cả `router.push()` và `router.replace()` đều là hàm bất đồng bộ trả về một `Promise`. Với luồng điều hướng cơ bản trong bài này, bạn chỉ cần gọi trực tiếp; khi kết hợp thêm kiểm soát chặn điều hướng, bài [Navigation guards và lazy routes](./guards-va-lazy-routes.mdx) sẽ trình bày cách kiểm tra kết quả điều hướng.
+
+### Xác thực params và query theo hướng phòng thủ
+
+Mọi giá trị nằm trong `route.params` và `route.query` đều đến từ thanh địa chỉ trình duyệt — nghĩa là **người dùng có thể sửa tùy ý**. Coi URL như dữ liệu đầu vào không tin cậy giúp bạn tránh cả lỗi giao diện lẫn rủi ro bảo mật:
+
+1. **Chuẩn hóa kiểu và kiểm tra theo allowlist (danh sách giá trị cho phép):** Nếu người dùng sửa URL thành `/courses?level=unknown&level=extra`, `route.query.level` thậm chí là một mảng chứ không còn là chuỗi đơn. Hàm `getSingleQuery()` kết hợp `ALLOWED_LEVELS.has(raw)` trong `CourseListView.vue` ở trên đảm bảo bộ lọc luôn rơi về giá trị an toàn `'all'`.
+2. **Luôn hiển thị giá trị từ URL bằng `{{ }}`, không dùng `v-html`:** Khi in lại từ khóa tìm kiếm (`{{ searchKeyword }}`) hay đường dẫn không tồn tại (`{{ route.fullPath }}`), cú pháp interpolation mặc định của Vue tự động escape ký tự HTML thành văn bản thuần. Không bao giờ gắn trực tiếp `route.query` hay `route.params` vào `v-html`.
+3. **Kiểm tra đường dẫn nội bộ trước khi điều hướng theo query `redirect`:** Một mẫu phổ biến là giữ URL cần quay lại trong query (ví dụ `?redirect=/courses/vue-router-4`). Trước khi truyền chuỗi đó vào `router.push()`, hãy viết một hàm kiểm tra phòng thủ để chắc chắn đích đến chỉ là đường dẫn tương đối bên trong ứng dụng:
+
+```js
+// Chỉ chấp nhận đường dẫn nội bộ bắt đầu bằng đúng một dấu "/"
+export function getSafeInternalRedirect(rawTarget, fallback = '/courses') {
+  const target = Array.isArray(rawTarget) ? rawTarget[0] : rawTarget
+  if (typeof target !== 'string') return fallback
+
+  const trimmed = target.trim()
+  // Từ chối chuỗi rỗng, đường dẫn tương đối thiếu "/", đường dẫn protocol-relative "//",
+  // hoặc chuỗi chứa dấu gạch ngược "\"
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.includes('\\')) {
+    return fallback
+  }
+
+  return trimmed
+}
+```
+
+Cách kiểm tra theo hướng allowlist đơn giản này chặn hoàn toàn việc chuyển hướng ra ngoài ứng dụng từ tham số URL, và khi giá trị không hợp lệ thì luôn đưa người dùng về đường dẫn mặc định an toàn.
+
+## Lồng route và chia sẻ layout với children
+
+Hãy quan sát hai màn hình của cùng một khóa học: `/courses/vue-router-4` (tab **Tổng quan**) và `/courses/vue-router-4/lessons` (tab **Bài học**). Cả hai đều cần thanh breadcrumb quay về danh sách, tiêu đề khóa học và thanh chuyển tab ở phía trên.
+
+Nếu bạn khai báo hai route tách rời ngang hàng nhau và copy phần tiêu đề vào cả hai view, mỗi lần người dùng bấm đổi tab, toàn bộ phần khung đầu trang bị tháo ra vẽ lại từ đầu và khó bảo trì khi cần thêm nút mới. **Nested routes (lồng route bằng mảng `children`)** giải quyết gọn vấn đề này: route cha giữ phần layout chung và đặt một thẻ `<RouterView />` bên trong để đổi riêng phần nội dung tab.
+
+### Hai tầng RouterView hoạt động ra sao
+
+Sơ đồ dưới đây đối chiếu cấu hình `routes` với hai tầng `<RouterView />` trong ứng dụng:
+
+```d2 title="Quan hệ giữa cấu hình routes và hai tầng RouterView"
+direction: right
+
+outer: "App.vue\n<RouterView /> cấp 1"
+home: "HomeView\n/"
+list: "CourseListView\n/courses"
+notFound: "NotFoundView\n/:pathMatch(.*)*"
+
+courseGroup: "Route cha: /courses/:id" {
+  layout: "CourseLayoutView\n(Header + Tabs + <RouterView /> cấp 2)"
+  overview: "CourseOverviewView\npath: ''"
+  lessons: "CourseLessonsView\npath: 'lessons'"
+
+  layout -> overview: "/courses/:id"
+  layout -> lessons: "/courses/:id/lessons"
+}
+
+outer -> home: "/"
+outer -> list: "/courses"
+outer -> courseGroup.layout: "/courses/:id/*"
+outer -> notFound: "URL không khớp"
+```
+
+Khi bạn chuyển giữa `/courses/vue-router-4` và `/courses/vue-router-4/lessons`, `<RouterView />` cấp 1 giữ nguyên `CourseLayoutView`, chỉ có `<RouterView />` cấp 2 hoán đổi giữa `CourseOverviewView` và `CourseLessonsView`.
+
+Có hai quy tắc cú pháp bắt buộc nhớ khi viết `children`:
+
+- **Không đặt dấu `/` ở đầu `path` của route con:** viết `path: 'lessons'` để Vue Router tự nối thành `/courses/:id/lessons`. Nếu bạn viết nhầm `path: '/lessons'`, Vue Router coi đó là đường dẫn tính từ gốc trang (`/lessons`) thay vì nối sau route cha.
+- **Dùng `path: ''` cho route con mặc định:** khi người dùng vào đúng `/courses/vue-router-4` (không có phần đuôi sau `:id`), Vue Router tự render `CourseOverviewView` vào `<RouterView />` cấp 2 thay vì để trống khu vực nội dung.
+
+### Tạo khung khóa học và hai trang con
+
+Dưới đây là trọn bộ 3 tệp `CourseLayoutView.vue`, `CourseOverviewView.vue` và `CourseLessonsView.vue`. Để ý cách `CourseLayoutView.vue` kiểm tra `course` tồn tại trước rồi truyền thẳng `:course="course"` xuống `<RouterView :course="course" />`, giúp hai view con gọn gàng và không phải tra cứu lại từ mảng `COURSES`:
+
+```vue
+<!-- src/views/CourseLayoutView.vue -->
+<script setup>
+import { computed } from 'vue'
+import { RouterLink, RouterView, useRouter } from 'vue-router'
+import { COURSES, findCourseById } from '../data/courses'
+
+const props = defineProps({
+  id: {
+    type: String,
+    required: true,
+  },
+})
+
+const router = useRouter()
+
+// Tự cập nhật khi :id đổi dù CourseLayoutView được tái sử dụng
+const course = computed(() => findCourseById(props.id))
+
+const nextCourse = computed(() => {
+  const index = COURSES.findIndex((item) => item.id === props.id)
+  if (index === -1) return null
+  return COURSES[(index + 1) % COURSES.length]
+})
+
+function goToNextCourse() {
+  if (!nextCourse.value) return
+  router.push({
+    name: 'course-overview',
+    params: { id: nextCourse.value.id },
+  })
+}
+</script>
+
+<template>
+  <section v-if="course">
+    <p class="breadcrumb">
+      <RouterLink :to="{ name: 'course-list' }">← Danh sách khóa học</RouterLink>
+    </p>
+
+    <header class="course-header">
+      <div>
+        <span class="badge">{{ course.levelLabel }}</span>
+        <h1>{{ course.title }}</h1>
+      </div>
+
+      <button
+        v-if="nextCourse"
+        type="button"
+        class="next-btn"
+        @click="goToNextCourse"
+      >
+        Khóa kế tiếp: {{ nextCourse.title }} →
+      </button>
+    </header>
+
+    <nav class="tabs" aria-label="Mục nội dung khóa học">
+      <RouterLink
+        :to="{ name: 'course-overview', params: { id: course.id } }"
+        class="tab"
+      >
+        Tổng quan
+      </RouterLink>
+      <RouterLink
+        :to="{ name: 'course-lessons', params: { id: course.id } }"
+        class="tab"
+      >
+        Bài học ({{ course.lessons.length }})
+      </RouterLink>
+    </nav>
+
+    <!-- RouterView cấp 2: hoán đổi giữa CourseOverviewView và CourseLessonsView -->
+    <div class="tab-panel">
+      <RouterView :course="course" />
+    </div>
+  </section>
+
+  <!-- Xử lý 404 cấp tài nguyên: URL khớp /courses/:id nhưng mã khóa học không tồn tại -->
+  <section v-else class="missing-course">
+    <h1>Không tìm thấy khóa học</h1>
+    <p>
+      Mã khóa học <code>{{ props.id }}</code> không tồn tại trong danh mục hiện tại.
+    </p>
+    <RouterLink :to="{ name: 'course-list' }">
+      Quay lại danh sách khóa học
+    </RouterLink>
+  </section>
+</template>
+
+<style scoped>
+.breadcrumb {
+  margin: 0 0 0.75rem;
+}
+
+.course-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+  margin-bottom: 1.25rem;
+}
+
+.course-header h1 {
+  margin: 0.25rem 0 0;
+}
+
+.badge {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #047857;
+}
+
+.next-btn {
+  padding: 0.45rem 0.75rem;
+  border: 1px solid #d1d5db;
+  border-radius: 6px;
+  background: #ffffff;
+  cursor: pointer;
+}
+
+.tabs {
+  display: flex;
+  gap: 1rem;
+  border-bottom: 1px solid #e5e7eb;
+  margin-bottom: 1.25rem;
+}
+
+.tab {
+  padding: 0.5rem 0.25rem;
+  color: #4b5563;
+  text-decoration: none;
+}
+
+.tab.router-link-exact-active {
+  color: #059669;
+  font-weight: 600;
+  border-bottom: 2px solid #059669;
+}
+
+.missing-course {
+  padding: 1.5rem;
+  border: 1px solid #fecaca;
+  border-radius: 10px;
+  background: #fef2f2;
+}
+</style>
+```
+
+Hai view con nhận trực tiếp prop `course` từ `<RouterView :course="course" />`:
+
+<Tabs items={['CourseOverviewView.vue', 'CourseLessonsView.vue']}>
+  <Tab value="CourseOverviewView.vue">
+```vue
+<!-- src/views/CourseOverviewView.vue -->
+<script setup>
+defineProps({
+  course: {
+    type: Object,
+    required: true,
+  },
+})
+</script>
+
+<template>
+  <div>
+    <p>{{ course.summary }}</p>
+
+    <h2>Bạn sẽ nắm được</h2>
+    <ul>
+      <li v-for="goal in course.goals" :key="goal">
+        {{ goal }}
+      </li>
+    </ul>
+  </div>
+</template>
+```
+  </Tab>
+  <Tab value="CourseLessonsView.vue">
+```vue
+<!-- src/views/CourseLessonsView.vue -->
+<script setup>
+defineProps({
+  course: {
+    type: Object,
+    required: true,
+  },
+})
+</script>
+
+<template>
+  <div>
+    <h2>Danh sách bài học</h2>
+    <ol class="lesson-list">
+      <li v-for="lesson in course.lessons" :key="lesson.id">
+        <strong>{{ lesson.title }}</strong> — <span>{{ lesson.duration }}</span>
+      </li>
+    </ol>
+  </div>
+</template>
+
+<style scoped>
+.lesson-list {
+  display: grid;
+  gap: 0.6rem;
+  padding-left: 1.25rem;
+}
+</style>
+```
+  </Tab>
+</Tabs>
+
+Chạy thử ứng dụng và bấm nút **Khóa kế tiếp** vài lần: bạn sẽ thấy tiêu đề, tab và danh sách bài học cập nhật ngay theo `:id` mới trong URL, ngay cả khi `CourseLayoutView` không bị unmount.
+
+## Xử lý đường dẫn không tồn tại
+
+Người dùng có thể gõ nhầm URL, mở một đường dẫn cũ đã đổi tên, hoặc truy cập một mã khóa học đã bị xóa. Nếu bạn không khai báo route dự phòng, `<RouterView />` sẽ render khoảng trắng và Vue Router chỉ ghi cảnh báo nhỏ trong Console của DevTools.
+
+### Bắt mọi URL lạ với catch-all route
+
+Trong Vue Router 4, cú pháp dấu sao cũ `path: '*'` của Vue Router 3 đã bị gỡ bỏ. Thay vào đó, bạn khai báo một **catch-all route** bằng param kèm biểu thức chính quy tùy chỉnh:
+
+```js
+{
+  path: '/:pathMatch(.*)*',
+  name: 'not-found',
+  component: NotFoundView,
+}
+```
+
+Cú pháp `'/:pathMatch(.*)*'` gồm hai phần rất dễ hiểu nếu tách ra:
+- `(.*)` cho phép khớp bất kỳ chuỗi ký tự nào bên trong một đoạn đường dẫn.
+- Dấu `*` ngoài cùng đánh dấu param `pathMatch` có thể lặp lại qua nhiều đoạn ngăn cách bởi `/` (như `/a/b/c`), nhờ đó khớp được cả đường dẫn sâu lẫn đường dẫn một tầng, và lưu danh sách các đoạn vào `route.params.pathMatch`.
+
+Dù Vue Router 4 có cơ chế chấm điểm ưu tiên route cụ thể cao hơn route regex, bạn vẫn nên đặt route `'/:pathMatch(.*)*'` ở **cuối mảng `routes`** để người đọc mã nhìn qua là nhận ra ngay đây là nhánh dự phòng.
+
+Dưới đây là tệp `src/views/NotFoundView.vue` hoàn chỉnh cho ví dụ **Danh mục khóa học**:
+
+```vue
+<!-- src/views/NotFoundView.vue -->
+<script setup>
+import { RouterLink, useRoute, useRouter } from 'vue-router'
+
+const route = useRoute()
+const router = useRouter()
+
+function goBack() {
+  if (window.history.length > 1) {
+    router.back()
+  } else {
+    router.push({ name: 'home' })
+  }
+}
+</script>
+
+<template>
+  <section class="not-found">
+    <p class="code">404</p>
+    <h1>Không tìm thấy trang</h1>
+    <p>
+      Đường dẫn <code>{{ route.fullPath }}</code> không tồn tại hoặc đã được di chuyển.
+    </p>
+
+    <div class="actions">
+      <button type="button" class="btn-secondary" @click="goBack">
+        Quay lại trang trước
+      </button>
+      <RouterLink :to="{ name: 'home' }" class="btn-primary">
+        Về trang chủ
+      </RouterLink>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.not-found {
+  padding: 2rem 1.5rem;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  text-align: center;
+}
+
+.code {
+  margin: 0;
+  font-size: 2.5rem;
+  font-weight: 700;
+  color: #dc2626;
+}
+
+.actions {
+  display: flex;
+  justify-content: center;
+  gap: 0.75rem;
+  margin-top: 1.25rem;
+}
+
+.btn-primary,
+.btn-secondary {
+  padding: 0.55rem 0.9rem;
+  border-radius: 8px;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.btn-primary {
+  background: #059669;
+  color: #ffffff;
+}
+
+.btn-secondary {
+  border: 1px solid #d1d5db;
+  background: #ffffff;
+  color: #1f2937;
+}
+</style>
+```
+
+### Phân biệt 404 cấp route và 404 cấp tài nguyên
+
+Một hiểu nhầm hay gặp là nghĩ rằng thêm `'/:pathMatch(.*)*'` là đã xử lý xong mọi trường hợp "không tìm thấy". Thực tế có **hai tầng 404 khác nhau**:
+
+1. **404 cấp route:** Người dùng mở `/khoa-hoc` hoặc `/courses/vue-router-4/tab-la`. Không route nào khớp → Vue Router render **`NotFoundView`**.
+2. **404 cấp tài nguyên:** Người dùng mở `/courses/ma-khong-ton-tai`. Đường dẫn này **khớp hoàn toàn** với `/courses/:id`, nên Vue Router **không** đi vào `NotFoundView`, mà render `CourseLayoutView` với `props.id = 'ma-khong-ton-tai'`. Chính `CourseLayoutView` phải tự kiểm tra `v-if="course"` để hiển thị trạng thái "Không tìm thấy khóa học" (như bạn đã viết ở phần trước) hoặc chủ động gọi `router.replace({ name: 'not-found', ... })`.
+
+Mình khuyên hiển thị **trạng thái không tìm thấy theo ngữ cảnh** ngay trong `CourseLayoutView` như ví dụ trên, vì người dùng được đưa thẳng về `/courses` đúng ngữ cảnh đang tìm thay vì rơi ra trang 404 chung chung.
+
+<Callout type="info" title="Lưu ý về trang 404 khi deploy SPA">
+  Trang `NotFoundView` ở phía trình duyệt vẫn nhận mã HTTP `200` từ máy chủ tĩnh (vì máy chủ trả về `index.html` rồi Vue Router mới tự khớp `not-found`). Nếu bạn cần máy chủ trả mã trạng thái HTTP `404` thật cho công cụ tìm kiếm (SEO), bạn cần cơ chế render phía server — nội dung này nằm ở bài [SSR và SSG với Nuxt](../trien-khai-va-production/ssr-va-ssg-voi-nuxt.mdx).
+</Callout>
+
+## Lỗi hay gặp và cách sửa
+
+### Destructure route params hoặc query làm mất reactivity
+
+```js
+const route = useRoute()
+
+// SAI: lấy ra chuỗi tĩnh một lần lúc setup -> đổi URL giữa hai khóa học sẽ KHÔNG cập nhật
+const { id } = route.params
+const course = computed(() => findCourseById(id))
+
+// ĐÚNG: đọc route.params.id bên trong computed (hoặc dùng props: true)
+const courseId = computed(() => route.params.id)
+const courseSafe = computed(() => findCourseById(courseId.value))
+```
+
+`route` là một đối tượng reactive. Khi bạn destructure `const { id } = route.params`, bạn tách rời giá trị chuỗi nguyên thủy ra khỏi Proxy, nên Vue không còn theo dõi thay đổi khi điều hướng giữa `/courses/vue-3-co-ban` và `/courses/vue-router-4`.
+
+### Chỉ đọc dữ liệu trong onMounted khi đổi cùng route động
+
+```js
+// SAI: khi chuyển từ /courses/vue-3-co-ban sang /courses/vue-router-4,
+// component được tái sử dụng nên onMounted KHÔNG chạy lại
+onMounted(() => {
+  currentCourse.value = findCourseById(route.params.id)
+})
+
+// ĐÚNG: dùng computed cho dữ liệu cục bộ, hoặc watch với { immediate: true } cho tác vụ phụ
+const currentCourse = computed(() => findCourseById(route.params.id))
+```
+
+### Thêm dấu gạch chéo ở đầu path của route con
+
+```js
+// SAI: "/lessons" trở thành route cấp gốc tại http://localhost:5173/lessons
+{
+  path: '/courses/:id',
+  component: CourseLayoutView,
+  children: [
+    { path: '/lessons', name: 'course-lessons', component: CourseLessonsView },
+  ],
+}
+
+// ĐÚNG: bỏ dấu "/" ở đầu để nối tiếp sau route cha -> /courses/:id/lessons
+{
+  path: '/courses/:id',
+  component: CourseLayoutView,
+  children: [
+    { path: 'lessons', name: 'course-lessons', component: CourseLessonsView },
+  ],
+}
+```
+
+### Dùng cú pháp dấu sao cũ của Vue Router 3
+
+```js
+// SAI trong Vue Router 4: ném lỗi lúc khởi tạo router
+{ path: '*', component: NotFoundView }
+
+// ĐÚNG trong Vue Router 4
+{ path: '/:pathMatch(.*)*', name: 'not-found', component: NotFoundView }
+```
+
+### Dùng thẻ a href thay vì RouterLink cho đường dẫn nội bộ
+
+```html
+<!-- SAI cho link nội bộ: trình duyệt tải lại toàn bộ trang và xóa sạch state trong RAM -->
+<a href="/courses">Khóa học</a>
+
+<!-- ĐÚNG: đổi URL bằng History API, không tải lại trang -->
+<RouterLink :to="{ name: 'course-list' }">Khóa học</RouterLink>
+```
+
+Chỉ dùng thẻ `<a>` thông thường cho liên kết ra trang web bên ngoài (`https://...`), tải tệp trực tiếp, hoặc liên kết `mailto:` / `tel:`.
+
+### Nút Trang chủ luôn sáng vì dùng nhầm router-link-active
+
+Khi người dùng đứng ở `/courses/vue-router-4`, thẻ `<RouterLink to="/">` vẫn được Vue Router gắn class `.router-link-active` vì mọi đường dẫn đều bắt đầu bằng `/`. Nếu bạn tô màu sáng bằng `.router-link-active`, nút **Trang chủ** sẽ sáng liên tục ở mọi màn hình.
+
+**Cách sửa:** Dùng `.router-link-exact-active` cho nút Trang chủ (hoặc áp dụng `.router-link-exact-active` cho toàn bộ thanh menu cấp 1 như trong `src/App.vue` ở trên).
+
+## Bài tập ngắn
+
+Hãy thực hành trực tiếp trên chính dự án **Danh mục khóa học** vừa dựng ở trên qua ba yêu cầu nhỏ sau trước khi mở phần gợi ý.
+
+### Bài 1 thêm tab con tài liệu tham khảo cho khóa học
+
+1. Thêm trường `resources: [{ title: '...', url: 'https://...' }]` vào các khóa học trong `src/data/courses.js`.
+2. Tạo view `src/views/CourseResourcesView.vue` nhận prop `course` và liệt kê các liên kết tham khảo (nhớ dùng thẻ `<a target="_blank" rel="noopener noreferrer">` vì đây là liên kết ngoài).
+3. Khai báo thêm route con `path: 'resources'`, `name: 'course-resources'` trong `children` của `/courses/:id` và thêm tab **Tài liệu** trong `CourseLayoutView.vue`. Kiểm tra rằng khi chuyển qua lại giữa 3 tab, tiêu đề khóa học không bị dựng lại.
+
+<Accordions type="single">
+  <Accordion title="Xem gợi ý lời giải cho Bài 1">
+Trong `src/router/index.js`, bổ sung route con không có dấu `/` ở đầu:
+
+```js
+children: [
+  { path: '', name: 'course-overview', component: CourseOverviewView },
+  { path: 'lessons', name: 'course-lessons', component: CourseLessonsView },
+  { path: 'resources', name: 'course-resources', component: CourseResourcesView },
+]
+```
+
+Trong `src/views/CourseLayoutView.vue`, thêm thẻ `<RouterLink>` vào khối `<nav class="tabs">`:
+
+```html
+<RouterLink
+  :to="{ name: 'course-resources', params: { id: course.id } }"
+  class="tab"
+>
+  Tài liệu
+</RouterLink>
+```
+  </Accordion>
+</Accordions>
+
+### Bài 2 đồng bộ thứ tự sắp xếp vào query và thêm nút xóa bộ lọc
+
+Mở `src/views/CourseListView.vue` và nâng cấp bộ lọc theo hai yêu cầu:
+
+1. Hỗ trợ thêm query `sort` với hai giá trị hợp lệ theo allowlist: `'default'` (giữ nguyên thứ tự gốc) và `'title'` (sắp xếp theo tên khóa học tăng dần bằng `localeCompare('vi')`). Nếu người dùng sửa URL thành `?sort=random`, tự động rơi về `'default'`.
+2. Thêm nút **Xóa bộ lọc** chỉ hiện khi đang có ít nhất một bộ lọc khác mặc định (`activeLevel !== 'all' || searchKeyword || activeSort !== 'default'`), khi bấm sẽ gọi `router.push({ name: 'course-list' })` để trả URL về `/courses` sạch sẽ.
+
+<Accordions type="single">
+  <Accordion title="Xem gợi ý lời giải cho Bài 2">
+```js
+const ALLOWED_SORTS = new Set(['default', 'title'])
+
+const activeSort = computed(() => {
+  const raw = getSingleQuery(route.query.sort)
+  return ALLOWED_SORTS.has(raw) ? raw : 'default'
+})
+
+const sortedCourses = computed(() => {
+  const list = [...filteredCourses.value]
+  if (activeSort.value === 'title') {
+    list.sort((a, b) => a.title.localeCompare(b.title, 'vi'))
+  }
+  return list
+})
+
+function resetFilters() {
+  router.push({ name: 'course-list' })
+}
+```
+  </Accordion>
+</Accordions>
+
+### Bài 3 phân biệt đường dẫn rơi vào 404 cấp route hay 404 cấp tài nguyên
+
+Với bảng `routes` đã khai báo ở đầu bài, hãy đoán trước component nào sẽ được render cho 3 URL sau rồi mở trực tiếp trên trình duyệt để đối chiếu:
+
+1. `/courses/khong-co-khoa-nay`
+2. `/courses/vue-router-4/bai-tap`
+3. `/course/vue-router-4`
+
+<Accordions type="single">
+  <Accordion title="Xem giải thích cho Bài 3">
+1. **`/courses/khong-co-khoa-nay`**: Khớp route `/courses/:id` (và route con `path: ''`), nên render **`CourseLayoutView`** ở nhánh `v-else` ("Không tìm thấy khóa học") — đây là **404 cấp tài nguyên**.
+2. **`/courses/vue-router-4/bai-tap`**: Đoạn con `bai-tap` không khớp `''` hay `'lessons'` trong `children`, nên không khớp toàn bộ nhánh `/courses/:id` và rơi xuống route dự phòng `'/:pathMatch(.*)*'` → render **`NotFoundView`** (**404 cấp route**).
+3. **`/course/vue-router-4`**: Thiếu chữ `s` ở `course`, không khớp `/courses/:id` nên rơi vào `'/:pathMatch(.*)*'` → render **`NotFoundView`** (**404 cấp route**).
+  </Accordion>
+</Accordions>
+
+## Nguồn chính thức
+
+Toàn bộ API, hành vi khớp route, quy ước lồng route và cú pháp catch-all của Vue Router 4 trong bài được đối chiếu từ tài liệu chính thức:
+
+- [Vue Router — Getting Started](https://router.vuejs.org/guide/): Cách cài đặt, tạo router với `createRouter()`, đăng ký plugin và dùng `<RouterLink>` / `<RouterView>`.
+- [Vue Router — Dynamic Route Matching with Params](https://router.vuejs.org/guide/essentials/dynamic-matching.html): Khai báo `:param`, cơ chế tái sử dụng component khi param thay đổi và cú pháp catch-all `'/:pathMatch(.*)*'`.
+- [Vue Router — Nested Routes](https://router.vuejs.org/guide/essentials/nested-routes.html): Khai báo mảng `children`, route con mặc định `path: ''` và nhiều tầng `<RouterView>`.
+- [Vue Router — Programmatic Navigation](https://router.vuejs.org/guide/essentials/navigation.html): Cách dùng `router.push()`, `router.replace()` và `router.go()`.
+- [Vue Router — Named Routes](https://router.vuejs.org/guide/essentials/named-routes.html): Lợi ích và cú pháp điều hướng theo tên route.
+- [Vue Router — Passing Props to Route Components](https://router.vuejs.org/guide/essentials/passing-props.html): Truyền `params` vào component qua `props: true` để tách rời component khỏi `useRoute()`.
+- [Vue Router — Different History Modes](https://router.vuejs.org/guide/essentials/history-mode.html): So sánh `createWebHistory()`, `createWebHashHistory()`, `createMemoryHistory()` và yêu cầu fallback phía máy chủ.
+- [Vue Router — Vue Router and the Composition API](https://router.vuejs.org/guide/advanced/composition-api.html): Sử dụng `useRoute()` và `useRouter()` an toàn trong `<script setup>`.
+
+## Bước tiếp theo
+
+Khi đã quen tổ chức URL, truyền tham số và lồng layout, bạn có thể chuyển sang kiểm soát quyền truy cập, tối ưu tải mã theo màn hình hoặc gọi API thật mỗi khi route thay đổi:
+
+<Cards>
+  <Card
+    title="Navigation guards và lazy routes"
+    href="/docs/routing-va-trang-thai/guards-va-lazy-routes"
+    description="Kiểm soát điều hướng trước khi vào màn hình và tách bundle theo route để giảm thời gian tải ban đầu."
+  />
+  <Card
+    title="Tải dữ liệu từ API"
+    href="/docs/routing-va-trang-thai/tai-du-lieu-tu-api"
+    description="Xử lý loading, error, empty state và hủy request cũ khi route params hoặc bộ lọc query thay đổi."
+  />
+  <Card
+    title="Quản lý trạng thái với Pinia"
+    href="/docs/routing-va-trang-thai/pinia"
+    description="Chia sẻ trạng thái bền vững giữa nhiều màn hình mà không mất reactivity."
+  />
+  <Card
+    title="Build và hosting SPA"
+    href="/docs/trien-khai-va-production/build-va-hosting-spa"
+    description="Thiết lập fallback phía máy chủ để không bị lỗi 404 khi tải lại trang ở chế độ createWebHistory."
+  />
+</Cards>

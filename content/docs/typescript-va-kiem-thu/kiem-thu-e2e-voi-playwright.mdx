@@ -3,8 +3,1217 @@ title: "Kiểm thử end-to-end với Playwright"
 description: "Xác minh hành trình người dùng trên trình duyệt và chọn locator ổn định."
 ---
 
-Xác minh hành trình người dùng trên trình duyệt và chọn locator ổn định.
+import { Accordion, Accordions } from 'fumadocs-ui/components/accordion';
+import { File, Files, Folder } from 'fumadocs-ui/components/files';
+import { Step, Steps } from 'fumadocs-ui/components/steps';
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
+import { TypeTable } from 'fumadocs-ui/components/type-table';
 
-<Callout type="info">
-  Đây là bài khung. Nội dung, ví dụ và bài thực hành sẽ được bổ sung ở lượt biên soạn chi tiết.
+Tất cả unit test cho composable đều xanh, component test cho biểu mẫu cũng không trượt ca nào, nhưng ngay khi đẩy bản mới lên staging, người dùng bấm nút **Đặt phòng** trên trình duyệt thật lại không thấy gì xảy ra. Nguyên nhân hóa ra rất đời thường: một lớp phủ CSS che mất nút bấm, route điều hướng lệch một dấu gạch chéo, hoặc phần gọi `fetch()` gửi thiếu header `Content-Type: application/json` khiến máy chủ từ chối yêu cầu.
+
+Kiểm thử **end-to-end (E2E)** bằng **Playwright** lấp đúng khoảng trống đó. Thay vì dựng component lẻ trong môi trường DOM giả lập, Playwright mở trình duyệt thật (Chromium, Firefox hoặc WebKit), khởi chạy ứng dụng Vue qua `webServer`, rồi đi trọn hành trình của người dùng từ lúc tìm kiếm, điền biểu mẫu, gọi mạng cho tới khi giao diện phản hồi. Bài này dẫn bạn đi hết một ứng dụng Vue 3 minh họa dùng `<script setup lang="ts">` để nắm cách cấu hình `webServer`, chọn locator ổn định theo ARIA role, tận dụng cơ chế tự chờ (auto-waiting) và tránh những lỗi làm bộ test E2E chập chờn.
+
+<Callout type="info" title="Phạm vi bài viết và lưu ý môi trường thực hành">
+  Bài này tập trung vào xác minh hành trình người dùng trên trình duyệt bằng **Playwright** (`@playwright/test`), chiến lược chọn **locator theo role** và cấu hình **`webServer`** cho ứng dụng Vue 3 + Vite. Các kiến thức về định kiểu TypeScript nằm ở [Vue và TypeScript](./vue-va-typescript.mdx), kiểm thử composable và component đơn lẻ nằm ở [Vitest và Vue Test Utils](./vitest-va-vue-test-utils.mdx), còn thiết kế ngữ nghĩa bàn phím và phòng thủ XSS nằm ở [Accessibility và an toàn khi render](../trien-khai-va-production/accessibility-va-an-toan-render.mdx).
+
+  **Phân biệt với test của site tài liệu:** Nếu bạn đang xem mã nguồn repo tài liệu `vue-learn`, repo này có sẵn `playwright.config.ts` và `tests/site.spec.ts` để kiểm tra chính trang web tài liệu Next.js/Fumadocs ở cổng `3219`. Khi thực hành theo bài viết, hãy tạo một **project Vue riêng** bên ngoài repo `vue-learn` (bằng `npm create vue@latest`) để cấu hình Playwright cho ứng dụng Vue, không ghi đè bộ test của site tài liệu.
 </Callout>
+
+## Mục lục
+
+- [Khi nào cần kiểm thử E2E bằng Playwright](#khi-nào-cần-kiểm-thử-e2e-bằng-playwright)
+  - [Ranh giới giữa Playwright E2E và Vitest component test](#ranh-giới-giữa-playwright-e2e-và-vitest-component-test)
+  - [Phân biệt bài test app Vue minh họa và test của site tài liệu](#phân-biệt-bài-test-app-vue-minh-họa-và-test-của-site-tài-liệu)
+- [Ứng dụng Vue minh họa DeskBooking](#ứng-dụng-vue-minh-họa-deskbooking)
+  - [Cấu trúc thư mục và hành trình người dùng cần kiểm chứng](#cấu-trúc-thư-mục-và-hành-trình-người-dùng-cần-kiểm-chứng)
+  - [Viết template Vue có ngữ nghĩa để locator ổn định từ gốc](#viết-template-vue-có-ngữ-nghĩa-để-locator-ổn-định-từ-gốc)
+- [Cài đặt Playwright và cấu hình webServer cho Vite](#cài-đặt-playwright-và-cấu-hình-webserver-cho-vite)
+  - [Khởi tạo Playwright trong project Vue riêng](#khởi-tạo-playwright-trong-project-vue-riêng)
+  - [Cấu hình webServer chạy dev ở máy cá nhân và preview trên CI](#cấu-hình-webserver-chạy-dev-ở-máy-cá-nhân-và-preview-trên-ci)
+- [Chọn locator ổn định ưu tiên theo role](#chọn-locator-ổn-định-ưu-tiên-theo-role)
+  - [Thứ tự ưu tiên locator trong Playwright](#thứ-tự-ưu-tiên-locator-trong-playwright)
+  - [Thu hẹp phạm vi với filter và container để tránh lỗi strict mode](#thu-hẹp-phạm-vi-với-filter-và-container-để-tránh-lỗi-strict-mode)
+  - [Khi nào mới nên dùng data-testid](#khi-nào-mới-nên-dùng-data-testid)
+- [Viết kịch bản hành trình người dùng cho DeskBooking](#viết-kịch-bản-hành-trình-người-dùng-cho-deskbooking)
+  - [Auto-waiting và web-first assertions hoạt động ra sao](#auto-waiting-và-web-first-assertions-hoạt-động-ra-sao)
+  - [Kiểm soát biên mạng với page route và kiểm chứng luồng đặt phòng](#kiểm-soát-biên-mạng-với-page-route-và-kiểm-chứng-luồng-đặt-phòng)
+  - [Kiểm thử nhánh lỗi validation và xung đột API](#kiểm-thử-nhánh-lỗi-validation-và-xung-đột-api)
+- [Chạy test với Trace Viewer và nguyên tắc phòng thủ](#chạy-test-với-trace-viewer-và-nguyên-tắc-phòng-thủ)
+  - [Chạy UI Mode và đọc Trace Viewer khi bài test thất bại](#chạy-ui-mode-và-đọc-trace-viewer-khi-bài-test-thất-bại)
+  - [Nguyên tắc bảo mật phòng thủ trong bộ test E2E](#nguyên-tắc-bảo-mật-phòng-thủ-trong-bộ-test-e2e)
+- [Lỗi hay gặp](#lỗi-hay-gặp)
+  - [Dùng waitForTimeout thay vì web-first assertion](#dùng-waitfortimeout-thay-vì-web-first-assertion)
+  - [Dùng assertion tức thời không tự thử lại](#dùng-assertion-tức-thời-không-tự-thử-lại)
+  - [Bám vào CSS class hoặc cấu trúc thẻ lồng nhau](#bám-vào-css-class-hoặc-cấu-trúc-thẻ-lồng-nhau)
+  - [Vi phạm strict mode khi nhiều phần tử có cùng nhãn](#vi-phạm-strict-mode-khi-nhiều-phần-tử-có-cùng-nhãn)
+  - [Chia sẻ state hoặc phụ thuộc thứ tự giữa các bài test](#chia-sẻ-state-hoặc-phụ-thuộc-thứ-tự-giữa-các-bài-test)
+  - [Lệch cổng webServer hoặc chạy nhầm lệnh test của site docs](#lệch-cổng-webserver-hoặc-chạy-nhầm-lệnh-test-của-site-docs)
+- [Bài tập ngắn](#bài-tập-ngắn)
+- [Nguồn chính thức](#nguồn-chính-thức)
+- [Bước tiếp theo](#bước-tiếp-theo)
+
+## Khi nào cần kiểm thử E2E bằng Playwright
+
+### Ranh giới giữa Playwright E2E và Vitest component test
+
+Nếu bạn viết E2E cho mọi trường hợp rẽ nhánh nhỏ nhặt của một hàm định dạng ngày tháng, bộ test sẽ vừa chậm vừa khó bảo trì. Ngược lại, nếu chỉ dựa vào unit test và component test chạy trên môi trường DOM giả lập như `jsdom` hoặc `happy-dom`, bạn sẽ bỏ sót lỗi ghép nối giữa bundle Vite, CSS layout thật, lịch sử trình duyệt và yêu cầu HTTP thật.
+
+Mình chọn cách chia việc theo đúng độ đắt của từng lớp kiểm thử:
+
+| Tiêu chí | Vitest + Vue Test Utils | Playwright E2E |
+| --- | --- | --- |
+| Môi trường chạy | Node.js + DOM giả lập (hoặc trình duyệt cho component đơn lẻ) | Trình duyệt thật với layout, CSS, focus, storage và mạng thật |
+| Phạm vi tốt nhất | Logic composable, trạng thái nội bộ, nhiều nhánh biên của 1 component | Hành trình nghiệp vụ xuyên màn hình: tìm kiếm, biểu mẫu, điều hướng, gọi API |
+| Tốc độ phản hồi | Tính bằng mili-giây | Tính bằng giây cho mỗi kịch bản |
+| Sai lầm phổ biến | Mock quá sâu khiến test luôn xanh dù tích hợp ngoài thực tế đã hỏng | Viết hàng trăm test E2E cho từng chi tiết nhỏ làm CI chậm và dễ flake |
+
+Sơ đồ dưới đây cho thấy vị trí của Playwright khi chạy một bộ test cho ứng dụng Vue: **Test Runner** (trình điều phối của `@playwright/test`) tự bật máy chủ Vite qua `webServer`, cấp một **BrowserContext** (ngữ cảnh trình duyệt cô lập có cookie và `localStorage` riêng) cho từng bài test, rồi tương tác với ứng dụng Vue qua trình duyệt thật.
+
+```d2 title="Kiến trúc chạy kiểm thử E2E của Playwright với ứng dụng Vue + Vite"
+direction: right
+
+runner: "Playwright Test Runner\n(@playwright/test)"
+webserver: "webServer trong config\nvite dev hoặc vite preview\n(127.0.0.1:4173)"
+
+browser_lane: "Trình duyệt thật (Chromium / Firefox / WebKit)" {
+  ctx1: "BrowserContext #1\n(Test A — cookie & storage riêng)"
+  ctx2: "BrowserContext #2\n(Test B — cô lập hoàn toàn)"
+  vue_app: "Ứng dụng Vue 3 SPA\nDOM thật + CSS + fetch()"
+  ctx1 -> vue_app: "Điều hướng & thao tác"
+  ctx2 -> vue_app: "Chạy song song không đụng state"
+}
+
+network: "Biên mạng HTTP\npage.route() giả lập API\nhoặc backend kiểm thử"
+
+runner -> webserver: "1. Tự khởi chạy & chờ URL sẵn sàng"
+runner -> browser_lane.ctx1: "2. Cấp context sạch cho từng test"
+runner -> browser_lane.ctx2: "2. Cấp context sạch cho từng test"
+browser_lane.vue_app -> webserver: "Tải HTML, JS bundle, CSS"
+browser_lane.vue_app -> network: "Gọi GET / POST / DELETE /api/..."
+```
+
+Nói ngắn gọn: dùng **Vitest** để phủ dày các nhánh logic và biến thể của từng component, còn dùng **Playwright** để khóa chặt 5–15 hành trình cốt lõi mà nếu hỏng thì người dùng không thể hoàn thành công việc chính.
+
+### Phân biệt bài test app Vue minh họa và test của site tài liệu
+
+Một điểm dễ gây nhầm lẫn khi bạn học trực tiếp từ mã nguồn của bộ tài liệu `vue-learn` là bản thân site tài liệu này cũng cài `@playwright/test` để tự kiểm tra website học tập của nó. Hai bộ test này thuộc hai dự án khác nhau và giải quyết hai mục tiêu hoàn toàn tách biệt:
+
+| Khía cạnh | Bộ test của ứng dụng Vue minh họa (phạm vi bài này) | Bộ test trình duyệt của site tài liệu `vue-learn` |
+| --- | --- | --- |
+| Dự án sở hữu | Project Vue riêng tạo bằng `npm create vue@latest` | Repo tài liệu Next.js + Fumadocs (`vue-learn/`) |
+| File cấu hình và thư mục test | `playwright.config.ts` với `testDir: './e2e'` | `vue-learn/playwright.config.ts` với `testDir: './tests'` (`tests/site.spec.ts`) |
+| `webServer` khởi chạy gì | `vite dev` hoặc `vite preview` của ứng dụng Vue (ví dụ cổng `4173`) | `npm run dev` của Next.js ở `http://127.0.0.1:3219/docs` |
+| Điều gì được kiểm chứng | Hành trình nghiệp vụ Vue: lọc danh sách, điền form, gửi API, mở/đóng hộp thoại | Redirect trang chủ `/`, thanh sidebar, tìm kiếm tĩnh `/api/search.json`, bố cục mobile/desktop |
+
+Chốt lại: mọi lệnh cài đặt, cấu hình `playwright.config.ts` và kịch bản `.spec.ts` từ mục tiếp theo trở đi đều dành cho **project Vue 3 độc lập của bạn**, không chạy hay chỉnh sửa trong `vue-learn/tests/site.spec.ts`.
+
+## Ứng dụng Vue minh họa DeskBooking
+
+### Cấu trúc thư mục và hành trình người dùng cần kiểm chứng
+
+Xuyên suốt bài này, mình và bạn sẽ kiểm thử một ứng dụng đặt phòng họp nội bộ gọn nhẹ mang tên **DeskBooking**. Ứng dụng chỉ gồm hai tệp Vue và một tệp khai báo kiểu, đủ nhỏ để bạn gõ lại trong vài phút nhưng có đầy đủ yếu tố hay phát sinh lỗi ngoài thực tế: lọc danh sách theo nhiều điều kiện, mở hộp thoại biểu mẫu, kiểm tra đầu vào (validation), gọi API bất đồng bộ và xác nhận hủy.
+
+<Files>
+  <Folder name="desk-booking" defaultOpen>
+    <Folder name="src" defaultOpen>
+      <Folder name="types" defaultOpen>
+        <File name="booking.ts" />
+      </Folder>
+      <Folder name="components" defaultOpen>
+        <File name="BookingDialog.vue" />
+      </Folder>
+      <File name="App.vue" />
+      <File name="main.ts" />
+    </Folder>
+    <Folder name="e2e" defaultOpen>
+      <File name="booking-flow.spec.ts" />
+    </Folder>
+    <File name="playwright.config.ts" />
+    <File name="package.json" />
+  </Folder>
+</Files>
+
+Hành trình người dùng cốt lõi mà bộ E2E sẽ bảo vệ gồm bốn bước nối tiếp nhau:
+
+1. Mở ứng dụng và thấy danh sách phòng họp tải từ `GET /api/rooms`.
+2. Gõ từ khóa, chọn sức chứa tối thiểu và bật **Chỉ phòng còn trống** để tìm đúng phòng **Saigon 01**.
+3. Bấm **Đặt phòng** trên dòng của phòng đó, thử gửi biểu mẫu trống để xác minh cảnh báo lỗi, sau đó điền tên người đặt và khung giờ hợp lệ rồi xác nhận (`POST /api/bookings`).
+4. Thấy phòng chuyển sang trạng thái **Hết chỗ**, lịch mới xuất hiện trong mục **Lịch đã đặt của bạn**, rồi thực hiện hủy lịch qua hộp thoại xác nhận (`DELETE /api/bookings/:id`).
+
+### Viết template Vue có ngữ nghĩa để locator ổn định từ gốc
+
+Locator Playwright có bền hay không phụ thuộc rất lớn vào cách bạn viết `<template>` ngay từ đầu. Nếu bạn dùng `<div @click="openDialog">` thay cho `<button>`, hoặc đặt `<input placeholder="Người đặt">` mà không gắn `<label for="...">`, thì về sau bạn sẽ bị ép phải bám vào CSS class hoặc gắn đầy `data-testid`. Ngược lại, khi viết HTML đúng ngữ nghĩa (semantic HTML), trình duyệt tự gán sẵn **ARIA role** (vai trò ngữ nghĩa cho công nghệ hỗ trợ đọc màn hình) và **accessible name** (tên nhận diện mà người dùng nhìn thấy hoặc nghe thấy) cho từng phần tử.
+
+Đầu tiên, định nghĩa hợp đồng dữ liệu tại `src/types/booking.ts`:
+
+```ts title="src/types/booking.ts"
+export interface Room {
+  id: string
+  name: string
+  floor: number
+  capacity: number
+  available: boolean
+}
+
+export interface Booking {
+  id: string
+  roomId: string
+  roomName: string
+  organizer: string
+  slot: string
+}
+
+export interface CreateBookingInput {
+  roomId: string
+  organizer: string
+  slot: string
+}
+```
+
+Tiếp theo là hộp thoại đặt phòng `src/components/BookingDialog.vue`. Hãy chú ý ba chi tiết ngữ nghĩa cố ý đặt sẵn cho cả người dùng lẫn Playwright: khối hộp thoại mang `role="dialog"` nối với tiêu đề bằng `aria-labelledby`, mọi ô nhập đều có `<label for="...">`, và lỗi hiển thị trong thẻ mang `role="alert"`.
+
+```vue title="src/components/BookingDialog.vue"
+<script setup lang="ts">
+import { ref, watch } from 'vue'
+import type { CreateBookingInput, Room } from '../types/booking'
+
+const SLOTS = ['09:00 - 10:00', '10:30 - 11:30', '14:00 - 15:00'] as const
+
+const props = defineProps<{
+  room: Room | null
+  submitting: boolean
+  serverError: string
+}>()
+
+const emit = defineEmits<{
+  close: []
+  submit: [payload: CreateBookingInput]
+}>()
+
+const organizer = ref('')
+const slot = ref<string>(SLOTS[0])
+const validationError = ref('')
+
+watch(
+  () => props.room,
+  () => {
+    organizer.value = ''
+    slot.value = SLOTS[0]
+    validationError.value = ''
+  },
+)
+
+function handleSubmit() {
+  if (!props.room) return
+
+  if (organizer.value.length < 2) {
+    validationError.value = 'Vui lòng nhập tên người đặt (tối thiểu 2 ký tự).'
+    return
+  }
+
+  validationError.value = ''
+  emit('submit', {
+    roomId: props.room.id,
+    organizer: organizer.value,
+    slot: slot.value,
+  })
+}
+</script>
+
+<template>
+  <div
+    v-if="room"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="booking-dialog-title"
+  >
+    <h2 id="booking-dialog-title">Đặt phòng {{ room.name }}</h2>
+
+    <form novalidate @submit.prevent="handleSubmit">
+      <div>
+        <label for="organizer-input">Người đặt</label>
+        <input
+          id="organizer-input"
+          v-model.trim="organizer"
+          type="text"
+          autocomplete="name"
+        />
+      </div>
+
+      <div>
+        <label for="slot-select">Khung giờ</label>
+        <select id="slot-select" v-model="slot">
+          <option v-for="item in SLOTS" :key="item" :value="item">
+            {{ item }}
+          </option>
+        </select>
+      </div>
+
+      <p v-if="validationError || serverError" role="alert">
+        {{ validationError || serverError }}
+      </p>
+
+      <div>
+        <button type="button" :disabled="submitting" @click="emit('close')">
+          Hủy
+        </button>
+        <button type="submit" :disabled="submitting">
+          {{ submitting ? 'Đang lưu...' : 'Xác nhận đặt phòng' }}
+        </button>
+      </div>
+    </form>
+  </div>
+</template>
+```
+
+Cuối cùng là màn hình chính `src/App.vue` nối bộ lọc, danh sách phòng, danh sách lịch đã đặt và hộp thoại hủy vào các lời gọi `fetch()` thật.
+
+```vue title="src/App.vue"
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import BookingDialog from './components/BookingDialog.vue'
+import type { Booking, CreateBookingInput, Room } from './types/booking'
+
+const rooms = ref<Room[]>([])
+const bookings = ref<Booking[]>([])
+const loading = ref(true)
+const loadError = ref('')
+const statusMessage = ref('')
+
+const searchQuery = ref('')
+const minCapacity = ref(0)
+const onlyAvailable = ref(false)
+
+const selectedRoom = ref<Room | null>(null)
+const isSubmitting = ref(false)
+const submitError = ref('')
+const pendingCancel = ref<Booking | null>(null)
+
+const filteredRooms = computed(() => {
+  const keyword = searchQuery.value.toLowerCase()
+  return rooms.value.filter((room) => {
+    const matchName = keyword === '' || room.name.toLowerCase().includes(keyword)
+    const matchCapacity = room.capacity >= minCapacity.value
+    const matchAvailability = !onlyAvailable.value || room.available
+    return matchName && matchCapacity && matchAvailability
+  })
+})
+
+async function loadInitialData() {
+  loading.value = true
+  loadError.value = ''
+  try {
+    const response = await fetch('/api/rooms')
+    if (!response.ok) {
+      throw new Error('Không thể tải danh sách phòng họp.')
+    }
+    rooms.value = (await response.json()) as Room[]
+  } catch (error) {
+    loadError.value =
+      error instanceof Error ? error.message : 'Đã xảy ra lỗi tải dữ liệu.'
+  } finally {
+    loading.value = false
+  }
+}
+
+function openDialog(room: Room) {
+  submitError.value = ''
+  selectedRoom.value = room
+}
+
+function closeDialog() {
+  selectedRoom.value = null
+  submitError.value = ''
+}
+
+async function handleCreateBooking(payload: CreateBookingInput) {
+  isSubmitting.value = true
+  submitError.value = ''
+  try {
+    const response = await fetch('/api/bookings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+
+    if (response.status === 409) {
+      submitError.value = 'Phòng này vừa có người khác đặt trước.'
+      return
+    }
+    if (!response.ok) {
+      submitError.value = 'Không thể lưu lịch đặt phòng, vui lòng thử lại.'
+      return
+    }
+
+    const created = (await response.json()) as Booking
+    bookings.value = [created, ...bookings.value]
+    rooms.value = rooms.value.map((room) =>
+      room.id === created.roomId ? { ...room, available: false } : room,
+    )
+    statusMessage.value = `Đã đặt phòng ${created.roomName} khung giờ ${created.slot}.`
+    selectedRoom.value = null
+  } finally {
+    isSubmitting.value = false
+  }
+}
+
+async function confirmCancel() {
+  if (!pendingCancel.value) return
+  const target = pendingCancel.value
+
+  const response = await fetch(`/api/bookings/${encodeURIComponent(target.id)}`, {
+    method: 'DELETE',
+  })
+  if (!response.ok) {
+    loadError.value = 'Không thể hủy lịch đặt phòng.'
+    pendingCancel.value = null
+    return
+  }
+
+  bookings.value = bookings.value.filter((item) => item.id !== target.id)
+  rooms.value = rooms.value.map((room) =>
+    room.id === target.roomId ? { ...room, available: true } : room,
+  )
+  statusMessage.value = `Đã hủy lịch phòng ${target.roomName}.`
+  pendingCancel.value = null
+}
+
+onMounted(() => {
+  void loadInitialData()
+})
+</script>
+
+<template>
+  <main>
+    <h1>Đặt phòng họp DeskBooking</h1>
+
+    <section aria-label="Bộ lọc phòng họp">
+      <div>
+        <label for="room-search">Tìm theo tên phòng</label>
+        <input
+          id="room-search"
+          v-model.trim="searchQuery"
+          type="search"
+          placeholder="Ví dụ: Saigon 01"
+        />
+      </div>
+
+      <div>
+        <label for="min-capacity">Sức chứa tối thiểu</label>
+        <select id="min-capacity" v-model.number="minCapacity">
+          <option :value="0">Tất cả</option>
+          <option :value="6">Từ 6 người</option>
+          <option :value="10">Từ 10 người</option>
+        </select>
+      </div>
+
+      <label>
+        <input v-model="onlyAvailable" type="checkbox" />
+        Chỉ phòng còn trống
+      </label>
+    </section>
+
+    <p v-if="statusMessage" role="status">{{ statusMessage }}</p>
+    <p v-if="loadError" role="alert">{{ loadError }}</p>
+
+    <section aria-labelledby="rooms-heading">
+      <h2 id="rooms-heading">Danh sách phòng</h2>
+      <p v-if="loading">Đang tải danh sách phòng...</p>
+      <p v-else-if="filteredRooms.length === 0">Không có phòng họp phù hợp.</p>
+      <ul v-else aria-label="Phòng họp">
+        <li v-for="room in filteredRooms" :key="room.id">
+          <h3>{{ room.name }}</h3>
+          <p>
+            Tầng {{ room.floor }} · {{ room.capacity }} chỗ ·
+            {{ room.available ? 'Còn trống' : 'Đã đặt' }}
+          </p>
+          <button
+            type="button"
+            :disabled="!room.available"
+            @click="openDialog(room)"
+          >
+            {{ room.available ? 'Đặt phòng' : 'Hết chỗ' }}
+          </button>
+        </li>
+      </ul>
+    </section>
+
+    <section aria-labelledby="bookings-heading">
+      <h2 id="bookings-heading">Lịch đã đặt của bạn</h2>
+      <p v-if="bookings.length === 0">Chưa có lịch đặt phòng nào.</p>
+      <ul v-else aria-label="Lịch đã đặt">
+        <li v-for="booking in bookings" :key="booking.id">
+          <span>
+            {{ booking.roomName }} — {{ booking.slot }} ({{ booking.organizer }})
+          </span>
+          <button type="button" @click="pendingCancel = booking">
+            Hủy lịch
+          </button>
+        </li>
+      </ul>
+    </section>
+
+    <BookingDialog
+      :room="selectedRoom"
+      :submitting="isSubmitting"
+      :server-error="submitError"
+      @close="closeDialog"
+      @submit="handleCreateBooking"
+    />
+
+    <div
+      v-if="pendingCancel"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="cancel-dialog-title"
+    >
+      <h2 id="cancel-dialog-title">Xác nhận hủy lịch</h2>
+      <p>
+        Hủy phòng {{ pendingCancel.roomName }} khung giờ {{ pendingCancel.slot }}?
+      </p>
+      <button type="button" @click="pendingCancel = null">Giữ lại</button>
+      <button type="button" @click="confirmCancel">Xác nhận hủy</button>
+    </div>
+  </main>
+</template>
+```
+
+Quan sát kỹ đoạn template trên: mình chưa thêm một thuộc tính `data-testid` hay CSS class nào, vậy mà mọi thao tác quan trọng đều đã có danh tính rõ ràng cho trình duyệt: ô tìm kiếm là `searchbox`, ô chọn sức chứa là `combobox`, nút đặt phòng là `button` nằm trong `listitem`, hai hộp thoại đều là `dialog` có tiêu đề riêng biệt, còn phản hồi thành công và lỗi lần lượt mang `role="status"` và `role="alert"`. Nếu bạn muốn bấm thử thủ công trên `npm run dev` trước khi có backend thật, bạn có thể trỏ `server.proxy` trong `vite.config.ts` vào máy chủ API cục bộ; còn trong bộ test Playwright bên dưới, `page.route()` sẽ chặn trực tiếp `/api/*` nên ứng dụng chạy kiểm thử được ngay.
+
+## Cài đặt Playwright và cấu hình webServer cho Vite
+
+### Khởi tạo Playwright trong project Vue riêng
+
+Khi khởi tạo project mới bằng `npm create vue@latest`, trình hướng dẫn của Vue có sẵn tùy chọn bật Playwright cho kiểm thử E2E. Nếu bạn thêm Playwright vào một project Vue đã có, hãy chạy ba bước sau ngay trong thư mục gốc của project Vue đó.
+
+<Steps>
+<Step>
+
+#### Cài gói `@playwright/test` vào `devDependencies`
+
+```npm
+npm install -D @playwright/test
+```
+
+</Step>
+<Step>
+
+#### Tải nhị phân trình duyệt cho Playwright
+
+Playwright không dùng Chrome cài sẵn trên máy mà tải riêng bộ nhị phân trình duyệt đồng bộ với phiên bản gói để kết quả trên máy cá nhân và CI khớp nhau. Lúc mới bắt đầu, bạn chỉ cần tải Chromium cho nhẹ, hoặc bỏ tham số `chromium` nếu muốn cài đủ cả Firefox và WebKit:
+
+```bash
+npx playwright install chromium
+```
+
+Trên máy Linux chạy CI sạch (như Ubuntu trong GitHub Actions), thêm cờ `--with-deps` để cài luôn thư viện hệ thống cần thiết cho trình duyệt headless:
+
+```bash
+npx playwright install --with-deps chromium
+```
+
+</Step>
+<Step>
+
+#### Thêm script chạy test vào `package.json` của project Vue
+
+```json title="package.json"
+{
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test:e2e": "playwright test",
+    "test:e2e:ui": "playwright test --ui"
+  }
+}
+```
+
+</Step>
+</Steps>
+
+### Cấu hình webServer chạy dev ở máy cá nhân và preview trên CI
+
+Thay vì bắt mọi thành viên nhớ mở hai cửa sổ terminal — một bên chạy `npm run dev`, bên kia chạy `npx playwright test` — bạn khai báo khối **`webServer`** trong `playwright.config.ts`. Playwright sẽ tự chạy lệnh khởi động máy chủ, liên tục thăm dò `url` cho tới khi nhận mã HTTP `2xx/3xx`, chạy toàn bộ bài test, rồi tự tắt tiến trình máy chủ khi kết thúc.
+
+Mình khuyến nghị tách rõ hành vi giữa máy cá nhân và CI ngay trong một tệp `playwright.config.ts`:
+
+- **Trên máy cá nhân (local):** chạy `vite dev` và bật `reuseExistingServer: true` để nếu bạn đang mở sẵn `npm run dev`, Playwright dùng luôn máy chủ đó thay vì báo trùng cổng.
+- **Trên CI (`process.env.CI`):** build trước (`npm run build`) rồi chạy `vite preview`. Lý do rất thực tế: `vite dev` biên dịch từng file ESM riêng lẻ, còn `vite preview` phục vụ đúng bundle production trong `dist/` — giúp bắt sớm lỗi đường dẫn tài sản, tree-shaking hoặc biến môi trường build-time.
+
+```ts title="playwright.config.ts"
+import { defineConfig, devices } from '@playwright/test'
+
+const isCI = Boolean(process.env.CI)
+const PORT = 4173
+const baseURL = `http://127.0.0.1:${PORT}`
+
+export default defineConfig({
+  testDir: './e2e',
+  fullyParallel: true,
+  forbidOnly: isCI,
+  retries: isCI ? 2 : 0,
+  workers: isCI ? 1 : undefined,
+  reporter: isCI ? [['github'], ['html', { open: 'never' }]] : [['list'], ['html']],
+
+  use: {
+    baseURL,
+    trace: 'on-first-retry',
+    screenshot: 'only-on-failure',
+  },
+
+  projects: [
+    {
+      name: 'chromium',
+      use: { ...devices['Desktop Chrome'] },
+    },
+    // Khi cần kiểm thử chéo trình duyệt, mở thêm Firefox và WebKit:
+    // { name: 'firefox', use: { ...devices['Desktop Firefox'] } },
+    // { name: 'webkit', use: { ...devices['Desktop Safari'] } },
+  ],
+
+  webServer: {
+    command: isCI
+      ? `npm run preview -- --host 127.0.0.1 --port ${PORT} --strictPort`
+      : `npm run dev -- --host 127.0.0.1 --port ${PORT} --strictPort`,
+    url: baseURL,
+    reuseExistingServer: !isCI,
+    timeout: 60_000,
+  },
+})
+```
+
+Bảng dưới đây tóm tắt các tùy chọn dễ cấu hình sai nhất trong `playwright.config.ts`:
+
+<TypeTable
+  type={{
+    'use.baseURL': {
+      description: 'Địa chỉ gốc giúp bài test chỉ cần gọi page.goto("/") thay vì lặp lại http://127.0.0.1:4173.',
+      type: 'string',
+    },
+    'use.trace': {
+      description: 'Lưu gói trace gồm DOM snapshot, log mạng và console. Nên đặt "on-first-retry" trên CI hoặc "retain-on-failure" khi gỡ lỗi.',
+      type: "'off' | 'on' | 'retain-on-failure' | 'on-first-retry'",
+      default: "'off'",
+    },
+    'webServer.command': {
+      description: 'Lệnh khởi động Vite. Thêm --host 127.0.0.1 và --strictPort để tránh lệch IPv4/IPv6 hoặc Vite tự nhảy sang cổng khác.',
+      type: 'string',
+      required: true,
+    },
+    'webServer.url': {
+      description: 'URL Playwright thăm dò để biết máy chủ đã sẵn sàng nhận request trước khi mở trình duyệt.',
+      type: 'string',
+    },
+    'webServer.reuseExistingServer': {
+      description: 'Tái sử dụng máy chủ đang chạy sẵn ở local; luôn đặt false trên CI để đảm bảo mỗi lần chạy là bản build mới nhất.',
+      type: 'boolean',
+      default: 'false',
+    },
+  }}
+/>
+
+<Callout type="warn" title="Luôn kèm --strictPort và thống nhất 127.0.0.1">
+  Nếu cổng `4173` đã bị tiến trình khác chiếm dụng mà bạn không truyền `--strictPort`, Vite sẽ âm thầm nhảy sang `4174`, trong khi Playwright vẫn kiểm thử nhầm ứng dụng cũ đang chạy ở `4173`. Cố định cả `--host 127.0.0.1` lẫn `--strictPort` giúp lỗi lộ ngay lập tức thay vì cho kết quả giả.
+</Callout>
+
+## Chọn locator ổn định ưu tiên theo role
+
+### Thứ tự ưu tiên locator trong Playwright
+
+Một **locator** trong Playwright không phải là phần tử DOM cố định lấy ra ở thời điểm hiện tại. Nó là một "công thức truy vấn" được Playwright đánh giá lại mỗi khi thực hiện hành động hoặc kiểm tra assertion, nhờ đó không bị hỏng ngay cả khi Vue tái render (re-render) component.
+
+Câu hỏi quan trọng nhất khi viết test là: *nên chọn công thức truy vấn nào để khi refactor CSS, đổi thư viện UI hay tách lại component con, bài test vẫn đứng vững?* Câu trả lời của Playwright là ưu tiên theo đúng góc nhìn của người dùng thật — tức là **role và nhãn nhìn thấy được**:
+
+<Tabs items={['Ưu tiên 1: getByRole', 'Ưu tiên 2: getByLabel / Placeholder', 'Ưu tiên 3: getByText', 'Phương án cuối: getByTestId']}>
+  <Tab value="Ưu tiên 1: getByRole">
+    Dùng `getByRole(role, { name })` cho hầu hết phần tử tương tác và cấu trúc: nút bấm (`button`), đường dẫn (`link`), tiêu đề (`heading`), ô nhập (`textbox`, `searchbox`), hộp chọn (`combobox`), ô đánh dấu (`checkbox`), hộp thoại (`dialog`), thông báo (`alert`, `status`).
+
+    ```ts
+    await page.getByRole('searchbox', { name: 'Tìm theo tên phòng' }).fill('Saigon')
+    await page.getByRole('combobox', { name: 'Sức chứa tối thiểu' }).selectOption('6')
+    await page.getByRole('checkbox', { name: 'Chỉ phòng còn trống' }).check()
+    await expect(
+      page.getByRole('heading', { name: 'Đặt phòng họp DeskBooking', level: 1 }),
+    ).toBeVisible()
+    ```
+
+    Lợi ích kép: locator này không quan tâm bạn dùng Tailwind hay SCSS, và nếu ai đó vô tình đổi `<button>` thành `<div>` làm mất khả năng dùng bàn phím, bài test sẽ báo đỏ ngay.
+  </Tab>
+  <Tab value="Ưu tiên 2: getByLabel / Placeholder">
+    Với ô nhập biểu mẫu, `getByLabel()` tìm trực tiếp theo văn bản của thẻ `<label>` liên kết qua `for`/`id` hoặc bao quanh `<input>`. Nó gọn ngang `getByRole('textbox', { name })` khi biểu mẫu dài:
+
+    ```ts
+    await dialog.getByLabel('Người đặt').fill('Minh Anh')
+    await dialog.getByLabel('Khung giờ').selectOption('10:30 - 11:30')
+    ```
+
+    Chỉ dùng `getByPlaceholder()` khi giao diện thực sự không có `<label>` hiển thị (nhưng tốt nhất vẫn nên thêm `<label>` thật hoặc `aria-label` để giữ khả năng tiếp cận).
+  </Tab>
+  <Tab value="Ưu tiên 3: getByText">
+    Dùng `getByText()` cho các đoạn văn bản không mang vai trò tương tác (như dòng trạng thái trống, mô tả dòng phòng):
+
+    ```ts
+    await expect(page.getByText('Không có phòng họp phù hợp.')).toBeVisible()
+    await expect(page.getByText('Chưa có lịch đặt phòng nào.')).toBeVisible()
+    ```
+
+    Tránh dùng `getByText('Đặt phòng').click()` cho nút bấm, vì nếu trên trang có cả tiêu đề lẫn nút cùng chứa chữ *"Đặt phòng"*, locator dễ trùng hoặc bấm nhầm vào văn bản thường.
+  </Tab>
+  <Tab value="Phương án cuối: getByTestId">
+    `getByTestId('room-summary-card')` khớp thuộc tính `data-testid="room-summary-card"`. Chỉ dùng khi phần tử không có vai trò ngữ nghĩa tự nhiên, văn bản thay đổi động theo ngôn ngữ/dữ liệu phức tạp (ví dụ biểu đồ canvas, ô lịch tùy biến), và đã thống nhất quy ước đặt tên trong nhóm.
+
+    ```ts
+    // Không lạm dụng cho nút bấm thông thường vốn đã có getByRole('button')
+    const chart = page.getByTestId('occupancy-chart')
+    await expect(chart).toBeVisible()
+    ```
+  </Tab>
+</Tabs>
+
+Quy tắc thực tế dễ nhớ: **bắt đầu bằng `getByRole`**. Nếu cần chọn ô nhập trong biểu mẫu, `getByLabel` cũng bền tương đương. Khi hai cách trên không phân biệt được phần tử, hãy kiểm tra lại xem template Vue của bạn có đang thiếu ngữ nghĩa HTML không trước khi vội gắn `data-testid`.
+
+### Thu hẹp phạm vi với filter và container để tránh lỗi strict mode
+
+Trong DeskBooking, danh sách phòng có tới ba nút cùng mang nhãn **Đặt phòng** — mỗi dòng `<li>` có một nút. Nếu bạn gọi thẳng `page.getByRole('button', { name: 'Đặt phòng' }).click()`, Playwright sẽ lập tức báo lỗi **strict mode violation** (chế độ nghiêm ngặt từ chối thao tác khi một locator khớp nhiều hơn 1 phần tử). Đây là tính năng bảo vệ rất tốt vì nó ngăn bài test bấm bừa vào dòng đầu tiên dù dữ liệu đã đổi thứ tự.
+
+Cách giải quyết chuẩn là **xâu chuỗi locator theo vùng chứa** (chaining) và lọc dòng mục tiêu bằng `.filter()`:
+
+```ts
+// 1. Thu hẹp vào đúng danh sách "Phòng họp"
+const roomsList = page.getByRole('list', { name: 'Phòng họp' })
+
+// 2. Chọn đúng dòng <li> có tiêu đề phòng "Saigon 01"
+const saigonRow = roomsList.getByRole('listitem').filter({
+  has: page.getByRole('heading', { name: 'Saigon 01', exact: true }),
+})
+
+// 3. Bấm nút "Đặt phòng" bên trong duy nhất dòng đó
+await saigonRow.getByRole('button', { name: 'Đặt phòng' }).click()
+
+// 4. Thu hẹp mọi thao tác tiếp theo vào đúng hộp thoại vừa mở
+const bookingDialog = page.getByRole('dialog', { name: 'Đặt phòng Saigon 01' })
+await bookingDialog.getByLabel('Người đặt').fill('Minh Anh')
+await bookingDialog.getByRole('button', { name: 'Xác nhận đặt phòng' }).click()
+```
+
+Để ý điểm tinh tế ở bước 2: mình dùng `has: page.getByRole('heading', { name: 'Saigon 01', exact: true })` thay vì `hasText: 'Saigon'` để chắc chắn *"Saigon 01"* không bị khớp nhầm với *"Saigon 010"* khi danh sách phình to. Tương tự, ở bước 4, scoping vào `bookingDialog` đảm bảo nút **Hủy** của hộp thoại đặt phòng không bao giờ lẫn với nút hủy ở khu vực khác trên trang.
+
+### Khi nào mới nên dùng data-testid
+
+Đừng biến việc tránh `data-testid` thành giáo điều. Có ba tình huống hợp lý để đặt `data-testid` trong template Vue:
+
+1. Ứng dụng chạy đa ngôn ngữ (i18n) và bộ test phải chạy qua nhiều bộ từ điển mà không muốn duy trì bản dịch nhãn trong test.
+2. Phần tử là vùng đồ họa không có cây ARIA đầy đủ, chẳng hạn biểu đồ `<canvas>` hoặc bản đồ tương tác.
+3. Một dòng bảng phức tạp không có cột văn bản duy nhất rõ ràng (ví dụ hai bản ghi giống tên chỉ khác mã ID hệ thống).
+
+Ngoài ba tình huống trên, nếu bạn thấy mình định gõ `data-testid="submit-btn"`, hãy dừng một giây — nút đó gần như chắc chắn nên tìm bằng `getByRole('button', { name: 'Xác nhận đặt phòng' })`.
+
+## Viết kịch bản hành trình người dùng cho DeskBooking
+
+### Auto-waiting và web-first assertions hoạt động ra sao
+
+Lỗi hay gặp nhất của người mới chuyển từ kiểm thử đồng bộ sang E2E là rải `await page.waitForTimeout(1000)` khắp nơi vì sợ Vue chưa cập nhật kịp DOM sau khi `fetch()` xong. Thực tế, Playwright có sẵn hai cơ chế tự động chờ thay bạn:
+
+1. **Actionability checks (kiểm tra khả năng tương tác):** Trước khi gọi `.click()` hoặc `.fill()`, Playwright tự kiểm tra phần tử đã gắn vào DOM, đang hiển thị, đứng yên (không đang trượt animation), không bị phần tử khác che khuất và không bị `disabled`. Nó tự thử lại liên tục cho tới khi điều kiện thỏa mãn hoặc hết timeout.
+2. **Web-first assertions (khẳng định ưu tiên web):** Các hàm `await expect(locator).toBeVisible()`, `toHaveText()`, `toHaveCount()`, `toBeDisabled()` hay `await expect(page).toHaveURL()` không chụp DOM đúng một lần rồi phán ngay. Chúng tự kiểm tra lại cho tới khi DOM đạt trạng thái mong muốn.
+
+Sơ đồ luồng dưới đây mô phỏng hai kịch bản trên cùng một cấu trúc của DeskBooking: một lần đặt phòng thành công (`201 Created`) và một lần gặp xung đột (`409 Conflict`). Hãy chuyển giữa hai kịch bản để thấy cách web-first assertion bám theo vòng cập nhật reactive của Vue.
+
+```d2 mode=flow layout=dagre title="Luồng auto-waiting và web-first assertion khi đặt phòng trên DeskBooking"
+# @flow
+# scenarios:
+#   - id: booking-success
+#     label: Đặt phòng thành công (201)
+#     steps:
+#       - edge: "(test -> dom)[0]"
+#         description: Bài test gọi click() lên nút "Xác nhận đặt phòng"; Playwright tự chờ nút sẵn sàng tương tác.
+#       - edge: "(dom -> vue)[0]"
+#         description: Sự kiện submit kích hoạt handleCreateBooking() trong App.vue.
+#       - edge: "(vue -> route)[0]"
+#         description: Ứng dụng gửi POST /api/bookings kèm JSON payload qua fetch().
+#       - edge: "(route -> vue)[0]"
+#         description: Handler page.route() trả HTTP 201 cùng bản ghi Booking mới.
+#       - edge: "(vue -> dom)[0]"
+#         description: Vue cập nhật rooms và bookings, đóng dialog và render role="status".
+#       - edge: "(dom -> test)[0]"
+#         description: Web-first assertion expect(status).toContainText(...) tự kiểm tra lại và pass ngay khi DOM khớp.
+#   - id: booking-conflict
+#     label: Xung đột phòng đã đặt (409)
+#     steps:
+#       - edge: "(test -> dom)[0]"
+#         description: Bài test gửi biểu mẫu đặt phòng Saigon 01.
+#       - edge: "(dom -> vue)[0]"
+#         description: Vue vô hiệu hóa nút bấm (isSubmitting = true) và gọi handleCreateBooking().
+#       - edge: "(vue -> route)[0]"
+#         description: Ứng dụng gửi POST /api/bookings tới biên mạng.
+#       - edge: "(route -> vue)[0]"
+#         description: Handler page.route() giả lập HTTP 409 Conflict vì phòng vừa có người khác đặt.
+#       - edge: "(vue -> dom)[0]"
+#         description: Vue giữ nguyên dialog, mở lại nút bấm và hiển thị cảnh báo trong role="alert".
+#       - edge: "(dom -> test)[0]"
+#         description: Web-first assertion expect(dialog.getByRole('alert')).toBeVisible() bắt đúng thông báo lỗi.
+# @endflow
+direction: right
+
+test: "Kịch bản Playwright\n(.spec.ts)"
+dom: "DOM trình duyệt\n(role, button, dialog)"
+vue: "Ứng dụng Vue 3\n(ref, computed, handlers)"
+route: "Biên mạng\n(page.route / API)"
+
+test -> dom: "1. Action + auto-wait"
+dom -> vue: "2. DOM event"
+vue -> route: "3. fetch() request"
+route -> vue: "4. HTTP response"
+vue -> dom: "5. Reactive DOM update"
+dom -> test: "6. Web-first assertion"
+```
+
+Chốt lại nguyên tắc vàng: **không bao giờ đoán thời gian chờ bằng `waitForTimeout`**. Hãy mô tả điều người dùng phải thấy trên màn hình bằng `await expect(locator)...`, và để Playwright tự chờ đúng thời điểm Vue cập nhật DOM.
+
+### Kiểm soát biên mạng với page route và kiểm chứng luồng đặt phòng
+
+Một bộ test E2E phụ thuộc vào database staging dùng chung rất dễ bị gãy ngẫu nhiên vì người khác xóa mất dữ liệu mẫu hoặc mạng chập chờn. Với các bài kiểm thử hành trình giao diện hằng ngày, bạn có thể giữ **toàn bộ ứng dụng Vue và trình duyệt là thật**, chỉ chặn ở **biên mạng HTTP** bằng `page.route()` để kiểm soát dữ liệu khởi tạo một cách tất định (deterministic — chạy 100 lần đều ra cùng một kết quả).
+
+Lưu ý nhỏ nhưng cực kỳ đáng giá: hãy đăng ký `page.route()` **trước** khi gọi `page.goto('/')`, vì `App.vue` gọi `fetch('/api/rooms')` ngay trong `onMounted`.
+
+Tệp `e2e/booking-flow.spec.ts` dưới đây kiểm chứng trọn vẹn luồng lọc phòng → kiểm tra validation → đặt phòng thành công → kiểm tra trạng thái mới → hủy lịch qua hộp thoại xác nhận:
+
+```ts title="e2e/booking-flow.spec.ts"
+import { expect, test, type Page } from '@playwright/test'
+import type { Booking, CreateBookingInput, Room } from '../src/types/booking'
+
+function createInitialRooms(): Room[] {
+  return [
+    { id: 'sg-01', name: 'Saigon 01', floor: 3, capacity: 8, available: true },
+    { id: 'sg-02', name: 'Saigon 02', floor: 3, capacity: 4, available: true },
+    { id: 'hn-01', name: 'Hanoi 01', floor: 5, capacity: 12, available: false },
+  ]
+}
+
+async function setupMockApi(
+  page: Page,
+  options: { conflictOnCreate?: boolean } = {},
+) {
+  let rooms = createInitialRooms()
+  let bookings: Booking[] = []
+  let nextId = 1
+
+  await page.route('**/api/rooms', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(rooms),
+    })
+  })
+
+  await page.route('**/api/bookings', async (route) => {
+    if (route.request().method() !== 'POST') {
+      await route.fallback()
+      return
+    }
+
+    if (options.conflictOnCreate) {
+      await route.fulfill({
+        status: 409,
+        contentType: 'application/json',
+        body: JSON.stringify({ message: 'Room already booked' }),
+      })
+      return
+    }
+
+    const payload = route.request().postDataJSON() as CreateBookingInput
+    const targetRoom = rooms.find((room) => room.id === payload.roomId)
+    if (!targetRoom) {
+      await route.fulfill({ status: 404 })
+      return
+    }
+
+    const created: Booking = {
+      id: `bk-${nextId++}`,
+      roomId: targetRoom.id,
+      roomName: targetRoom.name,
+      organizer: payload.organizer,
+      slot: payload.slot,
+    }
+    bookings = [created, ...bookings]
+    rooms = rooms.map((room) =>
+      room.id === targetRoom.id ? { ...room, available: false } : room,
+    )
+
+    await route.fulfill({
+      status: 201,
+      contentType: 'application/json',
+      body: JSON.stringify(created),
+    })
+  })
+
+  await page.route('**/api/bookings/*', async (route) => {
+    if (route.request().method() !== 'DELETE') {
+      await route.fallback()
+      return
+    }
+
+    const id = route.request().url().split('/').pop()
+    const target = bookings.find((item) => item.id === id)
+    if (target) {
+      bookings = bookings.filter((item) => item.id !== id)
+      rooms = rooms.map((room) =>
+        room.id === target.roomId ? { ...room, available: true } : room,
+      )
+    }
+
+    await route.fulfill({ status: 204 })
+  })
+}
+
+test('lọc phòng, đặt phòng thành công và hủy lịch qua hộp thoại xác nhận', async ({
+  page,
+}) => {
+  await setupMockApi(page)
+  await page.goto('/')
+
+  // 1. Xác minh tiêu đề trang và danh sách ban đầu từ GET /api/rooms
+  await expect(
+    page.getByRole('heading', { name: 'Đặt phòng họp DeskBooking', level: 1 }),
+  ).toBeVisible()
+
+  const roomsList = page.getByRole('list', { name: 'Phòng họp' })
+  await expect(roomsList.getByRole('listitem')).toHaveCount(3)
+
+  // 2. Kết hợp bộ lọc sức chứa và chỉ phòng còn trống
+  await page.getByRole('combobox', { name: 'Sức chứa tối thiểu' }).selectOption('6')
+  await page.getByRole('checkbox', { name: 'Chỉ phòng còn trống' }).check()
+
+  await expect(roomsList.getByRole('listitem')).toHaveCount(1)
+  const saigonRow = roomsList.getByRole('listitem').filter({
+    has: page.getByRole('heading', { name: 'Saigon 01', exact: true }),
+  })
+
+  // 3. Mở hộp thoại đặt phòng cho Saigon 01
+  await saigonRow.getByRole('button', { name: 'Đặt phòng' }).click()
+  const bookingDialog = page.getByRole('dialog', { name: 'Đặt phòng Saigon 01' })
+  await expect(bookingDialog).toBeVisible()
+
+  // 4. Điền thông tin hợp lệ và xác nhận
+  await bookingDialog.getByLabel('Người đặt').fill('Minh Anh')
+  await bookingDialog.getByLabel('Khung giờ').selectOption('10:30 - 11:30')
+  await bookingDialog.getByRole('button', { name: 'Xác nhận đặt phòng' }).click()
+
+  // 5. Hộp thoại đóng, thông báo trạng thái hiện ra và danh sách lọc trống vì phòng đã hết chỗ
+  await expect(bookingDialog).toBeHidden()
+  await expect(page.getByRole('status')).toHaveText(
+    'Đã đặt phòng Saigon 01 khung giờ 10:30 - 11:30.',
+  )
+  await expect(page.getByText('Không có phòng họp phù hợp.')).toBeVisible()
+
+  // 6. Lịch mới nằm trong mục "Lịch đã đặt của bạn"
+  const bookingsList = page.getByRole('list', { name: 'Lịch đã đặt' })
+  const createdItem = bookingsList.getByRole('listitem').filter({
+    hasText: 'Saigon 01 — 10:30 - 11:30 (Minh Anh)',
+  })
+  await expect(createdItem).toBeVisible()
+
+  // 7. Hủy lịch qua hộp thoại xác nhận và kiểm tra phòng trống trở lại
+  await createdItem.getByRole('button', { name: 'Hủy lịch' }).click()
+  const cancelDialog = page.getByRole('dialog', { name: 'Xác nhận hủy lịch' })
+  await expect(cancelDialog).toBeVisible()
+  await cancelDialog.getByRole('button', { name: 'Xác nhận hủy' }).click()
+
+  await expect(cancelDialog).toBeHidden()
+  await expect(page.getByText('Chưa có lịch đặt phòng nào.')).toBeVisible()
+  await expect(saigonRow.getByRole('button', { name: 'Đặt phòng' })).toBeEnabled()
+})
+```
+
+Lưu ý về trade-off của `page.route()`: chặn ở biên mạng giúp bộ test chạy nhanh, không cần dựng database và rất dễ kiểm tra lỗi hiếm gặp như `409` hay `500`. Đổi lại, nó **không xác minh hợp đồng backend thật** — nếu API thật đổi tên trường JSON từ `roomName` sang `roomTitle`, bài test mock vẫn xanh. Cách làm cân bằng là dùng `page.route()` cho phần lớn kịch bản giao diện ở mọi pull request, và giữ 1–2 bài **smoke test** chạy với backend thật (hoặc môi trường staging) trước khi phát hành.
+
+### Kiểm thử nhánh lỗi validation và xung đột API
+
+Một bộ E2E chỉ kiểm tra luồng suôn sẻ (happy path) thường bỏ qua đúng chỗ người dùng hay mắc kẹt nhất: biểu mẫu từ chối dữ liệu rỗng và máy chủ trả lỗi xung đột. Thêm hai bài test độc lập ngay trong `e2e/booking-flow.spec.ts` (mỗi `test(...)` tự có `BrowserContext` sạch riêng):
+
+```ts title="e2e/booking-flow.spec.ts (bổ sung nhánh lỗi)"
+test('báo lỗi validation khi bỏ trống tên người đặt và không gửi request', async ({
+  page,
+}) => {
+  let postCalled = false
+  await setupMockApi(page)
+  await page.route('**/api/bookings', async (route) => {
+    if (route.request().method() === 'POST') {
+      postCalled = true
+    }
+    await route.fallback()
+  })
+
+  await page.goto('/')
+  const saigonRow = page
+    .getByRole('list', { name: 'Phòng họp' })
+    .getByRole('listitem')
+    .filter({ has: page.getByRole('heading', { name: 'Saigon 01', exact: true }) })
+
+  await saigonRow.getByRole('button', { name: 'Đặt phòng' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Đặt phòng Saigon 01' })
+
+  await dialog.getByRole('button', { name: 'Xác nhận đặt phòng' }).click()
+
+  await expect(dialog.getByRole('alert')).toHaveText(
+    'Vui lòng nhập tên người đặt (tối thiểu 2 ký tự).',
+  )
+  expect(postCalled).toBe(false)
+})
+
+test('hiển thị cảnh báo khi máy chủ trả 409 Conflict vì phòng vừa bị đặt', async ({
+  page,
+}) => {
+  await setupMockApi(page, { conflictOnCreate: true })
+  await page.goto('/')
+
+  const saigonRow = page
+    .getByRole('list', { name: 'Phòng họp' })
+    .getByRole('listitem')
+    .filter({ has: page.getByRole('heading', { name: 'Saigon 01', exact: true }) })
+
+  await saigonRow.getByRole('button', { name: 'Đặt phòng' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Đặt phòng Saigon 01' })
+
+  await dialog.getByLabel('Người đặt').fill('Quốc Bảo')
+  await dialog.getByRole('button', { name: 'Xác nhận đặt phòng' }).click()
+
+  await expect(dialog.getByRole('alert')).toHaveText(
+    'Phòng này vừa có người khác đặt trước.',
+  )
+  // Hộp thoại vẫn mở để người dùng chọn phòng khác hoặc đóng lại
+  await expect(dialog).toBeVisible()
+  await expect(page.getByText('Chưa có lịch đặt phòng nào.')).toBeVisible()
+})
+```
+
+Chú ý thứ tự đăng ký `page.route()` ở bài test đầu tiên: trong Playwright, route đăng ký **sau** được ưu tiên chạy **trước** (LIFO). Vì vậy lớp kiểm đếm `postCalled` đăng ký sau `setupMockApi(page)` rồi gọi `route.fallback()` sẽ quan sát mọi request `POST` mà không làm hỏng handler mặc định bên dưới.
+
+## Chạy test với Trace Viewer và nguyên tắc phòng thủ
+
+### Chạy UI Mode và đọc Trace Viewer khi bài test thất bại
+
+Khi phát triển test trên máy cá nhân, đừng chạy mò mẫm ở chế độ headless rồi đoán lỗi qua dòng stack trace. Playwright có hai công cụ gỡ lỗi giúp bạn tiết kiệm hàng giờ đọc log:
+
+<Tabs items={['Chạy headless (CI / nhanh)', 'UI Mode (lúc đang viết test)', 'Xem HTML report & Trace']}>
+  <Tab value="Chạy headless (CI / nhanh)">
+    ```bash
+    # Chạy toàn bộ bộ test E2E trong project Vue
+    npm run test:e2e
+
+    # Chỉ chạy một file hoặc một kịch bản theo tên
+    npx playwright test e2e/booking-flow.spec.ts -g "409 Conflict"
+    ```
+
+    Mỗi dòng kết quả xanh kèm thời lượng chạy. Khi tất cả qua, Playwright tự tắt `webServer` Vite mà nó đã khởi chạy.
+  </Tab>
+  <Tab value="UI Mode (lúc đang viết test)">
+    ```bash
+    npm run test:e2e:ui
+    ```
+
+    UI Mode mở giao diện trực quan cho phép bạn chạy lại từng bài test khi lưu file, rê chuột qua từng bước để xem **DOM snapshot** trước và sau mỗi cú click, mở tab **Network** xem chính xác request/response, và dùng nút **Pick Locator** bấm thẳng vào phần tử trên ứng dụng Vue để Playwright gợi ý biểu thức `getByRole(...)` chính xác.
+  </Tab>
+  <Tab value="Xem HTML report & Trace">
+    ```bash
+    # Mở báo cáo HTML sau khi một lần chạy có bài test fail
+    npx playwright show-report
+    ```
+
+    Khi cấu hình `trace: 'on-first-retry'` (hoặc chạy cục bộ với `npx playwright test --trace on`), báo cáo HTML đính kèm tệp `trace.zip`. Bấm vào tệp đó để mở **Trace Viewer**: bạn tua ngược được từng mili-giây của bài test bị fail trên CI mà không cần đoán điều gì đã xảy ra trên máy chủ từ xa.
+  </Tab>
+</Tabs>
+
+### Nguyên tắc bảo mật phòng thủ trong bộ test E2E
+
+Bộ test E2E thường chạm trực tiếp vào luồng đăng nhập, phiên người dùng và dữ liệu đầu vào. Ba nguyên tắc phòng thủ sau giúp bạn không vô tình mở lỗ hổng trong chính kho mã nguồn:
+
+1. **Không commit thông tin đăng nhập hay tệp `storageState`:** Khi ứng dụng có màn hình đăng nhập, Playwright hỗ trợ lưu cookie/token phiên làm việc vào tệp JSON (`storageState`) để tái sử dụng giữa các test. Tệp này thực chất là bí mật phiên đăng nhập — luôn thêm thư mục chứa nó (ví dụ `playwright/.auth/`) vào `.gitignore`, dùng tài khoản kiểm thử quyền tối thiểu tạo riêng cho môi trường test và truyền mật khẩu qua biến môi trường trên CI.
+2. **Giữ endpoint seed/reset dữ liệu ngoài production:** Nếu bạn xây một API nội bộ để nạp dữ liệu mẫu cho E2E chạy với backend thật, chỉ bật route đó ở môi trường kiểm thử cô lập, tuyệt đối không biên dịch hay mở công khai trên production.
+3. **Xác minh render văn bản an toàn bằng dữ liệu đặc biệt vô hại:** Vue mặc định thoát ký tự HTML trong phép nội suy `{{ ... }}`. Trong bộ E2E, bạn có thể kiểm chứng tính chất phòng thủ này bằng một chuỗi chứa ký tự đặc biệt vô hại (như `Lan & Minh <Nhóm A>`) để chắc chắn ứng dụng hiển thị nguyên vẹn dưới dạng văn bản thuần thay vì diễn giải thành thẻ DOM mới, tuyệt đối không đưa mã khai thác thật vào kho mã test:
+
+```ts
+test('hiển thị nguyên văn ký tự đặc biệt trong tên người đặt như văn bản thuần', async ({
+  page,
+}) => {
+  await setupMockApi(page)
+  await page.goto('/')
+
+  const saigonRow = page
+    .getByRole('list', { name: 'Phòng họp' })
+    .getByRole('listitem')
+    .filter({ has: page.getByRole('heading', { name: 'Saigon 01', exact: true }) })
+
+  await saigonRow.getByRole('button', { name: 'Đặt phòng' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Đặt phòng Saigon 01' })
+
+  const specialName = 'Lan & Minh <Nhóm A>'
+  await dialog.getByLabel('Người đặt').fill(specialName)
+  await dialog.getByRole('button', { name: 'Xác nhận đặt phòng' }).click()
+
+  const bookingItem = page
+    .getByRole('list', { name: 'Lịch đã đặt' })
+    .getByRole('listitem')
+    .first()
+
+  await expect(bookingItem).toContainText(specialName)
+})
+```
+
+Nếu một thay đổi sau này vô tình dùng `v-html` lên tên người đặt, ký tự `<Nhóm A>` sẽ bị trình duyệt nuốt thành thẻ không xác định thay vì hiện nguyên văn, và kiểm thử phòng thủ này sẽ bắt được ngay.
+
+## Lỗi hay gặp
+
+### Dùng waitForTimeout thay vì web-first assertion
+
+Rải `await page.waitForTimeout(2000)` để chờ API hoặc animation làm bộ test rơi vào hai cực tệ ngang nhau: trên máy nhanh thì phí gần 2 giây mỗi bước, còn trên máy CI đang tải nặng thì 2 giây vẫn chưa đủ và test fail ngẫu nhiên (flaky test).
+
+- **Tránh:**
+  ```ts
+  await dialog.getByRole('button', { name: 'Xác nhận đặt phòng' }).click()
+  await page.waitForTimeout(1500)
+  expect(await page.getByRole('status').isVisible()).toBe(true)
+  ```
+- **Nên dùng:**
+  ```ts
+  await dialog.getByRole('button', { name: 'Xác nhận đặt phòng' }).click()
+  await expect(page.getByRole('status')).toBeVisible()
+  ```
+
+### Dùng assertion tức thời không tự thử lại
+
+Các phương thức như `isVisible()`, `textContent()` hay `count()` trả kết quả ngay tại tích tắc gọi lệnh mà không tự chờ DOM cập nhật. Khi bạn đặt chúng vào `expect(await ...)` thông thường của Jest/Vitest, assertion sẽ fail trước khi Vue kịp xử lý xong Promise từ `fetch()`.
+
+- **Tránh:**
+  ```ts
+  const total = await roomsList.getByRole('listitem').count()
+  expect(total).toBe(1) // Chụp đúng khoảnh khắc trước khi computed lọc xong
+  ```
+- **Nên dùng:**
+  ```ts
+  await expect(roomsList.getByRole('listitem')).toHaveCount(1)
+  ```
+
+### Bám vào CSS class hoặc cấu trúc thẻ lồng nhau
+
+Selector như `page.locator('.room-card:nth-child(1) > div > button.btn-primary')` cột chặt bài test vào bố cục HTML và tên class CSS. Chỉ cần đồng nghiệp đổi sang Tailwind hoặc bọc thêm một thẻ `<div>` để căn lề, cả chục bài test đỏ rực dù tính năng hoàn toàn không lỗi.
+
+- **Giải pháp:** viết `<template>` đúng thẻ ngữ nghĩa rồi chuyển sang `getByRole()`, `getByLabel()` và `.filter()`.
+
+### Vi phạm strict mode khi nhiều phần tử có cùng nhãn
+
+Trong danh sách render bằng `v-for`, các nút hành động như **Đặt phòng** hay **Hủy lịch** lặp lại trên nhiều dòng. Gọi `page.getByRole('button', { name: 'Đặt phòng' }).click()` sẽ báo lỗi strict mode vì khớp nhiều nút; nhiều người vội sửa bằng `.first().click()`, khiến bài test bấm sai dòng ngay khi thứ tự danh sách thay đổi.
+
+- **Giải pháp:** luôn thu hẹp vào dòng hoặc hộp thoại cụ thể bằng `.filter({ has: ... })` hoặc `dialog.getByRole(...)` trước khi gọi hành động.
+
+### Chia sẻ state hoặc phụ thuộc thứ tự giữa các bài test
+
+Viết bài test 1 tạo lịch đặt phòng rồi để bài test 2 giả định lịch đó đã sẵn trên màn hình để test nút hủy sẽ khiến bộ test gãy ngay khi chạy song song (`fullyParallel: true`) hoặc khi bạn chạy lẻ bài test 2 bằng cờ `-g`.
+
+- **Giải pháp:** mỗi khối `test(...)` phải tự khởi tạo dữ liệu sạch (qua `setupMockApi(page)` hoặc fixture/API seed riêng) và tự đứng vững khi chạy độc lập.
+
+### Lệch cổng webServer hoặc chạy nhầm lệnh test của site docs
+
+Có hai lỗi cấu hình hay gặp khi khởi động `webServer`:
+
+1. Khai báo `webServer.command` chạy `vite preview` trên CI nhưng quên bước `npm run build` trước đó, làm `dist/` chưa tồn tại hoặc chứa bản build cũ. Hãy chạy `npm run build` ở bước CI ngay trước `npm run test:e2e`.
+2. Đang mở repo tài liệu `vue-learn` rồi gõ `npm run test:browser` và thắc mắc vì sao Playwright kiểm tra trang `/docs` ở cổng `3219` thay vì ứng dụng Vue DeskBooking. Hãy kiểm tra lại thư mục làm việc (`pwd`): `vue-learn` chạy bộ test của site tài liệu, còn project Vue của bạn dùng `npm run test:e2e` với `playwright.config.ts` riêng.
+
+## Bài tập ngắn
+
+Mở rộng bộ kiểm thử `e2e/booking-flow.spec.ts` cho ứng dụng **DeskBooking** ở trên với hai yêu cầu độc lập:
+
+1. **Kiểm thử luồng tìm kiếm theo tên và xóa bộ lọc:** Gõ từ khóa `hanoi` vào ô **Tìm theo tên phòng**, xác minh danh sách chỉ còn phòng **Hanoi 01** và nút của phòng này đang ở trạng thái vô hiệu hóa (`Hết chỗ`). Sau đó xóa trắng ô tìm kiếm và xác minh cả 3 phòng hiển thị trở lại.
+2. **Kiểm thử lỗi máy chủ `500` khi tải danh sách phòng ban đầu:** Chặn `GET /api/rooms` trả về mã `500`, mở `/`, và xác minh thông báo lỗi trong `role="alert"` hiển thị đúng nội dung *"Không thể tải danh sách phòng họp."* trong khi danh sách phòng không xuất hiện.
+
+Yêu cầu bắt buộc: không dùng `waitForTimeout`, không dùng CSS selector, chỉ dùng locator theo role/label và web-first assertions.
+
+<Accordions type="single">
+  <Accordion title="Xem gợi ý lời giải">
+
+```ts title="e2e/booking-flow.spec.ts (bài tập bổ sung)"
+test('tìm kiếm phòng không phân biệt hoa thường và khôi phục khi xóa từ khóa', async ({
+  page,
+}) => {
+  await setupMockApi(page)
+  await page.goto('/')
+
+  const roomsList = page.getByRole('list', { name: 'Phòng họp' })
+  const searchBox = page.getByRole('searchbox', { name: 'Tìm theo tên phòng' })
+
+  await searchBox.fill('hanoi')
+  await expect(roomsList.getByRole('listitem')).toHaveCount(1)
+
+  const hanoiRow = roomsList.getByRole('listitem').filter({
+    has: page.getByRole('heading', { name: 'Hanoi 01', exact: true }),
+  })
+  await expect(hanoiRow.getByRole('button', { name: 'Hết chỗ' })).toBeDisabled()
+
+  await searchBox.clear()
+  await expect(roomsList.getByRole('listitem')).toHaveCount(3)
+})
+
+test('hiển thị cảnh báo khi tải danh sách phòng ban đầu trả về HTTP 500', async ({
+  page,
+}) => {
+  await page.route('**/api/rooms', async (route) => {
+    await route.fulfill({
+      status: 500,
+      contentType: 'application/json',
+      body: JSON.stringify({ message: 'Internal Server Error' }),
+    })
+  })
+
+  await page.goto('/')
+
+  await expect(page.getByRole('alert')).toHaveText(
+    'Không thể tải danh sách phòng họp.',
+  )
+  await expect(page.getByRole('list', { name: 'Phòng họp' })).toHaveCount(0)
+})
+```
+
+Điểm tự đối chiếu: cả hai bài test đều thiết lập `page.route()` trước `page.goto('/')`, tìm nút `Hết chỗ` bên trong phạm vi dòng `Hanoi 01`, dùng `toBeDisabled()` và `toHaveCount(0)` thay vì đọc giá trị tức thời.
+
+  </Accordion>
+</Accordions>
+
+## Nguồn chính thức
+
+Toàn bộ API Playwright, chiến lược locator và hướng dẫn tích hợp với Vue 3 trong bài được đối chiếu từ tài liệu chính thức:
+
+- [Locators — Playwright Docs](https://playwright.dev/docs/locators): thứ tự ưu tiên locator (`getByRole`, `getByLabel`, `getByText`, `getByTestId`), lọc bằng `.filter()` và chế độ strict mode.
+- [Web Server — Playwright Docs](https://playwright.dev/docs/test-webserver): cấu hình `webServer`, `url`, `reuseExistingServer` và `baseURL`.
+- [Actionability & Auto-waiting — Playwright Docs](https://playwright.dev/docs/actionability): danh sách điều kiện tương tác Playwright tự chờ trước mỗi thao tác.
+- [Best Practices — Playwright Docs](https://playwright.dev/docs/best-practices): cô lập test, web-first assertions, tránh `waitForTimeout` và kiểm thử hành vi người dùng nhìn thấy.
+- [Mock APIs (`page.route`) — Playwright Docs](https://playwright.dev/docs/mock): chặn và giả lập phản hồi HTTP ở biên mạng trình duyệt.
+- [Trace Viewer & UI Mode — Playwright Docs](https://playwright.dev/docs/trace-viewer-intro): ghi và đọc trace khi gỡ lỗi trên máy cá nhân và CI.
+- [Testing — Vue.js Guide](https://vuejs.org/guide/scaling-up/testing.html): phân vai giữa unit/component testing (Vitest) và E2E testing (Playwright) trong hệ sinh thái Vue 3.
+
+## Bước tiếp theo
+
+Khi các hành trình cốt lõi của ứng dụng Vue đã có lớp kiểm thử E2E bảo vệ, bạn có thể củng cố lớp test component ở tầng dưới hoặc bước sang giai đoạn đóng gói và kiểm soát accessibility trước khi phát hành:
+
+<Cards>
+  <Card
+    title="Vitest và Vue Test Utils"
+    href="/docs/typescript-va-kiem-thu/vitest-va-vue-test-utils"
+    description="Kiểm thử composable và hành vi component ở tốc độ mili-giây trước khi chạy E2E."
+  />
+  <Card
+    title="Vue và TypeScript"
+    href="/docs/typescript-va-kiem-thu/vue-va-typescript"
+    description="Bảo vệ hợp đồng props, emits và kiểu dữ liệu ngay lúc biên dịch bằng vue-tsc."
+  />
+  <Card
+    title="Build và hosting SPA"
+    href="/docs/trien-khai-va-production/build-va-hosting-spa"
+    description="Đóng gói bundle với Vite và chuẩn bị bản build production để chạy kiểm thử preview."
+  />
+  <Card
+    title="Accessibility và an toàn khi render"
+    href="/docs/trien-khai-va-production/accessibility-va-an-toan-render"
+    description="Thiết kế ngữ nghĩa HTML, tương tác bàn phím và render an toàn làm nền cho locator bền vững."
+  />
+</Cards>

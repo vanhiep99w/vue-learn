@@ -3,8 +3,945 @@ title: "Component động và bất đồng bộ"
 description: "Đổi component theo trạng thái, trì hoãn tải với defineAsyncComponent và cân nhắc KeepAlive."
 ---
 
-Đổi component theo trạng thái, trì hoãn tải với defineAsyncComponent và cân nhắc KeepAlive.
+import { Accordion, Accordions } from 'fumadocs-ui/components/accordion';
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
+import { TypeTable } from 'fumadocs-ui/components/type-table';
+
+Hình dung bạn đang xây dựng màn hình xử lý đơn hàng `OrderWorkbench.vue` gồm ba tab: **Tổng quan** (xem nhanh thông tin đơn), **Ghi chú xử lý** (nhập ghi chú nội bộ và chọn mức ưu tiên) và **Biểu đồ đối soát** (kéo theo phần xử lý số liệu và biểu đồ khá nặng, chỉ thỉnh thoảng nhân viên mới bấm mở). Vừa ghép xong giao diện, ba câu hỏi thực tế lập tức xuất hiện: làm sao đổi qua lại giữa các component theo trạng thái mà không lặp lại một chuỗi `v-if` / `v-else-if` dài dòng; làm sao trì hoãn tải phần biểu đồ nặng tới khi người dùng thật sự mở nó; và làm sao để đoạn ghi chú đang gõ dở không biến mất mỗi lần họ nhảy sang tab Tổng quan để tra mã vận đơn?
+
+Vue 3 trả lời đúng ba bài toán này bằng bộ ba cơ chế ghép rất khớp với nhau: **`<component :is>`** để đổi component theo trạng thái, **`defineAsyncComponent()`** để tách và tải component bất đồng bộ khi cần, và **`<KeepAlive>`** để giữ lại instance đang dùng dở trong bộ nhớ khi thật sự xứng đáng. Bài này dẫn bạn đi xuyên suốt ví dụ `OrderWorkbench.vue` bằng Composition API (`<script setup>`) để bạn biết cách phối hợp cả ba, đồng thời nhìn rõ cái giá và giới hạn của từng công cụ.
 
 <Callout type="info">
-  Đây là bài khung. Nội dung, ví dụ và bài thực hành sẽ được bổ sung ở lượt biên soạn chi tiết.
+  Toàn bộ ví dụ trong bài dùng Vue 3 Composition API với `<script setup>`. Bạn nên nắm trước `ref()` / `shallowRef()` ở [ref và reactive](../reactivity-va-composition-api/ref-va-reactive.mdx), vòng đời cơ bản ở [Lifecycle và template refs](../reactivity-va-composition-api/lifecycle-va-template-refs.mdx) và hợp đồng cha-con ở [Props và emits](./props-va-emits.mdx). Phần chia gói mã theo màn hình bằng Vue Router nằm ở [Navigation guards và lazy routes](../routing-va-trang-thai/guards-va-lazy-routes.mdx), đo bundle tổng thể ở [Hiệu năng Vue](../trien-khai-va-production/hieu-nang.mdx), còn lazy hydration cho SSR nằm ở [SSR và SSG với Nuxt](../trien-khai-va-production/ssr-va-ssg-voi-nuxt.mdx).
 </Callout>
+
+## Mục lục
+
+- [Đổi component theo trạng thái với component is](#đổi-component-theo-trạng-thái-với-component-is)
+  - [Bản đồ ví dụ chính OrderWorkbench với ba tab](#bản-đồ-ví-dụ-chính-orderworkbench-với-ba-tab)
+  - [Gắn component object bằng bảng tra cứu trong script setup](#gắn-component-object-bằng-bảng-tra-cứu-trong-script-setup)
+  - [Truyền props và lắng nghe emits trên component động](#truyền-props-và-lắng-nghe-emits-trên-component-động)
+  - [Ranh giới an toàn khi ánh xạ giá trị is từ nguồn bên ngoài](#ranh-giới-an-toàn-khi-ánh-xạ-giá-trị-is-từ-nguồn-bên-ngoài)
+- [Trì hoãn tải component nặng với defineAsyncComponent](#trì-hoãn-tải-component-nặng-với-defineasynccomponent)
+  - [Tách gói và tải theo nhu cầu bằng dynamic import](#tách-gói-và-tải-theo-nhu-cầu-bằng-dynamic-import)
+  - [Cấu hình trạng thái chờ lỗi timeout và thử lại](#cấu-hình-trạng-thái-chờ-lỗi-timeout-và-thử-lại)
+  - [Ranh giới với Vue Router và Suspense](#ranh-giới-với-vue-router-và-suspense)
+- [Giữ trạng thái với KeepAlive và những đánh đổi cần cân nhắc](#giữ-trạng-thái-với-keepalive-và-những-đánh-đổi-cần-cân-nhắc)
+  - [Chuyện gì xảy ra khi chuyển tab có và không có KeepAlive](#chuyện-gì-xảy-ra-khi-chuyển-tab-có-và-không-có-keepalive)
+  - [Chọn lọc component cần giữ bằng include exclude và max](#chọn-lọc-component-cần-giữ-bằng-include-exclude-và-max)
+  - [Đồng bộ side effect với onActivated và onDeactivated](#đồng-bộ-side-effect-với-onactivated-và-ondeactivated)
+  - [Khi nào nên dùng KeepAlive và khi nào nên tránh](#khi-nào-nên-dùng-keepalive-và-khi-nào-nên-tránh)
+- [Ví dụ hoàn chỉnh màn hình xử lý đơn hàng OrderWorkbench](#ví-dụ-hoàn-chỉnh-màn-hình-xử-lý-đơn-hàng-orderworkbench)
+- [Lỗi hay gặp và cách tránh](#lỗi-hay-gặp-và-cách-tránh)
+  - [Bọc component object trong ref gây cảnh báo reactivity](#bọc-component-object-trong-ref-gây-cảnh-báo-reactivity)
+  - [Truyền chuỗi tên component cục bộ vào is trong script setup](#truyền-chuỗi-tên-component-cục-bộ-vào-is-trong-script-setup)
+  - [Gọi defineAsyncComponent bên trong computed hoặc hàm xử lý sự kiện](#gọi-defineasynccomponent-bên-trong-computed-hoặc-hàm-xử-lý-sự-kiện)
+  - [Lệch tên hoặc thừa dấu cách trong include và exclude của KeepAlive](#lệch-tên-hoặc-thừa-dấu-cách-trong-include-và-exclude-của-keepalive)
+  - [Bật timer trong onMounted nhưng quên tạm dừng trong onDeactivated](#bật-timer-trong-onmounted-nhưng-quên-tạm-dừng-trong-ondeactivated)
+  - [Truyền trực tiếp dữ liệu chưa kiểm vào is hoặc dynamic import](#truyền-trực-tiếp-dữ-liệu-chưa-kiểm-vào-is-hoặc-dynamic-import)
+- [Bài tập ngắn](#bài-tập-ngắn)
+- [Nguồn chính thức](#nguồn-chính-thức)
+- [Bước tiếp theo](#bước-tiếp-theo)
+
+## Đổi component theo trạng thái với component is
+
+### Bản đồ ví dụ chính OrderWorkbench với ba tab
+
+Xuyên suốt bài này, bạn sẽ xây dựng dần màn hình `OrderWorkbench.vue` cùng năm tệp con nhỏ gọn. Mỗi tệp đảm nhận đúng một vai trò rõ ràng:
+
+- **`OrderWorkbench.vue`:** khung điều phối chính chứa thanh chuyển tab, bảng ánh xạ component an toàn, khai báo async component và bộ đệm `<KeepAlive>` có giới hạn.
+- **`OrderSummaryTab.vue`:** tab Tổng quan nhẹ và luôn mở đầu tiên, nên được `import` đồng bộ bình thường.
+- **`OrderNoteDraftTab.vue`:** tab Ghi chú xử lý có form đang gõ dở và đồng hồ nháp tự lưu; đây là ứng viên cần giữ trạng thái khi chuyển tab qua lại.
+- **`OrderAuditChartTab.vue`:** tab Biểu đồ đối soát chứa logic thống kê nặng, ít người bấm mở, nên tách riêng bằng `defineAsyncComponent()`.
+- **`AsyncTabLoading.vue` và `AsyncTabError.vue`:** hai component nhỏ hiển thị khi chunk (gói mã JS được bundler tách riêng) đang tải chậm hoặc tải thất bại.
+
+Nếu chỉ có hai nhánh hoàn toàn khác biệt về props và sự kiện, một cặp `v-if` / `v-else` thông thường là đủ rõ. Nhưng khi bạn có từ ba tab trở lên dùng chung khung hiển thị hoặc chọn component dựa trên dữ liệu trạng thái, thẻ đặc biệt **`<component :is="...">`** của Vue giúp template gọn hẳn và dễ mở rộng.
+
+### Gắn component object bằng bảng tra cứu trong script setup
+
+Thuộc tính `:is` nhận một trong hai thứ: **tên chuỗi** (tên thẻ HTML có sẵn như `'button'`, `'section'`, hoặc tên component đã đăng ký toàn cục bằng `app.component(...)`), hoặc **chính component object** đã `import`.
+
+Trong `<script setup>`, các component bạn `import` chỉ tồn tại dưới dạng biến cục bộ, không tự động đăng ký tên chuỗi cho `:is`. Vì vậy, bạn truyền thẳng **component object** vào `:is`. Cách mình khuyên dùng mặc định là lưu một **khóa chuỗi nguyên thủy** trong `ref()` (ví dụ `'summary'`) rồi tra ra component tương ứng từ một object tĩnh:
+
+<Tabs items={['Bảng tra cứu theo khóa (khuyên dùng)', 'Lưu trực tiếp bằng shallowRef']}>
+  <Tab value="Bảng tra cứu theo khóa (khuyên dùng)">
+```vue
+<!-- OrderWorkbench.vue (bước 1: đổi tab đồng bộ) -->
+<script setup>
+import { computed, ref } from 'vue'
+import OrderSummaryTab from './OrderSummaryTab.vue'
+import OrderNoteDraftTab from './OrderNoteDraftTab.vue'
+
+// Bảng tra cứu tĩnh: component object không nằm trong ref nên không bị bọc Proxy
+const TAB_COMPONENTS = {
+  summary: OrderSummaryTab,
+  note: OrderNoteDraftTab,
+}
+
+const activeTabKey = ref('summary')
+
+const activeComponent = computed(() => TAB_COMPONENTS[activeTabKey.value])
+</script>
+
+<template>
+  <div role="tablist" aria-label="Khu vực xử lý đơn hàng">
+    <button type="button" @click="activeTabKey = 'summary'">Tổng quan</button>
+    <button type="button" @click="activeTabKey = 'note'">Ghi chú xử lý</button>
+  </div>
+
+  <component :is="activeComponent" />
+</template>
+```
+  </Tab>
+  <Tab value="Lưu trực tiếp bằng shallowRef">
+```vue
+<script setup>
+import { shallowRef } from 'vue'
+import OrderSummaryTab from './OrderSummaryTab.vue'
+import OrderNoteDraftTab from './OrderNoteDraftTab.vue'
+
+// Dùng shallowRef (hoặc markRaw) để Vue không biến định nghĩa component thành reactive Proxy
+const currentTab = shallowRef(OrderSummaryTab)
+</script>
+
+<template>
+  <div>
+    <button type="button" @click="currentTab = OrderSummaryTab">Tổng quan</button>
+    <button type="button" @click="currentTab = OrderNoteDraftTab">Ghi chú xử lý</button>
+  </div>
+
+  <component :is="currentTab" />
+</template>
+```
+  </Tab>
+</Tabs>
+
+Tại sao bảng tra cứu theo khóa thường tiện hơn `shallowRef`? Thứ nhất, khóa `'summary'` hay `'note'` rất dễ gắn lên thanh tab để tô trạng thái đang chọn, lưu vào URL hoặc kiểm tra hợp lệ. Thứ hai, `TAB_COMPONENTS` là object JavaScript bình thường nên Vue không phải quét sâu định nghĩa component để biến nó thành reactive Proxy — tránh luôn cảnh báo hiệu năng khi lỡ tay đưa component vào `ref()`.
+
+Nếu bài toán của bạn thật sự cần giữ trực tiếp tham chiếu component trong state (ví dụ một ngăn xếp modal do hàm khác đẩy vào), hãy dùng **`shallowRef()`** hoặc bọc định nghĩa component bằng **`markRaw()`** để Vue chỉ theo dõi việc thay đổi tham chiếu ở lớp ngoài cùng.
+
+### Truyền props và lắng nghe emits trên component động
+
+`<component :is="...">` nhận props và lắng nghe sự kiện giống hệt một thẻ component bình thường. Khi tất cả các tab chia sẻ chung một tập đầu vào tối thiểu (như `orderId`), bạn gắn trực tiếp lên thẻ `<component>`. Khi một vài tab cần thêm prop riêng, bạn gom chúng vào một `computed` rồi trải xuống bằng `v-bind`:
+
+```vue
+<script setup>
+import { computed, ref } from 'vue'
+import OrderSummaryTab from './OrderSummaryTab.vue'
+import OrderNoteDraftTab from './OrderNoteDraftTab.vue'
+
+const TAB_COMPONENTS = {
+  summary: OrderSummaryTab,
+  note: OrderNoteDraftTab,
+}
+
+const props = defineProps({
+  order: { type: Object, required: true },
+})
+
+const activeTabKey = ref('summary')
+const savedNotesCount = ref(0)
+
+const activeComponent = computed(() => TAB_COMPONENTS[activeTabKey.value])
+
+// Chỉ truyền đúng phần dữ liệu mà tab hiện tại cần
+const activeTabProps = computed(() => {
+  if (activeTabKey.value === 'summary') {
+    return { order: props.order }
+  }
+  return { orderId: props.order.id }
+})
+
+function handleNoteSaved() {
+  savedNotesCount.value += 1
+}
+</script>
+
+<template>
+  <component
+    :is="activeComponent"
+    v-bind="activeTabProps"
+    @note-saved="handleNoteSaved"
+  />
+</template>
+```
+
+Cách tách `activeTabProps` như trên giữ cho hợp đồng giao diện giữa cha và từng tab gọn gàng, tránh việc prop thừa của tab này lọt sang làm thuộc tính DOM (fallthrough attributes) trên thẻ gốc của tab khác.
+
+### Ranh giới an toàn khi ánh xạ giá trị is từ nguồn bên ngoài
+
+Vì `:is` của Vue có thể render **bất kỳ tên thẻ HTML nào** hoặc **bất kỳ component toàn cục nào** khi nhận vào một chuỗi, bạn tuyệt đối không đưa trực tiếp tham số từ URL query, `localStorage` hay cấu hình JSON chưa kiểm chứng vào `:is`. Tương tự, cũng không ghép chuỗi đầu vào ngoài vào đường dẫn `import(...)` động.
+
+Hướng phòng thủ chuẩn rất đơn giản: duy trì một **allowlist** (danh sách trắng các khóa hợp lệ do chính mã nguồn của bạn sở hữu), kiểm tra bằng `Object.hasOwn()` và luôn có khóa mặc định an toàn nếu giá trị ngoài không khớp:
+
+```js
+const DEFAULT_TAB = 'summary'
+
+const TAB_COMPONENTS = Object.freeze({
+  summary: OrderSummaryTab,
+  note: OrderNoteDraftTab,
+  audit: OrderAuditChartTab,
+})
+
+function resolveTabKey(rawKey) {
+  // Chỉ chấp nhận khóa tồn tại trực tiếp trên bảng đăng ký, bỏ qua prototype key và giá trị lạ
+  if (typeof rawKey === 'string' && Object.hasOwn(TAB_COMPONENTS, rawKey)) {
+    return rawKey
+  }
+  return DEFAULT_TAB
+}
+```
+
+Nhờ hàm `resolveTabKey()`, dù prop `initialTab` hay tham số từ bên ngoài mang chuỗi lạ hoặc thuộc tính kế thừa như `toString`, `<component :is>` vẫn chỉ bao giờ nhận một trong ba component object đã khai báo sẵn. Để đọc sâu hơn về các quy tắc render an toàn khác trong Vue, xem thêm bài [Accessibility và an toàn render](../trien-khai-va-production/accessibility-va-an-toan-render.mdx).
+
+## Trì hoãn tải component nặng với defineAsyncComponent
+
+### Tách gói và tải theo nhu cầu bằng dynamic import
+
+Quay lại `OrderWorkbench.vue`: hầu hết thao tác hằng ngày của nhân viên chỉ diễn ra ở tab **Tổng quan** và **Ghi chú xử lý**. Tab **Biểu đồ đối soát** (`OrderAuditChartTab.vue`) ít được bấm hơn nhiều, nhưng nếu `import` tĩnh ngay đầu file, trình duyệt vẫn buộc phải tải và phân tích toàn bộ mã của nó trong gói JavaScript ban đầu.
+
+**`defineAsyncComponent()`** giúp bạn giải quyết nút thắt đó bằng **code splitting** (chia gói mã nguồn thành các chunk nhỏ để tải lười khi cần). Bạn truyền vào một hàm loader gọi cú pháp `import(...)` động của ES module; bundler như Vite tự động tách `OrderAuditChartTab.vue` ra một tệp JS riêng và trình duyệt chỉ tải tệp đó ở đúng thời điểm người dùng chuyển sang tab Đối soát:
+
+```js
+import { defineAsyncComponent } from 'vue'
+
+// Dạng tối giản: chỉ tải chunk khi component này thực sự được render
+const OrderAuditChartTab = defineAsyncComponent(() =>
+  import('./OrderAuditChartTab.vue'),
+)
+```
+
+Hàm `import()` trả về một `Promise` chứa ES module có `default` export, và `defineAsyncComponent()` của Vue 3 tự động mở `default` đó ra mà bạn không cần viết thêm `.then(m => m.default)`.
+
+Một quy tắc bắt buộc cần nhớ: **luôn khai báo `defineAsyncComponent(...)` ở cấp cao nhất của `<script setup>` (hoặc cấp module)**, sau đó đưa biến đó vào bảng `TAB_COMPONENTS`. Tuyệt đối không tạo mới `defineAsyncComponent(...)` bên trong `computed()` hay hàm render, vì mỗi lần reactive state đổi, Vue sẽ nhận thấy một kiểu component mới hoàn toàn rồi tháo và tải lại component từ đầu.
+
+### Cấu hình trạng thái chờ lỗi timeout và thử lại
+
+Dạng tối giản ở trên chạy tốt trên mạng nội bộ nhanh, nhưng ngoài thực tế người dùng có thể dùng mạng 4G chập chờn hoặc gặp đứt kết nối giữa chừng. Nếu không có trạng thái chờ và trạng thái lỗi, vùng tab sẽ trắng trơn mà người dùng không biết ứng dụng đang tải hay đã hỏng.
+
+`defineAsyncComponent()` chấp nhận một object cấu hình chi tiết để kiểm soát trọn vòng đời tải chunk:
+
+<TypeTable
+  type={{
+    loader: {
+      description: 'Hàm trả về Promise phân giải thành component (thường là () => import(...)).',
+      type: '() => Promise<Component>',
+      required: true,
+    },
+    loadingComponent: {
+      description: 'Component hiển thị tạm trong lúc chờ loader hoàn tất.',
+      type: 'Component',
+    },
+    delay: {
+      description: 'Thời gian chờ (ms) trước khi hiện loadingComponent để tránh nhấp nháy spinner khi mạng nhanh.',
+      type: 'number',
+      default: '200',
+    },
+    errorComponent: {
+      description: 'Component hiển thị khi tải thất bại hoặc vượt quá timeout. Nhận prop error từ Vue.',
+      type: 'Component',
+    },
+    timeout: {
+      description: 'Giới hạn thời gian tải (ms); quá mốc này Vue xem như lỗi và hiện errorComponent.',
+      type: 'number',
+      default: 'Infinity',
+    },
+    onError: {
+      description: 'Hàm xử lý khi loader lỗi; bắt buộc gọi retry() để thử lại hoặc fail() để báo lỗi.',
+      type: '(error, retry, fail, attempts) => void',
+    },
+    suspensible: {
+      description: 'Cho phép thành phần <Suspense> cha điều phối trạng thái chờ nếu có. Đặt false để tự quản lý độc lập.',
+      type: 'boolean',
+      default: 'true',
+    },
+  }}
+/>
+
+Áp dụng ngay vào `OrderAuditChartTab` trong `OrderWorkbench.vue`:
+
+```js
+import { defineAsyncComponent } from 'vue'
+import AsyncTabLoading from './AsyncTabLoading.vue'
+import AsyncTabError from './AsyncTabError.vue'
+
+const OrderAuditChartTab = defineAsyncComponent({
+  loader: () => import('./OrderAuditChartTab.vue'),
+  loadingComponent: AsyncTabLoading,
+  // Chờ 200ms rồi mới hiện khung loading để mạng nhanh không bị chớp giao diện
+  delay: 200,
+  errorComponent: AsyncTabError,
+  // Nếu quá 8 giây chưa tải xong thì chuyển sang trạng thái lỗi
+  timeout: 8000,
+  onError(error, retry, fail, attempts) {
+    // Chỉ thử lại tối đa 2 lần cho lỗi tải mạng tạm thời, không thử lại vô hạn
+    const isLoadError = error instanceof Error && /fetch|load|chunk/i.test(error.message)
+    if (isLoadError && attempts <= 2) {
+      retry()
+    } else {
+      fail()
+    }
+  },
+})
+```
+
+Sơ đồ luồng dưới đây mô phỏng hai kịch bản tiêu biểu khi người dùng bấm vào tab Đối soát: tải thành công qua mốc `delay` và trường hợp gặp lỗi mạng, thử lại qua `onError` rồi rơi về `AsyncTabError`. Bạn có thể chuyển kịch bản để xem từng bước chuyển giao:
+
+```d2 mode=flow layout=dagre title="Luồng tải OrderAuditChartTab với defineAsyncComponent"
+# @flow
+# scenarios:
+#   - id: load-success
+#     label: Tải thành công (mạng chậm hơn delay 200ms)
+#     steps:
+#       - edge: "(tab -> loader)[0]"
+#         description: Người dùng bấm tab Biểu đồ đối soát; Vue gọi loader() để tải chunk động.
+#       - edge: "(loader -> loading)[0]"
+#         description: Sau 200ms mà chunk chưa tải xong, Vue hiển thị AsyncTabLoading thay vì để vùng tab trống.
+#       - edge: "(loading -> chunk)[0]"
+#         description: Trình duyệt tải và phân tích xong module OrderAuditChartTab.vue.
+#       - edge: "(chunk -> ready)[0]"
+#         description: Vue thay trạng thái chờ bằng component thật OrderAuditChartTab.
+#   - id: load-retry-fail
+#     label: Lỗi tải hoặc quá timeout, thử lại qua onError
+#     steps:
+#       - edge: "(tab -> loader)[0]"
+#         description: Người dùng bấm tab Biểu đồ đối soát; loader() gửi yêu cầu tải chunk.
+#       - edge: "(loader -> onError)[0]"
+#         description: Tải thất bại hoặc vượt quá timeout 8000ms; Vue chuyển lỗi vào onError(error, retry, fail, attempts).
+#       - edge: "(onError -> loader)[0]"
+#         description: Còn lượt thử lại (attempts <= 2), onError gọi retry() để chạy lại loader().
+#       - edge: "(loader -> onError)[0]"
+#         description: Lần tải lại tiếp tục lỗi, luồng quay về onError với số attempts tăng lên.
+#       - edge: "(onError -> fallback)[0]"
+#         description: Hết lượt thử lại nên onError gọi fail(); Vue render AsyncTabError và truyền prop error.
+# @endflow
+direction: right
+
+tab: "Bấm tab Đối soát\n(activeTabKey = 'audit')"
+loader: "loader()\nimport('./OrderAuditChartTab.vue')"
+loading: "AsyncTabLoading\n(sau delay 200ms)"
+chunk: "Chunk đã tải xong"
+ready: "OrderAuditChartTab\n(Hiển thị biểu đồ)"
+onError: "onError()\n(retry hoặc fail)"
+fallback: "AsyncTabError\n(Nhận prop error)"
+
+tab -> loader: "Kích hoạt tải"
+loader -> loading: "Chưa xong sau 200ms"
+loading -> chunk: "Tải thành công"
+chunk -> ready: "Mount component"
+loader -> onError: "Lỗi mạng / timeout"
+onError -> loader: "retry()"
+onError -> fallback: "fail()"
+```
+
+Hai chi tiết rất dễ bỏ sót khi dùng `defineAsyncComponent`:
+
+1. **`onError` bắt buộc phải gọi `retry()` hoặc `fail()`.** Nếu bạn viết nhánh `if` mà quên gọi một trong hai hàm ở nhánh còn lại, component sẽ kẹt mãi ở trạng thái đang tải mà không bao giờ báo lỗi.
+2. **Vue chỉ truyền duy nhất prop `error` cho `errorComponent`**, không truyền các prop hay listener của component thật xuống đó. Vì vậy `AsyncTabError.vue` nên khai báo `defineProps({ error: { type: Error, default: null } })` để hiển thị thông báo dễ hiểu cho người dùng. Khi tải thất bại và rơi vào `AsyncTabError`, Vue không giữ vĩnh viễn lỗi đó — nếu người dùng chuyển sang tab khác rồi bấm quay lại tab Đối soát, `loader()` sẽ tự động được gọi lại để tải mới.
+
+### Ranh giới với Vue Router và Suspense
+
+Một hiểu nhầm phổ biến là mang `defineAsyncComponent()` đi bọc mọi component kể cả các trang route. Thực tế:
+
+- **Chia gói theo thành phần giao diện (modal, drawer, tab nặng, trình soạn thảo):** dùng **`defineAsyncComponent()`**.
+- **Chia gói theo màn hình / đường dẫn trong Vue Router:** truyền thẳng `() => import('./views/OrdersView.vue')` vào cấu hình `component` của route — **không bọc trong `defineAsyncComponent()`**, vì Vue Router tự quản lý vòng đời tải route và navigation guards. Xem chi tiết tại [Navigation guards và lazy routes](../routing-va-trang-thai/guards-va-lazy-routes.mdx).
+- **Quan hệ với `<Suspense>`:** mặc định `suspensible: true`, nghĩa là nếu bên ngoài có thẻ `<Suspense>` (tính năng vẫn đang ở trạng thái thử nghiệm trong Vue 3), `<Suspense>` sẽ đứng ra điều phối trạng thái loading thay cho `loadingComponent`. Nếu không có `<Suspense>` bao quanh — trường hợp phổ biến nhất hiện nay — `loadingComponent`, `delay`, `errorComponent` và `timeout` hoạt động ngay lập tức. Khi cần ép một async component tự quản lý trạng thái tải ngay cả bên trong `<Suspense>`, chỉ cần đặt `suspensible: false`.
+
+<Callout type="info" title="Ghi chú phiên bản Vue 3.5+ với SSR">
+  Từ Vue 3.5, `defineAsyncComponent()` bổ sung tùy chọn `hydrate` (như `hydrateOnVisible`, `hydrateOnIdle`, `hydrateOnInteraction`) cho ứng dụng Server-Side Rendering để trì hoãn bước gắn tương tác trên trình duyệt. Với ứng dụng SPA thuần trên trình duyệt trong bài này, bạn chưa cần đụng tới `hydrate`; khi làm SSR bạn sẽ gặp lại ở [SSR và SSG với Nuxt](../trien-khai-va-production/ssr-va-ssg-voi-nuxt.mdx).
+</Callout>
+
+## Giữ trạng thái với KeepAlive và những đánh đổi cần cân nhắc
+
+### Chuyện gì xảy ra khi chuyển tab có và không có KeepAlive
+
+Bây giờ hãy quay lại trải nghiệm gõ ghi chú trong `OrderWorkbench.vue`. Mặc định, khi `activeTabKey` đổi từ `'note'` sang `'summary'`, thẻ `<component :is>` sẽ **unmount** (tháo hoàn toàn) `OrderNoteDraftTab.vue` khỏi DOM và hủy luôn toàn bộ biến cục bộ trong `<script setup>`. Khi nhân viên bấm quay lại `'note'`, Vue khởi tạo một instance mới tinh — toàn bộ đoạn ghi chú chưa bấm lưu đã bốc hơi.
+
+Bạn có thể hình dung sự khác biệt giống việc đóng hẳn một tab trình duyệt so với chuyển sang tab khác mà vẫn giữ tab cũ mở nền: đóng hẳn tab sẽ trả lại RAM ngay nhưng làm mất sạch form đang điền; giữ mở nền giúp quay lại thấy nguyên vị trí cũ nhưng vẫn chiếm bộ nhớ. Phép so sánh này dừng ở một điểm quan trọng: component ẩn trong **`<KeepAlive>`** bị Vue **gỡ khỏi cây DOM đang hiển thị** và cất vào bộ nhớ đệm nội bộ, chứ không để nằm ẩn bằng CSS `display: none`.
+
+Sơ đồ dưới đây đối chiếu trực tiếp vòng đời của `OrderNoteDraftTab.vue` giữa hành vi mặc định và khi được bọc trong `<KeepAlive>`. Hãy chuyển qua lại hai tab để thấy các lifecycle hook thay đổi như thế nào:
+
+```d2 mode=tabs title="Vòng đời OrderNoteDraftTab khi chuyển tab: mặc định so với KeepAlive"
+direction: right
+
+workbench: "OrderWorkbench.vue\n(Đổi activeTabKey)"
+draft: "OrderNoteDraftTab.vue\n(Đang nhập ghi chú)"
+other: "OrderSummaryTab.vue\n(Tab Tổng quan)"
+lifecycle: "Trạng thái khi rời tab\nBị tháo (onUnmounted)\nMất dữ liệu chưa lưu"
+
+workbench -> draft: "1. Mở tab Ghi chú (onMounted)"
+workbench -> other: "2. Chuyển sang Tổng quan"
+draft -> lifecycle: "3. Gỡ khỏi DOM và hủy state"
+lifecycle -> draft: "4. Quay lại: tạo instance mới" {style.stroke-dash: 4}
+
+scenarios: {
+  "Có KeepAlive (giữ trong bộ nhớ đệm)": {
+    lifecycle: "Bộ đệm KeepAlive (LRU)\nẨn khỏi DOM (onDeactivated)\nGiữ nguyên dữ liệu đang nhập"
+    (draft -> lifecycle)[0]: "3. Cất vào cache (onDeactivated)"
+    (lifecycle -> draft)[0]: "4. Quay lại: khôi phục (onActivated)"
+  }
+}
+```
+
+### Chọn lọc component cần giữ bằng include exclude và max
+
+Nếu bọc trần `<KeepAlive><component :is="activeComponent" /></KeepAlive>` mà không đặt điều kiện, Vue sẽ giữ **mọi** tab từng mở vào bộ nhớ — kể cả `OrderAuditChartTab` nặng nề vốn chỉ nên giải phóng ngay sau khi đóng.
+
+Thay vào đó, bạn gần như luôn nên giới hạn phạm vi bộ đệm bằng ba prop của `<KeepAlive>`:
+
+- **`include`:** chỉ cache các component có `name` khớp danh sách.
+- **`exclude`:** loại trừ các component không muốn cache.
+- **`max`:** giới hạn số lượng instance tối đa được giữ cùng lúc. Khi vượt ngưỡng, `<KeepAlive>` hoạt động như một **LRU cache** (*Least Recently Used* — tự động hủy instance lâu chưa được truy cập nhất bằng `onUnmounted` trước khi cất instance mới vào).
+
+```vue
+<template>
+  <!-- Chỉ giữ riêng OrderNoteDraftTab, giới hạn tối đa 3 instance trong cache -->
+  <KeepAlive :include="['OrderNoteDraftTab']" :max="3">
+    <component :is="activeComponent" v-bind="activeTabProps" @note-saved="handleNoteSaved" />
+  </KeepAlive>
+</template>
+```
+
+Có hai quy tắc then chốt để `include` và `exclude` không âm thầm trượt:
+
+1. **Khớp dựa trên tùy chọn `name` của component.** Từ Vue 3.2.34+, `<script setup>` tự suy ra `name` theo tên file (ví dụ `OrderNoteDraftTab.vue` thành `'OrderNoteDraftTab'`). Dù vậy, từ **Vue 3.3+** bạn nên khai báo tường minh bằng compiler macro **`defineOptions({ name: 'OrderNoteDraftTab' })`** ngay trong `<script setup>` để tránh vỡ cache nếu sau này đổi tên file hoặc cấu trúc thư mục.
+2. **Với `defineAsyncComponent`, `include`/`exclude` so khớp tên của component thật bên trong** (sau khi tải xong), không phải tên biến wrapper ở component cha. Và nếu dùng dạng chuỗi ngăn cách bằng dấu phẩy (`include="TabA,TabB"`), tuyệt đối không chèn dấu cách sau dấu phẩy — tốt nhất là truyền **mảng chuỗi** `:include="['OrderNoteDraftTab']"` cho rõ ràng và tránh lỗi gõ.
+
+<Callout type="warn" title="KeepAlive chỉ quản lý một component con trực tiếp tại một thời điểm">
+  Bên trong `<KeepAlive>`, hãy đặt duy nhất một `<component :is="...">` hoặc một nhánh `v-if` / `v-else-if` / `v-else` loại trừ lẫn nhau. Không đặt nhiều component hiển thị song song cùng lúc bên trong cùng một thẻ `<KeepAlive>`.
+</Callout>
+
+### Đồng bộ side effect với onActivated và onDeactivated
+
+Vì component được `<KeepAlive>` giữ lại sẽ **không chạy lại `onMounted`** khi quay về và **không chạy `onUnmounted`** khi chuyển đi, các tác vụ nền (như đồng hồ đếm thời gian, polling làm mới nhẹ, hay lắng nghe phím tắt trên `window`) cần một cặp hook chuyên dụng:
+
+- **`onActivated()`:** chạy **ngay sau lần mount đầu tiên** và **mỗi lần** component được lấy từ bộ đệm `<KeepAlive>` gắn trở lại DOM.
+- **`onDeactivated()`:** chạy **mỗi lần** component bị gỡ khỏi DOM để cất vào bộ đệm và **cả lúc** component bị hủy hẳn (unmount).
+
+Điểm cộng rất tiện là cả hai hook này không chỉ hoạt động ở component con trực tiếp của `<KeepAlive>`, mà còn tự động chạy cho **mọi component cháu nằm bên trong cây đang được cache**.
+
+Trong `OrderNoteDraftTab.vue`, giả sử bạn có một đồng hồ nhỏ ghi nhận thời gian chỉnh sửa bản nháp đang mở. Nếu bật `setInterval` trong `onMounted` và chỉ tắt ở `onUnmounted`, đồng hồ sẽ tiếp tục chạy âm thầm dù nhân viên đã chuyển sang tab Tổng quan từ lâu. Chuyển sang `onActivated` và `onDeactivated` sẽ xử lý sạch triệt để:
+
+```js
+import { onActivated, onDeactivated, ref } from 'vue'
+
+const activeSeconds = ref(0)
+let timerId = null
+
+onActivated(() => {
+  // Chạy ở lần mở đầu tiên và mỗi lần quay lại tab này
+  timerId = window.setInterval(() => {
+    activeSeconds.value += 1
+  }, 1000)
+})
+
+onDeactivated(() => {
+  // Tạm dừng ngay khi chuyển sang tab khác, và cũng tự dọn nếu component bị unmount hẳn
+  if (timerId !== null) {
+    window.clearInterval(timerId)
+    timerId = null
+  }
+})
+```
+
+### Khi nào nên dùng KeepAlive và khi nào nên tránh
+
+`<KeepAlive>` rất hấp dẫn vì chỉ cần bọc thêm một thẻ là giữ được mọi trạng thái, nhưng lạm dụng nó sẽ sớm đem lại rò rỉ bộ nhớ và dữ liệu cũ hiển thị sai lệch. Bảng dưới đây tóm tắt quyết định thực tế cho từng tình huống:
+
+| Tình huống | Nên chọn gì? | Lý do ngắn gọn |
+| --- | --- | --- |
+| Tab chứa form nhiều trường đang nhập dở, người dùng chuyển qua lại liên tục | Dùng `<KeepAlive>` kèm `:include` và `:max` | Giữ trọn trạng thái cục bộ và trải nghiệm gõ không gián đoạn mà vẫn kiểm soát RAM. |
+| Tab biểu đồ, canvas, bảng hàng nghìn dòng ít khi quay lại ngay | Loại khỏi `<KeepAlive>` (và tải bằng `defineAsyncComponent`) | Giữ cả cây DOM và đối tượng đồ họa trong RAM gây phình bộ nhớ không cần thiết. |
+| Chỉ cần giữ 1–2 giá trị nhỏ (như từ khóa lọc hoặc một ô ghi chú ngắn) | Nâng state lên cha hoặc lưu vào Pinia, không dùng `<KeepAlive>` | Đơn giản hơn, không phải quản lý `onActivated`/`onDeactivated`, component tự dọn sạch khi unmount. |
+| Tab luôn phải hiển thị dữ liệu mới nhất từ server mỗi lần mở | Không cache, hoặc phải tự gọi nạp lại dữ liệu trong `onActivated` | Cache mặc định giữ nguyên dữ liệu cũ, dễ làm người dùng thao tác trên số liệu lỗi thời. |
+
+Nói ngắn gọn: **mặc định mình không bọc `<KeepAlive>` cho toàn bộ tab**. Hãy để Vue unmount và mount bình thường trừ khi bạn có lý do rõ ràng về trải nghiệm người dùng; khi dùng, luôn khai báo rõ `:include` và `:max`, rồi kiểm tra kỹ mọi timer hoặc listener bằng `onActivated` / `onDeactivated`.
+
+## Ví dụ hoàn chỉnh màn hình xử lý đơn hàng OrderWorkbench
+
+Dưới đây là trọn bộ 6 tệp của ví dụ `OrderWorkbench` dùng Vue 3 (`<script setup>`). Bạn có thể đặt chúng chung một thư mục (ví dụ `src/components/order-workbench/`) trong dự án Vite + Vue 3 và truyền một object `order` mẫu vào `<OrderWorkbench :order="demoOrder" />` để tự kiểm chứng toàn bộ hành vi: chuyển tab qua allowlist, giữ nháp bằng `<KeepAlive>`, tạm dừng timer với `onDeactivated` và tải chậm tab biểu đồ bằng `defineAsyncComponent`.
+
+```vue
+<!-- OrderWorkbench.vue -->
+<script setup>
+import { computed, defineAsyncComponent, ref } from 'vue'
+import OrderSummaryTab from './OrderSummaryTab.vue'
+import OrderNoteDraftTab from './OrderNoteDraftTab.vue'
+import AsyncTabLoading from './AsyncTabLoading.vue'
+import AsyncTabError from './AsyncTabError.vue'
+
+// Khai báo async component ở cấp cao nhất, không đặt trong computed hay hàm click
+const OrderAuditChartTab = defineAsyncComponent({
+  loader: () => import('./OrderAuditChartTab.vue'),
+  loadingComponent: AsyncTabLoading,
+  delay: 200,
+  errorComponent: AsyncTabError,
+  timeout: 8000,
+  onError(error, retry, fail, attempts) {
+    const isNetworkIssue = error instanceof Error && /fetch|load|chunk/i.test(error.message)
+    if (isNetworkIssue && attempts <= 2) {
+      retry()
+    } else {
+      fail()
+    }
+  },
+})
+
+const DEFAULT_TAB = 'summary'
+
+const TAB_ITEMS = [
+  { key: 'summary', label: 'Tổng quan' },
+  { key: 'note', label: 'Ghi chú xử lý' },
+  { key: 'audit', label: 'Biểu đồ đối soát' },
+]
+
+// Allowlist cố định: chỉ ánh xạ tới ba component đã được kiểm soát
+const TAB_COMPONENTS = Object.freeze({
+  summary: OrderSummaryTab,
+  note: OrderNoteDraftTab,
+  audit: OrderAuditChartTab,
+})
+
+function resolveTabKey(rawKey) {
+  if (typeof rawKey === 'string' && Object.hasOwn(TAB_COMPONENTS, rawKey)) {
+    return rawKey
+  }
+  return DEFAULT_TAB
+}
+
+const props = defineProps({
+  order: {
+    type: Object,
+    required: true,
+  },
+  initialTab: {
+    type: String,
+    default: DEFAULT_TAB,
+  },
+})
+
+const activeTabKey = ref(resolveTabKey(props.initialTab))
+const savedNotes = ref([])
+
+const activeComponent = computed(() => TAB_COMPONENTS[activeTabKey.value])
+
+const activeTabProps = computed(() => {
+  if (activeTabKey.value === 'summary') {
+    return { order: props.order, savedNotesCount: savedNotes.value.length }
+  }
+  if (activeTabKey.value === 'note') {
+    return { orderId: props.order.id }
+  }
+  return { orderId: props.order.id, timeline: props.order.timeline ?? [] }
+})
+
+function selectTab(nextKey) {
+  activeTabKey.value = resolveTabKey(nextKey)
+}
+
+function handleNoteSaved(payload) {
+  savedNotes.value.unshift(payload)
+}
+</script>
+
+<template>
+  <section class="order-workbench">
+    <header class="workbench-header">
+      <h2>Đơn hàng #{{ order.id }}</h2>
+      <nav role="tablist" aria-label="Các tab xử lý đơn hàng">
+        <button
+          v-for="tab in TAB_ITEMS"
+          :key="tab.key"
+          type="button"
+          role="tab"
+          :aria-selected="activeTabKey === tab.key"
+          @click="selectTab(tab.key)"
+        >
+          {{ tab.label }}
+        </button>
+      </nav>
+    </header>
+
+    <div role="tabpanel">
+      <!-- Chỉ giữ lại OrderNoteDraftTab trong bộ nhớ đệm, không cache tab biểu đồ nặng -->
+      <KeepAlive :include="['OrderNoteDraftTab']" :max="2">
+        <component
+          :is="activeComponent"
+          v-bind="activeTabProps"
+          @note-saved="handleNoteSaved"
+        />
+      </KeepAlive>
+    </div>
+  </section>
+</template>
+```
+
+Tiếp theo là ba component tab và hai component phụ trợ cho trạng thái tải bất đồng bộ:
+
+```vue
+<!-- OrderSummaryTab.vue -->
+<script setup>
+defineOptions({ name: 'OrderSummaryTab' })
+
+defineProps({
+  order: { type: Object, required: true },
+  savedNotesCount: { type: Number, default: 0 },
+})
+</script>
+
+<template>
+  <article>
+    <h3>Thông tin tóm tắt</h3>
+    <p>Khách hàng: {{ order.customerName }}</p>
+    <p>Mã vận đơn: {{ order.trackingCode }}</p>
+    <p>Ghi chú đã lưu trong phiên: {{ savedNotesCount }}</p>
+  </article>
+</template>
+```
+
+```vue
+<!-- OrderNoteDraftTab.vue -->
+<script setup>
+import { onActivated, onDeactivated, ref } from 'vue'
+
+// Khai báo name tường minh để khớp chắc chắn với KeepAlive :include
+defineOptions({ name: 'OrderNoteDraftTab' })
+
+const props = defineProps({
+  orderId: { type: String, required: true },
+})
+
+const emit = defineEmits(['note-saved'])
+
+const draftText = ref('')
+const priority = ref('normal')
+const activeSeconds = ref(0)
+let timerId = null
+
+onActivated(() => {
+  timerId = window.setInterval(() => {
+    activeSeconds.value += 1
+  }, 1000)
+})
+
+onDeactivated(() => {
+  if (timerId !== null) {
+    window.clearInterval(timerId)
+    timerId = null
+  }
+})
+
+function submitNote() {
+  const cleaned = draftText.value.trim()
+  if (!cleaned) return
+
+  emit('note-saved', {
+    orderId: props.orderId,
+    content: cleaned,
+    priority: priority.value,
+    savedAt: new Date().toLocaleTimeString('vi-VN'),
+  })
+
+  draftText.value = ''
+  priority.value = 'normal'
+}
+</script>
+
+<template>
+  <form @submit.prevent="submitNote">
+    <h3>Ghi chú xử lý đơn #{{ orderId }}</h3>
+    <p>Thời gian mở tab hiện tại: {{ activeSeconds }} giây</p>
+
+    <label>
+      Mức ưu tiên
+      <select v-model="priority">
+        <option value="normal">Bình thường</option>
+        <option value="high">Cần xử lý gấp</option>
+      </select>
+    </label>
+
+    <label>
+      Nội dung nháp
+      <textarea
+        v-model="draftText"
+        rows="4"
+        placeholder="Nhập ghi chú, thử chuyển sang tab Tổng quan rồi quay lại..."
+      />
+    </label>
+
+    <button type="submit">Lưu ghi chú</button>
+  </form>
+</template>
+```
+
+```vue
+<!-- OrderAuditChartTab.vue (được tách chunk riêng bởi defineAsyncComponent) -->
+<script setup>
+defineOptions({ name: 'OrderAuditChartTab' })
+
+defineProps({
+  orderId: { type: String, required: true },
+  timeline: { type: Array, default: () => [] },
+})
+</script>
+
+<template>
+  <section>
+    <h3>Biểu đồ và lịch sử đối soát #{{ orderId }}</h3>
+    <p v-if="timeline.length === 0">Chưa có mốc đối soát nào cho đơn này.</p>
+    <ul v-else>
+      <li v-for="entry in timeline" :key="entry.id">
+        {{ entry.step }} — {{ entry.durationMin }} phút
+      </li>
+    </ul>
+  </section>
+</template>
+```
+
+```vue
+<!-- AsyncTabLoading.vue -->
+<template>
+  <div role="status" aria-live="polite">
+    Đang tải mô-đun biểu đồ đối soát...
+  </div>
+</template>
+```
+
+```vue
+<!-- AsyncTabError.vue -->
+<script setup>
+defineProps({
+  error: { type: Error, default: null },
+})
+</script>
+
+<template>
+  <div role="alert">
+    <p>Không thể tải tab Biểu đồ đối soát lúc này.</p>
+    <p v-if="error">Chi tiết: {{ error.message }}</p>
+    <p>Hãy kiểm tra kết nối mạng rồi chuyển sang tab khác và mở lại.</p>
+  </div>
+</template>
+```
+
+Để tự kiểm chứng hành vi trên trình duyệt: mở DevTools thẻ **Network** trước khi bấm vào tab **Biểu đồ đối soát**, bạn sẽ thấy tệp JS của `OrderAuditChartTab` chỉ được tải đúng lúc bạn bấm lần đầu. Tiếp theo, gõ thử vài dòng vào tab **Ghi chú xử lý**, chờ đồng hồ chạy lên 5 giây, chuyển sang **Tổng quan** đợi thêm 5 giây rồi quay lại **Ghi chú xử lý** — nội dung nháp vẫn nguyên vẹn và đồng hồ tiếp tục đếm từ giây thứ 5 thay vì nhảy vọt lên 10.
+
+## Lỗi hay gặp và cách tránh
+
+### Bọc component object trong ref gây cảnh báo reactivity
+
+Đưa thẳng component đã `import` vào `ref()` khiến Vue đệ quy biến toàn bộ định nghĩa component thành reactive Proxy không cần thiết và in cảnh báo ở môi trường dev:
+
+```js
+// ❌ Tránh: Vue phải bọc toàn bộ component definition bằng Proxy
+const activeTab = ref(OrderSummaryTab)
+
+// ✅ Nên làm: lưu khóa chuỗi và tra cứu, hoặc dùng shallowRef
+const activeTabKey = ref('summary')
+const activeTabRef = shallowRef(OrderSummaryTab)
+```
+
+### Truyền chuỗi tên component cục bộ vào is trong script setup
+
+Khác với Options API có mục `components: { ... }`, component `import` trong `<script setup>` không tự đăng ký tên chuỗi cho `:is`:
+
+```vue
+<script setup>
+import OrderSummaryTab from './OrderSummaryTab.vue'
+const tabName = ref('OrderSummaryTab')
+</script>
+
+<template>
+  <!-- ❌ Sai: Vue sẽ render thẻ HTML lạ <ordersummarytab> thay vì component -->
+  <component :is="tabName" />
+</template>
+```
+
+Hãy ánh xạ khóa chuỗi sang biến component thật qua object tra cứu (`TAB_COMPONENTS[tabName]`), hoặc gán trực tiếp component object bằng `shallowRef`.
+
+### Gọi defineAsyncComponent bên trong computed hoặc hàm xử lý sự kiện
+
+Tạo async component bên trong `computed()` khiến mỗi lần phụ thuộc reactive đổi, Vue nhận được một component object mới khác tham chiếu cũ, từ đó tháo component đang hiển thị và chạy lại vòng đời mount:
+
+```js
+// ❌ Tránh: tạo định nghĩa mới mỗi lần reactive state cập nhật
+const activeComponent = computed(() =>
+  defineAsyncComponent(() => import('./OrderAuditChartTab.vue')),
+)
+
+// ✅ Nên làm: khai báo một lần ở cấp cao nhất của <script setup>
+const OrderAuditChartTab = defineAsyncComponent(() =>
+  import('./OrderAuditChartTab.vue'),
+)
+```
+
+### Lệch tên hoặc thừa dấu cách trong include và exclude của KeepAlive
+
+Khi dùng chuỗi ngăn cách bằng dấu phẩy, Vue tách theo ký tự `,` mà không tự cắt khoảng trắng hai đầu. Do đó `include="OrderSummaryTab, OrderNoteDraftTab"` sẽ tìm tên `' OrderNoteDraftTab'` (có dấu cách ở đầu) và không khớp với `'OrderNoteDraftTab'`:
+
+```vue
+<!-- ❌ Tránh: dấu cách sau dấu phẩy khiến tab thứ hai không được cache -->
+<KeepAlive include="OrderSummaryTab, OrderNoteDraftTab">
+  <component :is="activeComponent" />
+</KeepAlive>
+
+<!-- ✅ Nên làm: truyền mảng tên chính xác kèm defineOptions({ name }) trong file con -->
+<KeepAlive :include="['OrderSummaryTab', 'OrderNoteDraftTab']" :max="4">
+  <component :is="activeComponent" />
+</KeepAlive>
+```
+
+### Bật timer trong onMounted nhưng quên tạm dừng trong onDeactivated
+
+Một component nằm trong `<KeepAlive>` không chạy `onUnmounted` lúc bị ẩn sang tab khác. Nếu bạn mở `setInterval`, `ResizeObserver` hoặc polling trong `onMounted` mà chỉ dọn trong `onUnmounted`, tác vụ đó tiếp tục chạy nền vô ích mỗi khi tab bị cất vào cache. Luôn đưa các tác vụ chỉ nên hoạt động khi tab đang hiển thị sang cặp `onActivated` và `onDeactivated`.
+
+### Truyền trực tiếp dữ liệu chưa kiểm vào is hoặc dynamic import
+
+Đọc thẳng chuỗi từ `route.query.tab` hay `localStorage` rồi gắn `:is="route.query.tab"` cho phép nguồn bên ngoài quyết định tên thẻ HTML hoặc component toàn cục nào được render. Luôn đi qua một hàm kiểm tra allowlist dùng `Object.hasOwn()` và rơi về tab mặc định an toàn như hàm `resolveTabKey()` ở phần đầu bài.
+
+## Bài tập ngắn
+
+Hãy tự xây dựng một cụm component nhỏ tên **`DocumentToolsPanel.vue`** mô phỏng thanh công cụ biên tập tài liệu gồm 3 tab:
+
+1. **`preview` (`DocPreviewTab.vue`):** tab xem nhanh nhẹ, `import` đồng bộ, luôn là tab mặc định.
+2. **`outline` (`DocOutlineTab.vue`):** tab ghi chú mục lục có một ô lọc từ khóa (`filterText`) và bộ đếm số lần tab này được kích hoạt (`activatedCount` tăng trong `onActivated`). Tab này phải được giữ trạng thái bằng `<KeepAlive>` (kèm `defineOptions({ name: 'DocOutlineTab' })` và `:max="2"`).
+3. **`export` (`DocExportTab.vue`):** tab xuất bản nặng, tải bằng `defineAsyncComponent()` với `loadingComponent`, `errorComponent`, `delay: 200`, `timeout: 5000`, `onError` thử lại tối đa 1 lần, và **không** được giữ trong `<KeepAlive>`.
+4. `DocumentToolsPanel.vue` nhận prop `initialTab` từ ngoài; nếu giá trị không nằm trong danh sách hợp lệ (`preview`, `outline`, `export`), luôn rơi về `'preview'`.
+
+<Accordions type="single">
+  <Accordion title="Gợi ý đáp án tham khảo">
+
+```vue
+<!-- DocumentToolsPanel.vue -->
+<script setup>
+import { computed, defineAsyncComponent, ref } from 'vue'
+import DocPreviewTab from './DocPreviewTab.vue'
+import DocOutlineTab from './DocOutlineTab.vue'
+import AsyncTabLoading from './AsyncTabLoading.vue'
+import AsyncTabError from './AsyncTabError.vue'
+
+const DocExportTab = defineAsyncComponent({
+  loader: () => import('./DocExportTab.vue'),
+  loadingComponent: AsyncTabLoading,
+  delay: 200,
+  errorComponent: AsyncTabError,
+  timeout: 5000,
+  onError(_error, retry, fail, attempts) {
+    if (attempts <= 1) {
+      retry()
+    } else {
+      fail()
+    }
+  },
+})
+
+const DEFAULT_TAB = 'preview'
+
+const TOOL_TABS = Object.freeze({
+  preview: DocPreviewTab,
+  outline: DocOutlineTab,
+  export: DocExportTab,
+})
+
+function normalizeTab(rawKey) {
+  if (typeof rawKey === 'string' && Object.hasOwn(TOOL_TABS, rawKey)) {
+    return rawKey
+  }
+  return DEFAULT_TAB
+}
+
+const props = defineProps({
+  initialTab: { type: String, default: DEFAULT_TAB },
+})
+
+const activeKey = ref(normalizeTab(props.initialTab))
+const activeComponent = computed(() => TOOL_TABS[activeKey.value])
+</script>
+
+<template>
+  <section>
+    <div role="tablist">
+      <button type="button" @click="activeKey = 'preview'">Xem trước</button>
+      <button type="button" @click="activeKey = 'outline'">Mục lục</button>
+      <button type="button" @click="activeKey = 'export'">Xuất tài liệu</button>
+    </div>
+
+    <KeepAlive :include="['DocOutlineTab']" :max="2">
+      <component :is="activeComponent" />
+    </KeepAlive>
+  </section>
+</template>
+```
+
+```vue
+<!-- DocOutlineTab.vue -->
+<script setup>
+import { onActivated, onDeactivated, ref } from 'vue'
+
+defineOptions({ name: 'DocOutlineTab' })
+
+const filterText = ref('')
+const activatedCount = ref(0)
+const isVisible = ref(false)
+
+onActivated(() => {
+  activatedCount.value += 1
+  isVisible.value = true
+})
+
+onDeactivated(() => {
+  isVisible.value = false
+})
+</script>
+
+<template>
+  <div>
+    <p>Số lần kích hoạt tab: {{ activatedCount }} (đang hiển thị: {{ isVisible }})</p>
+    <input v-model="filterText" type="search" placeholder="Lọc tiêu đề mục lục..." />
+  </div>
+</template>
+```
+
+Điểm cần kiểm tra khi tự chạy thử: mở tab Mục lục sẽ thấy `activatedCount` là `1`, gõ từ khóa lọc, chuyển sang Xem trước rồi quay lại Mục lục thì từ khóa vẫn còn nguyên và `activatedCount` tăng lên `2`. Riêng tab Xuất tài liệu chỉ tải chunk khi bấm mở lần đầu và bị tháo sạch mỗi khi chuyển sang tab khác.
+
+  </Accordion>
+</Accordions>
+
+## Nguồn chính thức
+
+Toàn bộ cú pháp `<component :is>`, `defineAsyncComponent()`, `<KeepAlive>`, `onActivated()` / `onDeactivated()` và `defineOptions()` trong bài được đối chiếu với tài liệu chính thức của Vue 3:
+
+- [Dynamic Components (`<component :is>`) — Vue.js Guide](https://vuejs.org/guide/essentials/component-basics.html#dynamic-components): cách chuyển đổi component theo trạng thái và truyền component object trong `<script setup>`.
+- [Async Components (`defineAsyncComponent`) — Vue.js Guide](https://vuejs.org/guide/components/async.html): tải component lười với dynamic `import()`, trạng thái chờ/lỗi (`delay`, `timeout`, `loadingComponent`, `errorComponent`), `onError` và tùy chọn lazy hydration (Vue 3.5+).
+- [KeepAlive — Vue.js Guide](https://vuejs.org/guide/built-ins/keep-alive.html): giữ trạng thái component động, lọc cache bằng `include`/`exclude`, giới hạn LRU với `max` và vòng đời `onActivated`/`onDeactivated`.
+- [General API (`defineAsyncComponent`) — Vue.js API](https://vuejs.org/api/general.html#defineasynccomponent): đặc tả đầy đủ các tham số cấu hình và chữ ký hàm `onError(error, retry, fail, attempts)`.
+- [Built-in Components (`<KeepAlive>`) — Vue.js API](https://vuejs.org/api/built-in-components.html#keepalive): đặc tả prop `include`, `exclude`, `max` và hành vi so khớp tên component.
+- [Composition API: Lifecycle Hooks (`onActivated` / `onDeactivated`) — Vue.js API](https://vuejs.org/api/composition-api-lifecycle.html#onactivated): thời điểm kích hoạt cho component gốc lẫn cây con bên trong `<KeepAlive>`.
+- [SFC `<script setup>` (`defineOptions`) — Vue.js API](https://vuejs.org/api/sfc-script-setup.html#defineoptions): khai báo `name` tường minh trong `<script setup>` từ Vue 3.3+.
+
+## Bước tiếp theo
+
+Sau khi đã nắm cách hoán đổi component linh hoạt, tải lười theo nhu cầu và kiểm soát bộ nhớ với `<KeepAlive>`, bạn có thể đi tiếp sang chia gói ở cấp route hoặc đo đạc hiệu năng tổng thể:
+
+<Cards>
+  <Card
+    title="Provide và inject"
+    href="/docs/thiet-ke-component/provide-va-inject"
+    description="Chia sẻ dependency qua cây component mà không cần truyền props qua từng tầng trung gian."
+  />
+  <Card
+    title="Lifecycle và template refs"
+    href="/docs/reactivity-va-composition-api/lifecycle-va-template-refs"
+    description="Ôn lại vòng đời mount, update, unmount và cách dọn tài nguyên DOM an toàn."
+  />
+  <Card
+    title="Navigation guards và lazy routes"
+    href="/docs/routing-va-trang-thai/guards-va-lazy-routes"
+    description="Kiểm soát điều hướng và chia gói mã theo màn hình trực tiếp trong Vue Router."
+  />
+  <Card
+    title="Hiệu năng Vue"
+    href="/docs/trien-khai-va-production/hieu-nang"
+    description="Đo trước khi tối ưu, theo dõi kích thước bundle và giảm công việc render ở danh sách lớn."
+  />
+</Cards>

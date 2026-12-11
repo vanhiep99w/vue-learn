@@ -3,8 +3,1113 @@ title: "Build và hosting SPA"
 description: "Tạo bundle với Vite, phân biệt cấu hình build-time và thiết lập fallback cho route phía client."
 ---
 
-Tạo bundle với Vite, phân biệt cấu hình build-time và thiết lập fallback cho route phía client.
+import { Accordion, Accordions } from 'fumadocs-ui/components/accordion';
+import { File, Files, Folder } from 'fumadocs-ui/components/files';
+import { Step, Steps } from 'fumadocs-ui/components/steps';
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
+import { TypeTable } from 'fumadocs-ui/components/type-table';
+
+Ứng dụng Vue 3 chạy êm ru trên `npm run dev`, nhưng vừa đóng gói đưa lên máy chủ tĩnh là hàng loạt lỗi lạ xuất hiện. Người dùng mở thẳng `/releases/v2-4-0` hoặc bấm **F5** trên trang chi tiết thì gặp lỗi **404** từ máy chủ. Bạn đổi biến môi trường trên máy chủ rồi tải lại trang, nhưng giao diện vẫn gọi đúng địa chỉ API cũ. Nếu dự án phải đặt dưới đường dẫn con như `/portal/`, cả trang trắng tinh vì trình duyệt tìm file JS và CSS sai thư mục gốc.
+
+Nguyên nhân không nằm ở code Vue sai, mà ở khoảng cách giữa **dev server của Vite** (vừa biên dịch trực tiếp từng module vừa tự điều hướng mọi URL về `index.html`) với **bản build production** (một tập tệp tĩnh nằm trong `dist/` được máy chủ web phục vụ nguyên trạng). Bài này dẫn bạn đi qua một ví dụ duy nhất là **ReleaseBoard** — cổng theo dõi đợt phát hành viết bằng Vue 3 (`<script setup>`), Vite và Vue Router 4 — để làm chủ ba khâu cốt lõi: tạo bundle với Vite, tách bạch cấu hình build-time với runtime theo hướng phòng thủ, và thiết lập cùng cách xác minh history fallback ngay trên máy cục bộ.
 
 <Callout type="info">
-  Đây là bài khung. Nội dung, ví dụ và bài thực hành sẽ được bổ sung ở lượt biên soạn chi tiết.
+  Bài này giả định bạn đã tạo được dự án Vue 3 bằng Vite ([Nền tảng và bắt đầu](../nen-tang-va-bat-dau.mdx)) và nắm cách khai báo route, `createWebHistory()` cùng lazy routes ([Điều hướng với Vue Router](../routing-va-trang-thai/vue-router.mdx), [Navigation guards và lazy routes](../routing-va-trang-thai/guards-va-lazy-routes.mdx)). Phần so sánh CSR với SSR/SSG nằm ở [SSR và SSG với Nuxt](./ssr-va-ssg-voi-nuxt.mdx), đo đạc tối ưu kích thước bundle nằm ở [Hiệu năng Vue](./hieu-nang.mdx), còn phân biệt 404 routing với lỗi hydration nằm ở [Lỗi routing và hydration](../go-loi/loi-routing-va-hydration.mdx).
+
+  **Lưu ý môi trường thực hành:** Hãy thực hành trên một thư mục dự án Vue 3 riêng bên ngoài repository tài liệu `vue-learn` này. Toàn bộ bước kiểm chứng trong bài chạy cục bộ, không triển khai thật lên máy chủ bên ngoài.
 </Callout>
+
+## Mục lục
+
+- [Ví dụ xuyên suốt và kiến trúc ứng dụng ReleaseBoard](#ví-dụ-xuyên-suốt-và-kiến-trúc-ứng-dụng-releaseboard)
+  - [Cấu trúc thư mục dự án thực hành](#cấu-trúc-thư-mục-dự-án-thực-hành)
+  - [Mã nguồn tối thiểu của ứng dụng ReleaseBoard](#mã-nguồn-tối-thiểu-của-ứng-dụng-releaseboard)
+- [Tạo bundle production với Vite](#tạo-bundle-production-với-vite)
+  - [Chuyện gì xảy ra khi chạy vite build](#chuyện-gì-xảy-ra-khi-chạy-vite-build)
+  - [Đọc cấu trúc thư mục dist và cơ chế content hash](#đọc-cấu-trúc-thư-mục-dist-và-cơ-chế-content-hash)
+  - [Cấu hình vite config cho đường dẫn base và chia chunk](#cấu-hình-vite-config-cho-đường-dẫn-base-và-chia-chunk)
+- [Phân biệt cấu hình build-time và runtime](#phân-biệt-cấu-hình-build-time-và-runtime)
+  - [Biến môi trường Vite được thay thế tĩnh lúc build](#biến-môi-trường-vite-được-thay-thế-tĩnh-lúc-build)
+  - [Ranh giới bảo mật phòng thủ với biến môi trường phía client](#ranh-giới-bảo-mật-phòng-thủ-với-biến-môi-trường-phía-client)
+  - [Khi nào cần cấu hình runtime thay vì build lại cho từng môi trường](#khi-nào-cần-cấu-hình-runtime-thay-vì-build-lại-cho-từng-môi-trường)
+- [Thiết lập history fallback cho route phía client](#thiết-lập-history-fallback-cho-route-phía-client)
+  - [Vì sao tải lại deep link gây lỗi 404 trên máy chủ tĩnh](#vì-sao-tải-lại-deep-link-gây-lỗi-404-trên-máy-chủ-tĩnh)
+  - [Cấu hình fallback theo từng nền tảng hosting phổ biến](#cấu-hình-fallback-theo-từng-nền-tảng-hosting-phổ-biến)
+  - [Đồng bộ base của Vite với Vue Router khi host ở subpath](#đồng-bộ-base-của-vite-với-vue-router-khi-host-ở-subpath)
+- [Xác minh build preview và deep link tại máy cục bộ](#xác-minh-build-preview-và-deep-link-tại-máy-cục-bộ)
+  - [Chạy build production và kiểm tra đầu ra trong dist](#chạy-build-production-và-kiểm-tra-đầu-ra-trong-dist)
+  - [Kiểm tra bản bundle hoàn chỉnh với vite preview](#kiểm-tra-bản-bundle-hoàn-chỉnh-với-vite-preview)
+  - [Mô phỏng máy chủ tĩnh không có fallback và có fallback](#mô-phỏng-máy-chủ-tĩnh-không-có-fallback-và-có-fallback)
+- [Lỗi hay gặp và cách tránh](#lỗi-hay-gặp-và-cách-tránh)
+  - [Đặt secret key vào biến VITE vì tưởng file env nằm trên server](#đặt-secret-key-vào-biến-vite-vì-tưởng-file-env-nằm-trên-server)
+  - [Đổi biến môi trường trên máy chủ nhưng không build lại SPA](#đổi-biến-môi-trường-trên-máy-chủ-nhưng-không-build-lại-spa)
+  - [Chỉ kiểm tra bằng vite preview rồi tưởng máy chủ tĩnh đã có fallback](#chỉ-kiểm-tra-bằng-vite-preview-rồi-tưởng-máy-chủ-tĩnh-đã-có-fallback)
+  - [Viết luật rewrite quá rộng khiến file JS hoặc CSS bị trả về dạng HTML](#viết-luật-rewrite-quá-rộng-khiến-file-js-hoặc-css-bị-trả-về-dạng-html)
+  - [Cache cứng file index html làm người dùng giữ mãi danh sách chunk cũ](#cache-cứng-file-index-html-làm-người-dùng-giữ-mãi-danh-sách-chunk-cũ)
+  - [Quên truyền BASE URL cho Vue Router khi triển khai ở subpath](#quên-truyền-base-url-cho-vue-router-khi-triển-khai-ở-subpath)
+  - [Đọc import meta env bằng khóa động nên giá trị bị rỗng sau khi build](#đọc-import-meta-env-bằng-khóa-động-nên-giá-trị-bị-rỗng-sau-khi-build)
+- [Bài tập ngắn](#bài-tập-ngắn)
+- [Nguồn chính thức](#nguồn-chính-thức)
+- [Bước tiếp theo](#bước-tiếp-theo)
+
+## Ví dụ xuyên suốt và kiến trúc ứng dụng ReleaseBoard
+
+Để bạn dễ quan sát mọi cơ chế build và hosting trên cùng một bộ mã, toàn bộ bài xoay quanh **ReleaseBoard** — một **SPA** (Single-Page Application — ứng dụng một trang xử lý chuyển màn hình ngay trên trình duyệt) theo dõi các đợt phát hành sản phẩm. Ứng dụng chỉ có bốn route gọn gàng, mỗi route phục vụ đúng một bài kiểm tra thực tế khi đóng gói:
+
+- `/` — Trang tổng quan danh sách bản phát hành (`OverviewView.vue`), được `import` tĩnh để nằm trong chunk khởi động.
+- `/releases/:slug` — Trang chi tiết một bản phát hành (`ReleaseDetailView.vue`), ví dụ `/releases/v2-4-0`. Route này được tải lười (lazy route) để bạn thấy rõ chunk tách riêng trong `dist/assets/`, đồng thời là **deep link** (liên kết trỏ thẳng vào một đường dẫn con bên trong SPA) dùng để kiểm tra khi bấm F5.
+- `/environment` — Trang kiểm tra cấu hình môi trường (`EnvironmentView.vue`), hiển thị các giá trị `import.meta.env` đã gắn lúc build và tùy chọn cấu hình runtime đọc từ `public/runtime-config.json`.
+- `/:pathMatch(.*)*` — Màn hình 404 trong ứng dụng (`NotFoundView.vue`), giúp bạn phân biệt trang 404 do Vue Router hiển thị với lỗi 404 thô do máy chủ tĩnh trả về.
+
+### Cấu trúc thư mục dự án thực hành
+
+Trên một dự án Vue 3 tạo mới bằng `npm create vue@latest` (chọn bật Vue Router) ở thư mục thực hành riêng, bạn tổ chức các tệp như sau:
+
+<Files>
+  <Folder name="release-board" defaultOpen>
+    <Folder name="public" defaultOpen>
+      <File name="runtime-config.json" />
+    </Folder>
+    <Folder name="src" defaultOpen>
+      <Folder name="config" defaultOpen>
+        <File name="env.js" />
+        <File name="runtime.js" />
+      </Folder>
+      <Folder name="data" defaultOpen>
+        <File name="releases.js" />
+      </Folder>
+      <Folder name="router" defaultOpen>
+        <File name="index.js" />
+      </Folder>
+      <Folder name="views" defaultOpen>
+        <File name="OverviewView.vue" />
+        <File name="ReleaseDetailView.vue" />
+        <File name="EnvironmentView.vue" />
+        <File name="NotFoundView.vue" />
+      </Folder>
+      <File name="App.vue" />
+      <File name="main.js" />
+    </Folder>
+    <File name=".env.example" />
+    <File name=".env.development" />
+    <File name=".env.production" />
+    <File name="index.html" />
+    <File name="package.json" />
+    <File name="vite.config.js" />
+  </Folder>
+</Files>
+
+### Mã nguồn tối thiểu của ứng dụng ReleaseBoard
+
+Trước hết, bạn tạo dữ liệu mẫu cục bộ để không phải dựng thêm API server khi kiểm tra build và routing:
+
+```js
+// src/data/releases.js
+export const RELEASES = [
+  {
+    slug: 'v2-4-0',
+    version: 'v2.4.0',
+    status: 'Đã phát hành',
+    date: '2026-03-18',
+    summary: 'Tách chunk theo tuyến đường và bổ sung kiểm tra cấu hình khởi động.',
+  },
+  {
+    slug: 'v2-5-0-rc1',
+    version: 'v2.5.0-rc1',
+    status: 'Đang kiểm thử',
+    date: '2026-04-02',
+    summary: 'Hỗ trợ triển khai dưới subpath và cập nhật chính sách cache tài nguyên tĩnh.',
+  },
+]
+
+export function findReleaseBySlug(slug) {
+  return RELEASES.find((item) => item.slug === slug) ?? null
+}
+```
+
+Tiếp theo là lớp đọc biến môi trường build-time `src/config/env.js`. Thay vì rải `import.meta.env.VITE_*` khắp các component, bạn gom chúng về một chỗ và xác thực ngay lúc khởi động theo hướng phòng thủ:
+
+```js
+// src/config/env.js
+function normalizePublicOrigin(rawValue, isDev) {
+  if (!rawValue) {
+    return ''
+  }
+
+  try {
+    const parsed = new URL(rawValue)
+    const isLocalHttp =
+      isDev &&
+      parsed.protocol === 'http:' &&
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+
+    if (parsed.protocol !== 'https:' && !isLocalHttp) {
+      return ''
+    }
+
+    return parsed.origin
+  } catch {
+    return ''
+  }
+}
+
+const isDev = import.meta.env.DEV
+
+export const buildEnv = Object.freeze({
+  mode: import.meta.env.MODE,
+  baseUrl: import.meta.env.BASE_URL,
+  appEnv: import.meta.env.VITE_APP_ENV || 'development',
+  apiBaseUrl: normalizePublicOrigin(import.meta.env.VITE_API_BASE_URL, isDev),
+  releaseChannel: import.meta.env.VITE_RELEASE_CHANNEL || 'stable',
+})
+```
+
+Lưu ý cách viết `import.meta.env.VITE_API_BASE_URL` ở dạng truy cập trực tiếp bằng dấu chấm. Ở mục biến môi trường phía dưới, bạn sẽ thấy rõ vì sao Vite chỉ thay thế được các khóa viết tường minh lúc build.
+
+Bây giờ, bạn khai báo router trong `src/router/index.js` với `createWebHistory(import.meta.env.BASE_URL)` để đường dẫn gốc của router luôn đồng bộ với `base` của Vite:
+
+```js
+// src/router/index.js
+import { createRouter, createWebHistory } from 'vue-router'
+import OverviewView from '../views/OverviewView.vue'
+
+export const router = createRouter({
+  history: createWebHistory(import.meta.env.BASE_URL),
+  routes: [
+    {
+      path: '/',
+      name: 'overview',
+      component: OverviewView,
+    },
+    {
+      path: '/releases/:slug',
+      name: 'release-detail',
+      component: () => import('../views/ReleaseDetailView.vue'),
+      props: true,
+    },
+    {
+      path: '/environment',
+      name: 'environment',
+      component: () => import('../views/EnvironmentView.vue'),
+    },
+    {
+      path: '/:pathMatch(.*)*',
+      name: 'not-found',
+      component: () => import('../views/NotFoundView.vue'),
+    },
+  ],
+})
+```
+
+Cuối cùng là khung `App.vue`, bốn màn hình trong `src/views/` và tệp `src/main.js`. Mọi component đều dùng Composition API với `<script setup>`:
+
+```vue
+<!-- src/App.vue -->
+<script setup>
+import { buildEnv } from './config/env'
+</script>
+
+<template>
+  <div class="shell">
+    <header class="topbar">
+      <strong>ReleaseBoard</strong>
+      <span class="badge">{{ buildEnv.appEnv }}</span>
+      <nav aria-label="Điều hướng chính">
+        <RouterLink to="/">Tổng quan</RouterLink>
+        <RouterLink to="/releases/v2-4-0">Bản v2.4.0</RouterLink>
+        <RouterLink to="/environment">Môi trường</RouterLink>
+      </nav>
+    </header>
+
+    <main>
+      <RouterView />
+    </main>
+  </div>
+</template>
+```
+
+```vue
+<!-- src/views/OverviewView.vue -->
+<script setup>
+import { RELEASES } from '../data/releases'
+</script>
+
+<template>
+  <section>
+    <h1>Các đợt phát hành</h1>
+    <ul>
+      <li v-for="release in RELEASES" :key="release.slug">
+        <RouterLink :to="{ name: 'release-detail', params: { slug: release.slug } }">
+          {{ release.version }} — {{ release.status }}
+        </RouterLink>
+        <p>{{ release.summary }}</p>
+      </li>
+    </ul>
+  </section>
+</template>
+```
+
+```vue
+<!-- src/views/ReleaseDetailView.vue -->
+<script setup>
+import { computed } from 'vue'
+import { findReleaseBySlug } from '../data/releases'
+
+const props = defineProps({
+  slug: {
+    type: String,
+    required: true,
+  },
+})
+
+const release = computed(() => findReleaseBySlug(props.slug))
+</script>
+
+<template>
+  <section v-if="release">
+    <h1>Đợt phát hành {{ release.version }}</h1>
+    <p>Trạng thái: <strong>{{ release.status }}</strong></p>
+    <p>Ngày ghi nhận: {{ release.date }}</p>
+    <p>{{ release.summary }}</p>
+    <RouterLink to="/">Quay lại danh sách</RouterLink>
+  </section>
+
+  <section v-else>
+    <h1>Không tìm thấy bản phát hành</h1>
+    <p>Mã "{{ slug }}" không nằm trong danh sách hiện có.</p>
+    <RouterLink to="/">Về trang tổng quan</RouterLink>
+  </section>
+</template>
+```
+
+```vue
+<!-- src/views/NotFoundView.vue -->
+<template>
+  <section>
+    <h1>404 — Không tìm thấy đường dẫn</h1>
+    <p>Vue Router đã nhận yêu cầu sau fallback, nhưng đường dẫn này không khớp route nào.</p>
+    <RouterLink to="/">Về trang tổng quan</RouterLink>
+  </section>
+</template>
+```
+
+```js
+// src/main.js
+import { createApp } from 'vue'
+import App from './App.vue'
+import { router } from './router'
+
+createApp(App).use(router).mount('#app')
+```
+
+Còn `src/config/runtime.js` và `src/views/EnvironmentView.vue`, bạn sẽ bổ sung ngay ở phần đối chiếu cấu hình build-time và runtime để hai mảnh ghép đó đi liền với lý do tồn tại của chúng.
+
+## Tạo bundle production với Vite
+
+### Chuyện gì xảy ra khi chạy vite build
+
+Khi bạn gõ `npm run dev`, Vite không đóng gói toàn bộ dự án thành một cục duy nhất. Trình duyệt tải từng tệp **ES module** (chuẩn mô-đun gốc của JavaScript với `import`/`export`) qua dev server và Vite biên dịch `.vue` theo yêu cầu. Cách làm đó giúp bật dev server gần như tức thì, nhưng nếu đem nguyên cấu trúc hàng trăm tệp lẻ đó lên mạng internet thật, trình duyệt sẽ phải gửi quá nhiều request nối tiếp nhau.
+
+Lệnh `npm run build` (chạy `vite build`) chuyển sang một quy trình hoàn toàn khác. Vite dùng **Rollup** (bộ đóng gói module dành cho bản build production) bắt đầu từ `index.html` làm điểm vào, lần theo mọi `import`, biên dịch SFC `.vue` thành JavaScript, thay thế tĩnh các biến `import.meta.env.*`, loại bỏ nhánh mã thừa (**tree-shaking**), nén gọn (**minify**) rồi xuất toàn bộ tài nguyên tĩnh sang thư mục `dist/`.
+
+```d2 title="Quy trình đóng gói vite build từ mã nguồn sang thư mục dist/"
+direction: right
+
+sources: "Mã nguồn dự án" {
+  entry: "index.html"
+  vue: "src/*.vue & src/*.js"
+  env: ".env & .env.<mode>"
+  pub: "public/* (tệp tĩnh nguyên bản)"
+}
+
+pipeline: "vite build (Rollup + @vitejs/plugin-vue)" {
+  compile: "Biên dịch SFC .vue\nthành render function"
+  replace: "Thay thế tĩnh\nimport.meta.env.VITE_*"
+  bundle: "Tree-shaking, tách chunk\n& gắn content hash"
+}
+
+dist: "Thư mục đầu ra dist/" {
+  html: "dist/index.html\n(chèn thẻ script/link mới)"
+  assets: "dist/assets/\nindex-[hash].js\nReleaseDetailView-[hash].js\nindex-[hash].css"
+  copied: "dist/runtime-config.json\n(sao chép nguyên tên)"
+}
+
+sources.entry -> pipeline.compile: "Điểm vào HTML"
+sources.vue -> pipeline.compile: "Đồ thị module"
+sources.env -> pipeline.replace: "Nạp theo --mode"
+pipeline.compile -> pipeline.bundle: "JS/CSS đã biên dịch"
+pipeline.replace -> pipeline.bundle: "Chuỗi cố định"
+pipeline.bundle -> dist.html: "Ghi đường dẫn asset mới"
+pipeline.bundle -> dist.assets: "Xuất bundle & lazy chunk"
+sources.pub -> dist.copied: "Sao chép thẳng, không hash"
+```
+
+Nhìn sơ đồ này, có hai hệ quả rất thực tế bạn cần nhớ trước khi cấu hình hosting:
+
+1. **Mọi giá trị từ `.env` bị "đóng băng" ngay trong bước build.** Khi `dist/` đã sinh ra, tệp `.env.production` không còn đi cùng ứng dụng lên trình duyệt nữa.
+2. **Tệp trong `public/` đi thẳng sang `dist/` mà không đổi tên hay nén qua bundler.** Vì vậy bạn đặt các tệp cần đường dẫn cố định như `robots.txt`, `favicon.ico`, `_redirects` hoặc `runtime-config.json` trong `public/`, còn hình ảnh/CSS cần gắn mã băm cache-busting thì `import` từ `src/assets/`.
+
+### Đọc cấu trúc thư mục dist và cơ chế content hash
+
+Sau khi chạy `npm run build` trên `ReleaseBoard`, thư mục `dist/` sẽ có dạng tương tự như sau (chuỗi hash 8 ký tự sẽ khác nhau tùy nội dung thực tế của mã nguồn):
+
+```text
+dist/
+├── index.html
+├── runtime-config.json
+└── assets/
+    ├── index-B4k9mQ2x.css
+    ├── index-D7p2Lw8a.js
+    ├── ReleaseDetailView-C1x8Tn4r.js
+    ├── EnvironmentView-H9v3Kp1z.js
+    └── NotFoundView-F6m2Qr5s.js
+```
+
+Mỗi tệp trong `dist/assets/` đều mang một **content hash** (mã băm tính từ chính nội dung tệp, ví dụ `D7p2Lw8a`). Nếu bạn sửa `ReleaseDetailView.vue` rồi build lại, chỉ mã băm của `ReleaseDetailView-*.js` và phần tham chiếu trong entry đổi theo; các chunk không đổi vẫn giữ nguyên mã băm cũ.
+
+Cơ chế content hash này kéo theo **quy tắc cache HTTP hai tầng bắt buộc** khi cấu hình máy chủ tĩnh hoặc CDN:
+
+| Nhóm tệp trong `dist/` | Header `Cache-Control` khuyến nghị | Lý do |
+| --- | --- | --- |
+| `dist/index.html` và tệp không có hash như `runtime-config.json` | `no-cache` (hoặc `max-age=0, must-revalidate`) | Tên tệp không đổi giữa các lần phát hành. Trình duyệt phải hỏi lại máy chủ xem đã có bản `index.html` mới trỏ sang hash mới chưa. |
+| `dist/assets/*` (mọi JS/CSS/ảnh có content hash) | `public, max-age=31536000, immutable` | Nội dung đổi là tên tệp đổi theo. Trình duyệt và CDN có thể giữ bản cũ lâu dài mà không sợ dùng nhầm mã cũ. |
+
+Mình nhấn mạnh bảng này vì rất nhiều lỗi "triển khai bản mới xong người dùng vẫn trắng trang" bắt nguồn từ việc để CDN cache cứng `index.html` quá lâu. Khi đó, trình duyệt giữ `index.html` cũ, yêu cầu một file `ReleaseDetailView-OLDHASH.js` đã bị xóa trên máy chủ sau đợt phát hành mới.
+
+### Cấu hình vite config cho đường dẫn base và chia chunk
+
+Với đa số SPA Vue 3 mới, cấu hình mặc định của Vite đã đủ gọn để chạy tốt. Bạn chỉ nên mở rộng `vite.config.js` khi có lý do cụ thể: triển khai dưới subpath, kiểm soát **source map** (tệp ánh xạ mã nén về mã nguồn gốc để gỡ lỗi), hoặc gom nhóm các thư viện lõi vào một chunk riêng để tận dụng cache trình duyệt ổn định hơn.
+
+```js
+// vite.config.js
+import { defineConfig } from 'vite'
+import vue from '@vitejs/plugin-vue'
+
+export default defineConfig({
+  plugins: [vue()],
+  // Mặc định là '/'. Chỉ đổi thành '/release-board/' khi host dưới subpath.
+  base: '/',
+  build: {
+    outDir: 'dist',
+    // 'hidden' tạo tệp .map để tải nội bộ lên công cụ theo dõi lỗi
+    // mà không chèn comment //# sourceMappingURL vào bundle công khai.
+    sourcemap: 'hidden',
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/vue') || id.includes('node_modules/vue-router')) {
+            return 'vue-vendor'
+          }
+        },
+      },
+    },
+  },
+})
+```
+
+<TypeTable
+  type={{
+    base: {
+      description: 'Tiền tố đường dẫn công khai khi phục vụ ứng dụng, luôn kết thúc bằng dấu / (vd "/" hoặc "/release-board/"). Vite tự gắn giá trị này vào mọi thẻ script/link trong dist/index.html và vào import.meta.env.BASE_URL.',
+      type: 'string',
+      default: "'/'",
+    },
+    'build.outDir': {
+      description: 'Thư mục xuất kết quả bản build tương đối theo thư mục gốc dự án.',
+      type: 'string',
+      default: "'dist'",
+    },
+    'build.sourcemap': {
+      description: 'Điều khiển việc sinh tệp .map. Dùng false nếu không cần, hoặc "hidden" nếu tải .map lên hệ thống giám sát lỗi nội bộ thay vì công khai trên trình duyệt.',
+      type: "boolean | 'inline' | 'hidden'",
+      default: 'false',
+    },
+    'build.rollupOptions.output.manualChunks': {
+      description: 'Hàm hoặc bảng ánh xạ giúp gom các module ít thay đổi (như vue, vue-router) vào chunk đặt tên rõ ràng thay vì để Rollup tự gộp. Không nên chia quá vụn khi chưa đo kích thước thực tế.',
+      type: 'Record<string, string[]> | ((id: string) => string | undefined)',
+    },
+  }}
+/>
+
+**Khi nào không nên tự viết `manualChunks` phức tạp?** Nếu ứng dụng mới có vài route và chưa gặp vấn đề tải chậm, hãy để Rollup tự tách theo các lazy route `() => import(...)`. Tự chia quá nhiều chunk nhỏ đôi khi còn làm phát sinh thêm vòng phụ thuộc hoặc tăng số request tải ban đầu; việc đo và tối ưu chi tiết bundle thuộc phạm vi bài [Hiệu năng Vue](./hieu-nang.mdx).
+
+## Phân biệt cấu hình build-time và runtime
+
+Đây là chỗ rất nhiều lập trình viên quen làm backend dễ nhầm khi mới đóng gói SPA. Ở backend Node.js hay Java, bạn build một artifact duy nhất, đưa lên staging thì truyền `API_URL` của staging, đưa lên production thì đổi biến môi trường của container là xong. Với Vite SPA, mặc định mọi thứ vận hành theo mô hình **build-time** — không phải runtime.
+
+### Biến môi trường Vite được thay thế tĩnh lúc build
+
+Vite tự động đọc các tệp `.env` theo **mode** (chế độ chạy): `vite dev` dùng mode `development`, còn `vite build` mặc định dùng mode `production`. Bạn có thể chạy thêm bất kỳ mode tùy chỉnh nào bằng cờ `--mode`, ví dụ `vite build --mode staging`.
+
+Thứ tự ưu tiên từ cao xuống thấp khi Vite nạp biến trong một mode (ví dụ `production`):
+
+1. Biến môi trường có sẵn trong shell hoặc CI/CD lúc chạy lệnh build.
+2. `.env.production.local` (chỉ nằm trên máy cục bộ, **bỏ qua trong Git**).
+3. `.env.production` (cấu hình công khai dành cho mode `production`).
+4. `.env.local` (dùng chung các mode trên máy cục bộ, **bỏ qua trong Git**).
+5. `.env` (mặc định công khai cho mọi mode).
+
+Quan trọng nhất: **Vite chỉ đưa vào mã nguồn client những biến có tiền tố `VITE_`.** Quy ước này tồn tại để ngăn việc bạn vô tình lộ các biến hệ thống của máy build (như `DATABASE_URL` hoặc `CI_TOKEN`) vào bundle gửi xuống trình duyệt.
+
+Trong ví dụ `ReleaseBoard`, bạn khai báo các tệp mẫu như sau:
+
+```dotenv
+# .env.example (commit lên Git làm tài liệu mẫu, chỉ chứa giá trị demo)
+VITE_APP_ENV=development
+VITE_API_BASE_URL=https://api.example.com
+VITE_RELEASE_CHANNEL=stable
+```
+
+```dotenv
+# .env.development
+VITE_APP_ENV=development
+VITE_API_BASE_URL=http://localhost:4000
+VITE_RELEASE_CHANNEL=canary
+```
+
+```dotenv
+# .env.production
+VITE_APP_ENV=production
+VITE_API_BASE_URL=https://api.example.com
+VITE_RELEASE_CHANNEL=stable
+```
+
+Khi chạy `npm run build`, Vite không giữ lại đối tượng `import.meta.env` nguyên vẹn để tra cứu động ngoài trình duyệt. Thay vào đó, Vite **thay thế tĩnh** (static string replacement) từng biểu thức như `import.meta.env.VITE_API_BASE_URL` thành chuỗi hằng `"https://api.example.com"` ngay trong tệp `dist/assets/index-[hash].js`.
+
+Chính cơ chế thay thế tĩnh này giải thích hai hiện tượng hay gây bất ngờ:
+
+- Nếu bạn đã chạy `npm run build` xong, rồi mới đổi `VITE_API_BASE_URL` trên bảng điều khiển hosting hoặc Docker container phục vụ thư mục `dist/`, **bundle đã build hoàn toàn không biết gì về thay đổi đó**. Muốn đổi giá trị build-time, bạn phải chạy lại `vite build` với giá trị mới.
+- Nếu bạn viết kiểu khóa động như `const key = 'VITE_API_BASE_URL'; import.meta.env[key]`, Vite không phân tích tĩnh được biểu thức đó lúc build nên giá trị có thể trở thành `undefined` trên bản production dù lúc chạy `vite dev` vẫn thấy chạy được.
+
+### Ranh giới bảo mật phòng thủ với biến môi trường phía client
+
+<Callout type="warn" title="Mọi biến VITE_* đều công khai với người dùng cuối">
+  Bất kỳ giá trị nào có tiền tố `VITE_` và được dùng trong `src/` đều sẽ xuất hiện dạng văn bản thuần trong các tệp JavaScript ở `dist/assets/`. Bất cứ ai mở DevTools của trình duyệt đều đọc được ngay. **Không bao giờ** đặt API secret key, mật khẩu cơ sở dữ liệu, khóa ký JWT hay token có quyền ghi cao vào `.env` có tiền tố `VITE_`.
+</Callout>
+
+Để giữ ranh giới bảo mật sạch sẽ theo hướng phòng thủ ngay từ cấu trúc dự án, bạn nên áp dụng bốn thói quen sau:
+
+- **Chỉ đặt cấu hình công khai vào `VITE_*`:** ví dụ URL công khai của API (`VITE_API_BASE_URL`), nhãn môi trường hiển thị (`VITE_APP_ENV`), khóa công khai (publishable key) mà nhà cung cấp dịch vụ thiết kế riêng cho trình duyệt kèm kiểm soát domain/origin ở phía server.
+- **Giữ bí mật phía sau backend hoặc BFF (Backend-for-Frontend):** nếu SPA cần gọi một dịch vụ bên thứ ba yêu cầu secret key, hãy để trình duyệt gọi tới một endpoint của backend do bạn kiểm soát; backend gắn secret từ môi trường máy chủ rồi chuyển tiếp yêu cầu và kiểm tra quyền người dùng.
+- **Tách tệp cục bộ khỏi Git:** đưa `.env.local` và `.env.*.local` vào `.gitignore`; chỉ commit `.env.example` với giá trị minh họa (`https://api.example.com`) để đồng đội biết cần khai báo những khóa nào.
+- **Xác thực cấu hình công khai ngay lúc khởi động:** giống hàm `normalizePublicOrigin()` trong `src/config/env.js` của `ReleaseBoard`, hãy chỉ chấp nhận giao thức `https:` trên production (và chỉ cho phép `http://localhost` hoặc `http://127.0.0.1` khi `import.meta.env.DEV` là `true`) để tránh cấu hình sai gây gửi dữ liệu qua giao thức không mong muốn.
+
+### Khi nào cần cấu hình runtime thay vì build lại cho từng môi trường
+
+Vậy nếu quy trình phát hành của đội bạn yêu cầu nguyên tắc **"build một lần, đẩy cùng một artifact `dist/` hoặc image tĩnh qua dev → staging → production"** thì sao? Lúc đó, cấu hình build-time không còn phù hợp cho các tham số đổi theo môi trường như `apiBaseUrl` hay `supportBanner`.
+
+Giải pháp phổ biến và dễ kiểm soát nhất cho SPA tĩnh là tải một tệp JSON cấu hình công khai lúc ứng dụng khởi động, ví dụ `public/runtime-config.json`. Khi triển khai lên từng môi trường, nền tảng hosting hoặc bước khởi động container chỉ cần ghi đè đúng tệp `dist/runtime-config.json` đó mà không cần build lại JS/CSS.
+
+Tạo tệp mặc định trong `public/runtime-config.json`:
+
+```json
+{
+  "environmentLabel": "local-preview",
+  "apiBaseUrl": "https://api.example.com",
+  "maintenanceNotice": ""
+}
+```
+
+Viết một hàm tải và xác thực phòng thủ trong `src/config/runtime.js` (chú ý `cache: 'no-store'` để trình duyệt không dùng bản cũ và dùng `import.meta.env.BASE_URL` để đường dẫn vẫn đúng khi host ở subpath):
+
+```js
+// src/config/runtime.js
+import { buildEnv } from './env'
+
+function validateHttpsOrigin(value) {
+  if (typeof value !== 'string' || !value) {
+    return ''
+  }
+
+  try {
+    const parsed = new URL(value)
+    return parsed.protocol === 'https:' ? parsed.origin : ''
+  } catch {
+    return ''
+  }
+}
+
+export async function loadRuntimeConfig() {
+  const fallback = {
+    source: 'build-time-fallback',
+    environmentLabel: buildEnv.appEnv,
+    apiBaseUrl: buildEnv.apiBaseUrl,
+    maintenanceNotice: '',
+  }
+
+  try {
+    const url = `${import.meta.env.BASE_URL}runtime-config.json`
+    const response = await fetch(url, { cache: 'no-store' })
+
+    if (!response.ok) {
+      return fallback
+    }
+
+    const raw = await response.json()
+    if (!raw || typeof raw !== 'object') {
+      return fallback
+    }
+
+    return {
+      source: 'runtime-config.json',
+      environmentLabel:
+        typeof raw.environmentLabel === 'string' && raw.environmentLabel.trim()
+          ? raw.environmentLabel.trim()
+          : fallback.environmentLabel,
+      apiBaseUrl: validateHttpsOrigin(raw.apiBaseUrl) || fallback.apiBaseUrl,
+      maintenanceNotice:
+        typeof raw.maintenanceNotice === 'string' ? raw.maintenanceNotice.trim() : '',
+    }
+  } catch {
+    return fallback
+  }
+}
+```
+
+Giờ bạn hoàn thiện `src/views/EnvironmentView.vue` để đối chiếu trực tiếp hai lớp cấu hình ngay trên giao diện của `ReleaseBoard`:
+
+```vue
+<!-- src/views/EnvironmentView.vue -->
+<script setup>
+import { onMounted, ref } from 'vue'
+import { buildEnv } from '../config/env'
+import { loadRuntimeConfig } from '../config/runtime'
+
+const runtimeConfig = ref(null)
+const isLoading = ref(true)
+
+onMounted(async () => {
+  runtimeConfig.value = await loadRuntimeConfig()
+  isLoading.value = false
+})
+</script>
+
+<template>
+  <section>
+    <h1>Cấu hình môi trường</h1>
+
+    <h2>1. Giá trị gắn cứng lúc build (import.meta.env)</h2>
+    <dl>
+      <dt>MODE</dt>
+      <dd>{{ buildEnv.mode }}</dd>
+      <dt>BASE_URL</dt>
+      <dd>{{ buildEnv.baseUrl }}</dd>
+      <dt>VITE_APP_ENV</dt>
+      <dd>{{ buildEnv.appEnv }}</dd>
+      <dt>VITE_API_BASE_URL (đã kiểm tra)</dt>
+      <dd>{{ buildEnv.apiBaseUrl || 'Chưa cấu hình hợp lệ' }}</dd>
+    </dl>
+
+    <h2>2. Giá trị đọc lúc chạy (runtime-config.json)</h2>
+    <p v-if="isLoading">Đang đọc runtime-config.json...</p>
+    <dl v-else-if="runtimeConfig">
+      <dt>Nguồn áp dụng</dt>
+      <dd>{{ runtimeConfig.source }}</dd>
+      <dt>Nhãn môi trường</dt>
+      <dd>{{ runtimeConfig.environmentLabel }}</dd>
+      <dt>API base URL</dt>
+      <dd>{{ runtimeConfig.apiBaseUrl || 'Chưa cấu hình hợp lệ' }}</dd>
+      <dt>Thông báo bảo trì</dt>
+      <dd>{{ runtimeConfig.maintenanceNotice || 'Không có' }}</dd>
+    </dl>
+  </section>
+</template>
+```
+
+**Nên chọn cách nào mặc định?**
+
+| Tiêu chí | Cấu hình build-time (`VITE_*`) | Cấu hình runtime (`runtime-config.json`) |
+| --- | --- | --- |
+| Độ trễ khởi động | Không tốn thêm HTTP request nào | Tốn thêm một request `GET` nhỏ trước hoặc ngay khi mount |
+| Tree-shaking theo feature flag | Có thể loại bỏ nhánh mã tắt ngay lúc build | Mã của cả hai nhánh vẫn nằm trong bundle |
+| Đổi URL API giữa staging và production | Phải chạy `vite build` riêng cho từng môi trường | Giữ nguyên bundle JS/CSS, chỉ thay tệp JSON khi triển khai |
+| Mức độ bảo mật | Công khai hoàn toàn trong bundle | Công khai hoàn toàn qua HTTP `GET` — **vẫn không được chứa secret** |
+
+Nói ngắn gọn: **mặc định mình chọn cấu hình build-time (`VITE_*`)** cho hầu hết các dự án triển khai lên nền tảng tĩnh (như Cloudflare Pages, Netlify, Vercel) vì mỗi nhánh hoặc môi trường vốn đã có lượt build riêng, gọn và không tốn thêm request lúc mở trang. Chỉ chuyển sang `runtime-config.json` khi quy trình vận hành của bạn bắt buộc đóng gói một image/artifact duy nhất rồi chạy qua nhiều môi trường khác nhau.
+
+## Thiết lập history fallback cho route phía client
+
+### Vì sao tải lại deep link gây lỗi 404 trên máy chủ tĩnh
+
+Trong `ReleaseBoard`, khi người dùng mở `/` trước rồi bấm `<RouterLink to="/releases/v2-4-0">`, trình duyệt không hề gửi yêu cầu tải trang mới lên máy chủ. Vue Router dùng **HTML5 History API** (`window.history.pushState`) để đổi thanh địa chỉ sang `/releases/v2-4-0`, tải chunk `ReleaseDetailView-[hash].js` rồi render component tương ứng.
+
+Nhưng khi người dùng bấm **F5** ngay tại `/releases/v2-4-0` — hoặc dán thẳng link đó vào một tab mới — câu chuyện đảo ngược. Trình duyệt gửi một yêu cầu HTTP `GET /releases/v2-4-0` lên máy chủ tĩnh. Trên đĩa của máy chủ chỉ có `dist/index.html` và thư mục `dist/assets/`, hoàn toàn không có tệp hay thư mục vật lý nào tên `releases/v2-4-0`.
+
+Nếu bạn chưa cấu hình **history fallback** (quy tắc chuyển các đường dẫn điều hướng không khớp tệp vật lý về `index.html`), máy chủ tĩnh trả thẳng HTTP **404 Not Found**, và ứng dụng Vue chưa kịp chạy một dòng nào. Ngược lại, nếu bạn cấu hình fallback **quá rộng** cho cả tệp tĩnh bị thiếu như `/assets/old-chunk.js`, máy chủ sẽ trả nội dung HTML của `index.html` thay vì 404, khiến trình duyệt ném lỗi sai MIME type.
+
+Chuyển qua lại ba kịch bản trong sơ đồ luồng dưới đây để thấy chính xác từng bước mà máy chủ tĩnh cần xử lý:
+
+```d2 mode=flow layout=dagre title="Luồng xử lý yêu cầu HTTP trên máy chủ hosting SPA"
+# @flow
+# scenarios:
+#   - id: no-fallback
+#     label: Chưa có fallback (F5 tại /releases/v2-4-0)
+#     steps:
+#       - edge: "(browser -> server)[0]"
+#         description: Người dùng bấm F5 tại deep link /releases/v2-4-0; trình duyệt gửi GET lên máy chủ tĩnh.
+#       - edge: "(server -> files)[0]"
+#         description: Máy chủ tìm tệp vật lý dist/releases/v2-4-0 trên đĩa.
+#       - edge: "(files -> server)[0]"
+#         description: Không tồn tại tệp vật lý khớp đường dẫn đó.
+#       - edge: "(server -> http404)[0]"
+#         description: Không có luật fallback, máy chủ trả về HTTP 404 ngay; ứng dụng Vue không hề được tải.
+#   - id: spa-fallback
+#     label: Có fallback đúng chuẩn (F5 tại /releases/v2-4-0)
+#     steps:
+#       - edge: "(browser -> server)[0]"
+#         description: Người dùng bấm F5 tại deep link /releases/v2-4-0.
+#       - edge: "(server -> files)[0]"
+#         description: Máy chủ kiểm tra xem đường dẫn có khớp tệp tĩnh thật hay không.
+#       - edge: "(files -> server)[0]"
+#         description: Không có tệp tĩnh nào khớp /releases/v2-4-0 và đây là route điều hướng.
+#       - edge: "(server -> indexHtml)[0]"
+#         description: Luật history fallback chọn dist/index.html làm phản hồi HTTP 200.
+#       - edge: "(indexHtml -> vueRouter)[0]"
+#         description: Trình duyệt nhận index.html, tải JS bundle và khởi động Vue Router với URL /releases/v2-4-0.
+#       - edge: "(vueRouter -> browser)[0]"
+#         description: Vue Router khớp route /releases/:slug (hoặc NotFoundView nếu đường dẫn lạ) và render giao diện.
+#   - id: missing-asset
+#     label: Yêu cầu tệp tĩnh không tồn tại (/assets/old-chunk.js)
+#     steps:
+#       - edge: "(browser -> server)[0]"
+#         description: Trình duyệt yêu cầu một tệp tĩnh trong /assets/ đã không còn tồn tại.
+#       - edge: "(server -> files)[0]"
+#         description: Máy chủ tìm tệp vật lý trong dist/assets/.
+#       - edge: "(files -> server)[0]"
+#         description: Không tìm thấy tệp vật lý khớp tên chunk.
+#       - edge: "(server -> http404)[0]"
+#         description: Nhờ tách riêng luật cho /assets/, máy chủ trả HTTP 404 chuẩn thay vì trả nhầm index.html.
+# @endflow
+direction: right
+
+browser: "Trình duyệt"
+server: "Máy chủ tĩnh / CDN"
+files: "Kiểm tra tệp trong dist/"
+indexHtml: "Trả dist/index.html\n(HTTP 200)"
+vueRouter: "Vue Router trên client\nkhớp route & render"
+http404: "Trả HTTP 404\n(Not Found)"
+
+browser -> server: "1. HTTP GET URL"
+server -> files: "2. Tìm tệp vật lý"
+files -> server: "3. Không thấy tệp"
+server -> indexHtml: "4a. Áp dụng SPA fallback"
+indexHtml -> vueRouter: "5. Nạp bundle & khởi động SPA"
+vueRouter -> browser: "6. Hiển thị ReleaseDetailView / NotFoundView"
+server -> http404: "4b. Trả lỗi 404 chuẩn"
+```
+
+Lưu ý đây là sơ đồ luồng logic minh họa hành vi cấu hình, không phải trace mạng đo được. Một điểm phụ nhưng rất đáng biết khi dùng SPA fallback: với các đường dẫn hoàn toàn không tồn tại (như `/trang-khong-co`), máy chủ tĩnh vẫn trả `index.html` với mã trạng thái **HTTP 200**, sau đó Vue Router mới render `NotFoundView.vue` ở phía trình duyệt. Điều đó ổn với ứng dụng tương tác và bảng điều khiển nội bộ; nếu bạn cần mã trạng thái HTTP 404 thật từ server cho bot tìm kiếm (SEO), đó là một trong những lý do cân nhắc SSR/SSG ở bài [SSR và SSG với Nuxt](./ssr-va-ssg-voi-nuxt.mdx).
+
+### Cấu hình fallback theo từng nền tảng hosting phổ biến
+
+Nguyên tắc vàng khi viết quy tắc fallback trên mọi máy chủ là giống nhau: **chỉ fallback về `index.html` sau khi đã kiểm tra không có tệp vật lý khớp, và luôn loại trừ các tiền tố tệp tài nguyên như `/assets/` (và `/api/` nếu đi qua cùng domain) để chúng trả 404 chuẩn khi thiếu.**
+
+<Tabs items={['Nginx', 'Cloudflare Pages', 'Netlify', 'Vercel', 'Apache']}>
+  <Tab value="Nginx">
+    Với Nginx tự quản lý, đặt khối `location /assets/` riêng để vừa bật cache dài hạn cho tệp có hash, vừa chắc chắn trả `404` nếu tệp asset không tồn tại. Khối `location /` dùng `try_files` để ưu tiên tệp thật trước rồi mới rơi về `/index.html`:
+
+    ```nginx
+    server {
+      listen 80;
+      server_name example.com;
+      root /var/www/release-board/dist;
+      index index.html;
+
+      # Tài nguyên có content hash: cache dài và KHÔNG fallback về index.html
+      location /assets/ {
+        add_header Cache-Control "public, max-age=31536000, immutable";
+        try_files $uri =404;
+      }
+
+      # File cấu hình runtime (nếu dùng): không cache lâu, thiếu thì trả 404
+      location = /runtime-config.json {
+        add_header Cache-Control "no-cache";
+        try_files $uri =404;
+      }
+
+      # Mọi route điều hướng SPA rơi về index.html
+      location / {
+        try_files $uri $uri/ /index.html;
+      }
+
+      # Đảm bảo trình duyệt luôn kiểm tra lại index.html bản mới nhất
+      location = /index.html {
+        add_header Cache-Control "no-cache";
+      }
+    }
+    ```
+  </Tab>
+
+  <Tab value="Cloudflare Pages">
+    **Cloudflare Pages có sẵn chế độ SPA fallback mặc định** nếu thư mục đầu ra `dist/` **không** chứa tệp `404.html` ở thư mục gốc. Khi gặp đường dẫn không khớp tệp tĩnh nào, Cloudflare Pages tự phục vụ `/index.html` với HTTP 200.
+
+    Điểm cần cẩn thận: nếu bạn đặt tệp `public/404.html`, Cloudflare Pages sẽ ngừng chế độ SPA fallback và phục vụ trang `404.html` cho mọi deep link như `/releases/v2-4-0`. Ngoài ra, bạn có thể thêm tệp `public/_headers` để định nghĩa chính sách cache rõ ràng cho `index.html` và `/assets/*`:
+
+    ```text
+    # public/_headers
+    /index.html
+      Cache-Control: no-cache
+
+    /runtime-config.json
+      Cache-Control: no-cache
+
+    /assets/*
+      Cache-Control: public, max-age=31536000, immutable
+    ```
+  </Tab>
+
+  <Tab value="Netlify">
+    Đặt tệp `public/_redirects` (Vite sẽ sao chép thẳng sang `dist/_redirects`) với quy tắc rewrite trạng thái `200` (giữ nguyên URL trên thanh địa chỉ thay vì chuyển hướng 301/302):
+
+    ```text
+    # public/_redirects
+    /assets/*  /assets/:splat  404
+    /*         /index.html     200
+    ```
+
+    Mặc định Netlify chỉ chạy quy tắc không có dấu `!` (non-forced) khi không tìm thấy tệp vật lý tương ứng trên đĩa. Dòng `/assets/*` đứng trước giúp bảo vệ trường hợp chunk cũ bị xóa sẽ nhận mã `404` chuẩn thay vì nhận HTML.
+  </Tab>
+
+  <Tab value="Vercel">
+    Tạo tệp `vercel.json` ở thư mục gốc dự án để rewrite các route không phải `/assets/` về `/index.html`:
+
+    ```json
+    {
+      "rewrites": [
+        {
+          "source": "/((?!assets/|runtime-config\\.json).*)",
+          "destination": "/index.html"
+        }
+      ],
+      "headers": [
+        {
+          "source": "/assets/(.*)",
+          "headers": [
+            { "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }
+          ]
+        },
+        {
+          "source": "/index.html",
+          "headers": [
+            { "key": "Cache-Control", "value": "no-cache" }
+          ]
+        }
+      ]
+    }
+    ```
+  </Tab>
+
+  <Tab value="Apache">
+    Nếu dùng Apache với `mod_rewrite`, đặt tệp `.htaccess` trong thư mục phục vụ `dist/` (hoặc cấu hình trong `<Directory>` của vhost) để chỉ rewrite những đường dẫn không phải tệp/thư mục có thật và không nằm dưới `/assets/`:
+
+    ```apache
+    <IfModule mod_rewrite.c>
+      RewriteEngine On
+      RewriteBase /
+      RewriteRule ^index\.html$ - [L]
+      RewriteRule ^assets/ - [L]
+      RewriteCond %{REQUEST_FILENAME} !-f
+      RewriteCond %{REQUEST_FILENAME} !-d
+      RewriteRule . /index.html [L]
+    </IfModule>
+    ```
+  </Tab>
+</Tabs>
+
+### Đồng bộ base của Vite với Vue Router khi host ở subpath
+
+Không phải lúc nào SPA cũng được đặt ở tên miền gốc `https://example.com/`. Rất nhiều cổng nội bộ phải chạy dưới một **subpath** (đường dẫn con), chẳng hạn `https://internal.example.com/release-board/`.
+
+Nếu bạn chỉ đổi mỗi `base` trong Vite mà quên hai chỗ còn lại, ứng dụng sẽ vỡ ngay. Cả **ba tầng** phải khớp nhau từng ký tự:
+
+1. **Vite (`vite.config.js`):** khai báo `base: '/release-board/'` (có dấu `/` ở cả đầu và cuối). Khi build, `dist/index.html` sẽ tự tham chiếu `/release-board/assets/index-[hash].js` thay vì `/assets/...`.
+2. **Vue Router (`src/router/index.js`):** truyền `createWebHistory(import.meta.env.BASE_URL)`. Nhờ dùng `import.meta.env.BASE_URL` thay vì viết cứng chuỗi, router tự biết bỏ tiền tố `/release-board/` khi đối chiếu route `/releases/:slug`, còn các `<RouterLink to="/releases/v2-4-0">` tự sinh thẻ `href="/release-board/releases/v2-4-0"`.
+3. **Máy chủ tĩnh (ví dụ Nginx):** trỏ fallback về đúng `/release-board/index.html` thay vì `/index.html` ở gốc tên miền:
+
+```nginx
+location /release-board/assets/ {
+  alias /var/www/release-board/dist/assets/;
+  add_header Cache-Control "public, max-age=31536000, immutable";
+  try_files $uri =404;
+}
+
+location /release-board/ {
+  alias /var/www/release-board/dist/;
+  try_files $uri $uri/ /release-board/index.html;
+}
+
+location = /release-board/index.html {
+  alias /var/www/release-board/dist/index.html;
+  add_header Cache-Control "no-cache";
+}
+```
+
+Cũng nhờ đọc `import.meta.env.BASE_URL` trong `src/config/runtime.js` (`${import.meta.env.BASE_URL}runtime-config.json`), tệp cấu hình runtime vẫn được tải đúng từ `/release-board/runtime-config.json` mà không cần sửa code ứng dụng.
+
+## Xác minh build preview và deep link tại máy cục bộ
+
+Trước khi giao bản build cho pipeline phát hành, bạn có thể kiểm chứng đầy đủ cả ba mảng — chất lượng bundle, giá trị biến build-time và hành vi history fallback khi F5 deep link — ngay trên máy cục bộ mà không cần triển khai thật.
+
+<Callout type="warn" title="Vì sao chỉ kiểm tra với vite preview là chưa đủ?">
+  Lệnh `vite preview` bật sẵn chế độ `appType: 'spa'`, nghĩa là nó tự có history fallback cho mọi deep link. Chạy mượt trên `vite preview` xác nhận bản bundle trong `dist/` hoạt động tốt, nhưng **không** chứng minh máy chủ tĩnh thật của bạn đã có luật fallback. Bạn nên kiểm tra thêm bằng một máy chủ tĩnh thuần ở Bước 3 dưới đây để thấy rõ khác biệt trước và sau khi bật fallback.
+</Callout>
+
+<Steps>
+<Step>
+
+### Chạy build production và kiểm tra đầu ra trong dist
+
+Trong thư mục dự án thực hành `release-board` của bạn, chạy lệnh build production:
+
+```bash
+npm run build
+```
+
+Sau khi lệnh kết thúc không có lỗi, hãy kiểm tra nhanh bốn dấu hiệu thành công:
+
+1. Thư mục `dist/` có `index.html`, `runtime-config.json` và thư mục `dist/assets/` chứa các tệp JS/CSS có content hash (trong đó có chunk riêng cho `ReleaseDetailView-*.js`, `EnvironmentView-*.js` và `NotFoundView-*.js`).
+2. Mở `dist/index.html`: đường dẫn thẻ `<script type="module" src="...">` và `<link rel="stylesheet" href="...">` bắt đầu đúng bằng `base` bạn cấu hình (`/` hoặc `/release-board/`).
+3. Kiểm tra nhanh trong `dist/assets/` rằng giá trị công khai từ `.env.production` (như `https://api.example.com`) đã được gắn đúng, và tuyệt đối không có chuỗi bí mật hay URL `localhost` vô tình lọt vào bản production.
+4. Nếu đặt `sourcemap: 'hidden'`, kiểm tra tệp `.map` được sinh ra nhưng cuối tệp `.js` tương ứng không chứa dòng `//# sourceMappingURL=...`.
+
+</Step>
+<Step>
+
+### Kiểm tra bản bundle hoàn chỉnh với vite preview
+
+Khởi chạy máy chủ xem trước của Vite để phục vụ đúng thư mục `dist/` vừa build:
+
+```bash
+npm run preview -- --port 4173
+```
+
+Mở `http://localhost:4173/` trên trình duyệt cùng **DevTools → Network** và kiểm tra lần lượt:
+
+- Trang `/` tải xong không có lỗi ở Console; chỉ tải chunk khởi động, chưa tải `ReleaseDetailView-*.js`.
+- Bấm link **Bản v2.4.0** để sang `/releases/v2-4-0`: tab Network xuất hiện yêu cầu tải `ReleaseDetailView-[hash].js` và màn hình hiển thị thông tin bản `v2.4.0`.
+- Bấm **F5** ngay tại `/releases/v2-4-0`: trang tải lại bình thường, không trắng trang.
+- Mở `/environment`: đối chiếu mục **1. Giá trị gắn cứng lúc build** hiển thị `MODE: production` và `VITE_API_BASE_URL: https://api.example.com`, còn mục **2. Giá trị đọc lúc chạy** cho biết đã đọc từ `runtime-config.json`.
+
+</Step>
+<Step>
+
+### Mô phỏng máy chủ tĩnh không có fallback và có fallback
+
+Tắt `vite preview`, sau đó chạy một máy chủ tệp tĩnh **không có** SPA fallback để tái hiện đúng lỗi 404 khi thiếu cấu hình máy chủ:
+
+<Tabs items={['Python http.server (không fallback)', 'serve (không fallback)', 'serve -s (có SPA fallback)']}>
+  <Tab value="Python http.server (không fallback)">
+    ```bash
+    python3 -m http.server 4173 --directory dist
+    ```
+  </Tab>
+  <Tab value="serve (không fallback)">
+    ```bash
+    npx serve dist -l 4173
+    ```
+  </Tab>
+  <Tab value="serve -s (có SPA fallback)">
+    ```bash
+    npx serve -s dist -l 4173
+    ```
+  </Tab>
+</Tabs>
+
+Trong một terminal khác, bạn có thể kiểm tra trực tiếp mã trạng thái HTTP và header `Content-Type` bằng `curl` cho ba nhóm URL:
+
+```bash
+# 1. Deep link hợp lệ của SPA
+curl -i http://localhost:4173/releases/v2-4-0 | head -n 8
+
+# 2. Đường dẫn lạ để kiểm tra catch-all của Vue Router
+curl -i http://localhost:4173/duong-dan-khong-ton-tai | head -n 8
+
+# 3. Tệp asset bị thiếu (cần phân biệt với route điều hướng)
+curl -i http://localhost:4173/assets/khong-ton-tai.js | head -n 8
+```
+
+Kết quả cần đối chiếu:
+
+| Tình huống kiểm tra | Máy chủ tĩnh KHÔNG có fallback (`python3 -m http.server` / `npx serve dist`) | Máy chủ CÓ SPA fallback đúng chuẩn (Nginx / cấu hình host của bạn) |
+| --- | --- | --- |
+| `GET /releases/v2-4-0` (hoặc F5 trên trình duyệt) | HTTP `404` thô từ máy chủ | HTTP `200`, `Content-Type: text/html`, trình duyệt render `ReleaseDetailView` |
+| `GET /duong-dan-khong-ton-tai` | HTTP `404` thô từ máy chủ | HTTP `200` trả `index.html`, Vue Router render `NotFoundView` |
+| `GET /assets/khong-ton-tai.js` | HTTP `404` | Vẫn phải là HTTP `404` (không trả `text/html`) |
+
+Lưu ý nhỏ với `npx serve -s dist`: cờ `-s` là cách mô phỏng nhanh để kiểm tra refresh deep link trong trình duyệt, nhưng công cụ này rewrite mọi đường dẫn chưa khớp tệp (kể cả `/assets/khong-ton-tai.js`) về `index.html`. Khi dùng cấu hình thật như Nginx hay Vercel ở mục trên, hãy xác minh thêm điều kiện dòng thứ ba trong bảng để chắc chắn tệp `/assets/*` bị thiếu luôn trả `404`.
+
+</Step>
+</Steps>
+
+## Lỗi hay gặp và cách tránh
+
+### Đặt secret key vào biến VITE vì tưởng file env nằm trên server
+
+Rất nhiều người mới thấy tệp `.env.production` nằm trong thư mục dự án giống dự án backend nên điền luôn `VITE_PAYMENT_SECRET=...` vào đó. Khi `vite build` chạy, chuỗi bí mật ấy bị dán thẳng vào `dist/assets/index-[hash].js` và gửi xuống trình duyệt của mọi người truy cập.
+
+**Cách tránh:** Xem mọi biến có tiền tố `VITE_` là dữ liệu công khai. Bất kỳ tích hợp nào cần secret key phải đi qua endpoint backend/BFF của bạn, nơi biến môi trường chỉ tồn tại trên máy chủ.
+
+### Đổi biến môi trường trên máy chủ nhưng không build lại SPA
+
+Bạn sửa `VITE_API_BASE_URL` trên bảng cấu hình của dịch vụ hosting hoặc file môi trường của container đang phục vụ `dist/`, khởi động lại web server, nhưng ứng dụng vẫn gọi về địa chỉ cũ. Lý do là `import.meta.env.VITE_API_BASE_URL` đã biến thành một chuỗi cố định ngay từ lúc chạy `vite build`.
+
+**Cách tránh:** Với cấu hình build-time, luôn kích hoạt lại bước `npm run build` sau khi đổi biến `VITE_*`. Nếu quy trình yêu cầu đổi cấu hình mà không build lại bundle, tách riêng tham số công khai đó sang `public/runtime-config.json` như đã minh họa ở trên.
+
+### Chỉ kiểm tra bằng vite preview rồi tưởng máy chủ tĩnh đã có fallback
+
+Bấm F5 tại `/releases/v2-4-0` trên `npm run dev` và `npm run preview` đều chạy ngon lành vì cả hai đều bật sẵn SPA fallback. Đến lúc đưa `dist/` lên Nginx hoặc một bucket tĩnh chưa cấu hình rule, toàn bộ deep link bỗng trả lỗi 404.
+
+**Cách tránh:** Luôn kiểm tra tệp cấu hình hosting (`nginx.conf`, `_redirects`, `vercel.json` hoặc kiểm tra không có `404.html` chặn SPA fallback trên Cloudflare Pages) và tự mô phỏng lại bước tắt/bật fallback tại máy cục bộ trước khi phát hành.
+
+### Viết luật rewrite quá rộng khiến file JS hoặc CSS bị trả về dạng HTML
+
+Một số cấu hình mẫu viết tắt kiểu rewrite mọi đường dẫn không tồn tại về `/index.html`, không loại trừ `/assets/`. Khi trình duyệt yêu cầu một lazy chunk cũ (hoặc đường dẫn asset bị sai), máy chủ lại trả mã `200 OK` cùng nội dung HTML của `index.html`. Kết quả là Console báo lỗi khó hiểu: `Failed to load module script: Expected a JavaScript-or-Wasm module script but the server responded with a MIME type of "text/html"`.
+
+**Cách tránh:** Luôn đặt nhánh riêng trả `404` cho `/assets/` (và `/api/` nếu đi chung domain) trước nhánh fallback chung về `index.html`. Kết hợp lắng nghe sự kiện `vite:preloadError` (đã hướng dẫn ở bài [Navigation guards và lazy routes](../routing-va-trang-thai/guards-va-lazy-routes.mdx)) để xử lý êm đẹp khi người dùng bấm vào chunk cũ sau đợt phát hành mới.
+
+### Cache cứng file index html làm người dùng giữ mãi danh sách chunk cũ
+
+Cấu hình một quy tắc `Cache-Control: max-age=31536000` phủ toàn bộ thư mục `dist/` khiến trình duyệt giữ nguyên bản `index.html` cũ. Sau đợt deploy tiếp theo, tên tệp có content hash trong `dist/assets/` đã đổi, nhưng `index.html` cũ trong cache trình duyệt vẫn yêu cầu các tên chunk cũ và làm ứng dụng lỗi tải trang.
+
+**Cách tránh:** Chia chính sách cache làm hai tầng: `no-cache` cho `index.html` (và `runtime-config.json` nếu có), còn `public, max-age=31536000, immutable` chỉ áp dụng cho thư mục `dist/assets/` chứa tệp có content hash.
+
+### Quên truyền BASE URL cho Vue Router khi triển khai ở subpath
+
+Bạn đã thêm `base: '/release-board/'` vào `vite.config.js` nên file JS/CSS tải được, nhưng trong `src/router/index.js` vẫn viết `createWebHistory()` không tham số. Khi mở `/release-board/`, Vue Router nhận đường dẫn `/release-board/` thay vì `/` và rơi thẳng vào `NotFoundView`.
+
+**Cách tránh:** Luôn viết `createWebHistory(import.meta.env.BASE_URL)` ngay từ lúc khởi tạo router. Với mọi URL tệp đặt trong `public/` (như `runtime-config.json`), ghép thêm tiền tố `${import.meta.env.BASE_URL}` thay vì viết cứng dấu `/` ở đầu.
+
+### Đọc import meta env bằng khóa động nên giá trị bị rỗng sau khi build
+
+Đoạn mã sau chạy ổn trên `vite dev`, nhưng thường hỏng sau khi chạy `vite build`:
+
+```js
+// Tránh viết kiểu tra cứu động này với import.meta.env
+function readEnv(name) {
+  return import.meta.env[name]
+}
+const apiBaseUrl = readEnv('VITE_API_BASE_URL')
+```
+
+Vì Vite thực hiện thay thế tĩnh trên mã nguồn lúc build, các biểu thức `import.meta.env[name]` không khớp với khóa tường minh `import.meta.env.VITE_API_BASE_URL`.
+
+**Cách tránh:** Luôn truy cập trực tiếp bằng tên khóa cố định (`import.meta.env.VITE_API_BASE_URL`) trong một tệp cấu hình tập trung như `src/config/env.js`.
+
+## Bài tập ngắn
+
+Mở rộng ví dụ **ReleaseBoard** theo kịch bản chuẩn bị một bản build **staging** đặt dưới subpath `/release-board/`:
+
+1. Tạo tệp `.env.staging` với `VITE_APP_ENV=staging`, `VITE_API_BASE_URL=https://staging-api.example.com` và `VITE_RELEASE_CHANNEL=rc`.
+2. Thêm script `"build:staging"` vào `package.json` chạy `vite build --mode staging` và cập nhật `vite.config.js` sao cho `base` nhận `/release-board/` khi chạy ở mode `staging` (còn các mode khác giữ `'/'`).
+3. Chạy `npm run build:staging` rồi kiểm tra trong `dist/index.html` xem đường dẫn tới bundle JS/CSS đã có tiền tố `/release-board/assets/` chưa, đồng thời mở `npm run preview` tại `http://localhost:4173/release-board/releases/v2-4-0` và `/release-board/environment` để đối chiếu.
+4. Viết đoạn cấu hình Nginx cho hai nhánh `/release-board/assets/` và `/release-board/` đảm bảo: F5 tại `/release-board/releases/v2-4-0` trả `dist/index.html`, còn yêu cầu `/release-board/assets/missing.js` vẫn trả HTTP `404`.
+
+<Accordions type="single">
+  <Accordion title="Gợi ý và lời giải đối chiếu">
+    **1. Tệp `.env.staging`:**
+
+    ```dotenv
+    VITE_APP_ENV=staging
+    VITE_API_BASE_URL=https://staging-api.example.com
+    VITE_RELEASE_CHANNEL=rc
+    ```
+
+    **2. Script trong `package.json` và `vite.config.js` đọc tham số `mode`:**
+
+    ```json
+    {
+      "scripts": {
+        "dev": "vite",
+        "build": "vite build",
+        "build:staging": "vite build --mode staging",
+        "preview": "vite preview"
+      }
+    }
+    ```
+
+    ```js
+    // vite.config.js
+    import { defineConfig } from 'vite'
+    import vue from '@vitejs/plugin-vue'
+
+    export default defineConfig(({ mode }) => ({
+      plugins: [vue()],
+      base: mode === 'staging' ? '/release-board/' : '/',
+      build: {
+        outDir: 'dist',
+        sourcemap: 'hidden',
+      },
+    }))
+    ```
+
+    **3. Điểm cần tự kiểm tra sau `npm run build:staging`:**
+
+    - Trong `dist/index.html`, các thẻ `<script type="module">` và `<link rel="stylesheet">` phải có đường dẫn bắt đầu bằng `/release-board/assets/`.
+    - Trong `src/router/index.js`, `createWebHistory(import.meta.env.BASE_URL)` tự nhận `/release-board/` mà không cần sửa code router.
+    - Mở `http://localhost:4173/release-board/environment` trên `npm run preview` thấy `MODE: staging`, `BASE_URL: /release-board/`, `VITE_APP_ENV: staging` và `VITE_API_BASE_URL: https://staging-api.example.com`.
+    - Mở `http://localhost:4173/release-board/releases/v2-4-0` rồi bấm F5: màn hình `ReleaseDetailView` vẫn hiển thị đúng bản `v2.4.0`.
+
+    **4. Cấu hình Nginx cho subpath `/release-board/`:**
+
+    ```nginx
+    location /release-board/assets/ {
+      alias /var/www/release-board/dist/assets/;
+      add_header Cache-Control "public, max-age=31536000, immutable";
+      try_files $uri =404;
+    }
+
+    location = /release-board/runtime-config.json {
+      alias /var/www/release-board/dist/runtime-config.json;
+      add_header Cache-Control "no-cache";
+      try_files $uri =404;
+    }
+
+    location /release-board/ {
+      alias /var/www/release-board/dist/;
+      try_files $uri $uri/ /release-board/index.html;
+    }
+
+    location = /release-board/index.html {
+      alias /var/www/release-board/dist/index.html;
+      add_header Cache-Control "no-cache";
+    }
+    ```
+  </Accordion>
+</Accordions>
+
+## Nguồn chính thức
+
+Toàn bộ quy trình `vite build`, cơ chế thay thế tĩnh biến môi trường `VITE_*`, cấu hình `base` và các mẫu thiết lập history fallback được đối chiếu từ tài liệu chính thức của Vite, Vue và Vue Router:
+
+- [Building for Production — Vite](https://vite.dev/guide/build.html): giải thích quy trình đóng gói với Rollup, tùy chọn `base`, `build.sourcemap`, cấu trúc thư mục `dist/` và chia chunk.
+- [Env Variables and Modes — Vite](https://vite.dev/guide/env-and-mode.html): thứ tự ưu tiên nạp `.env`, cờ `--mode`, tiền tố `VITE_` và cơ chế thay thế tĩnh của `import.meta.env`.
+- [Deploying a Static Site — Vite](https://vite.dev/guide/static-deploy.html): cách kiểm tra bản build bằng `vite preview` và hướng dẫn cấu hình triển khai cho các nền tảng hosting tĩnh.
+- [Production Deployment — Vue.js](https://vuejs.org/guide/best-practices/production-deployment.html): hướng dẫn chính thức khi đưa ứng dụng Vue 3 lên production bằng Vite.
+- [Different History Modes & Example Server Configurations — Vue Router](https://router.vuejs.org/guide/essentials/history-mode.html): giải thích `createWebHistory()` và mẫu cấu hình fallback cho Nginx, Apache, Netlify, Vercel cùng lưu ý về HTTP 404.
+
+## Bước tiếp theo
+
+Khi đã đóng gói và thiết lập hosting SPA vững vàng, bạn có thể tiếp tục sang cách chọn chế độ render phía server/tĩnh với Nuxt, đo đạc tối ưu kích thước bundle hoặc gỡ lỗi routing và hydration:
+
+<Cards>
+  <Card
+    title="SSR và SSG với Nuxt"
+    href="/docs/trien-khai-va-production/ssr-va-ssg-voi-nuxt"
+    description="Phân biệt CSR, SSR và SSG; chọn cách render phù hợp khi SPA thuần không đáp ứng đủ nhu cầu SEO hay tải trang đầu."
+  />
+  <Card
+    title="Hiệu năng Vue"
+    href="/docs/trien-khai-va-production/hieu-nang"
+    description="Đo trước khi tối ưu, phân tích kích thước bundle sau khi build và giảm công việc render ở danh sách lớn."
+  />
+  <Card
+    title="Lỗi routing và hydration"
+    href="/docs/go-loi/loi-routing-va-hydration"
+    description="Phân biệt 404 khi tải lại route phía client với cảnh báo server và client render ra HTML khác nhau."
+  />
+  <Card
+    title="Accessibility và an toàn khi render"
+    href="/docs/trien-khai-va-production/accessibility-va-an-toan-render"
+    description="Giữ tương tác bàn phím, quản lý focus và tránh render HTML không tin cậy trên bản production."
+  />
+</Cards>

@@ -3,8 +3,629 @@ title: "Điều kiện, danh sách và key"
 description: "Dùng v-if, v-show và v-for; hiểu vì sao key ổn định giúp Vue giữ đúng identity của từng phần tử."
 ---
 
-Dùng v-if, v-show và v-for; hiểu vì sao key ổn định giúp Vue giữ đúng identity của từng phần tử.
+import { Accordion, Accordions } from 'fumadocs-ui/components/accordion';
+
+Hình dung bạn đang xây một màn hình quản lý công việc: khi dữ liệu chưa tải xong thì hiện trạng thái loading, khi bấm nút thì bật tắt thanh bộ lọc, còn phần thân là danh sách từng việc kèm một ô ghi chú nhỏ. Mọi thứ trông ổn cho đến lúc bạn gõ dở một dòng ghi chú ở việc đầu tiên, bấm xóa việc đó đi, và thấy dòng ghi chú vừa gõ bỗng "nhảy" sang việc thứ hai.
+
+Lỗi này không phải do Vue chạy sai. Nó xảy ra vì cách bạn điều khiển phần tử xuất hiện trên DOM và cách Vue nhận diện từng phần tử trong danh sách. Bài này giúp bạn làm chủ `v-if`, `v-show`, `v-for` và `:key` trong Vue 3 để kiểm soát đúng cả giao diện lẫn state bên trong từng phần tử.
 
 <Callout type="info">
-  Đây là bài khung. Nội dung, ví dụ và bài thực hành sẽ được bổ sung ở lượt biên soạn chi tiết.
+  Các ví dụ trong bài dùng Vue 3 Composition API với `<script setup>`. Bạn nên nắm trước cách khai báo state bằng `ref()` và cú pháp nội suy cơ bản ở bài [Cú pháp template](./cu-phap-template.mdx).
 </Callout>
+
+## Mục lục
+
+- [Render theo điều kiện với v-if và v-show](#render-theo-điều-kiện-với-v-if-và-v-show)
+  - [Phân nhánh với v-if, v-else-if và v-else](#phân-nhánh-với-v-if-v-else-if-và-v-else)
+  - [Ẩn hiện nhanh bằng v-show](#ẩn-hiện-nhanh-bằng-v-show)
+  - [Khi nào chọn v-if, khi nào chọn v-show?](#khi-nào-chọn-v-if-khi-nào-chọn-v-show)
+- [Render danh sách với v-for](#render-danh-sách-với-v-for)
+  - [Lặp qua mảng, object và dãy số](#lặp-qua-mảng-object-và-dãy-số)
+  - [Nhóm nhiều phần tử cùng lúc với template v-for](#nhóm-nhiều-phần-tử-cùng-lúc-với-template-v-for)
+  - [Lọc và sắp xếp danh sách bằng computed](#lọc-và-sắp-xếp-danh-sách-bằng-computed)
+- [Tại sao key ổn định lại quyết định đúng sai của danh sách?](#tại-sao-key-ổn-định-lại-quyết-định-đúng-sai-của-danh-sách)
+  - [Cơ chế in-place patch mặc định của Vue](#cơ-chế-in-place-patch-mặc-định-của-vue)
+  - [Điều gì xảy ra khi bỏ qua key hoặc dùng index làm key?](#điều-gì-xảy-ra-khi-bỏ-qua-key-hoặc-dùng-index-làm-key)
+  - [Cách chọn key đúng và mẹo ép reset component bằng key](#cách-chọn-key-đúng-và-mẹo-ép-reset-component-bằng-key)
+- [Những lỗi hay gặp và cách tránh](#những-lỗi-hay-gặp-và-cách-tránh)
+  - [Đặt v-if và v-for trên cùng một phần tử](#đặt-v-if-và-v-for-trên-cùng-một-phần-tử)
+  - [Dùng Math.random(), Date.now() hoặc object làm key](#dùng-mathrandom-datenow-hoặc-object-làm-key)
+  - [Gọi sort() hoặc reverse() trực tiếp trong computed](#gọi-sort-hoặc-reverse-trực-tiếp-trong-computed)
+  - [Đặt v-show trên thẻ template hoặc ghép với v-else](#đặt-v-show-trên-thẻ-template-hoặc-ghép-với-v-else)
+- [Ví dụ tổng hợp: bảng công việc có lọc và ghi chú cục bộ](#ví-dụ-tổng-hợp-bảng-công-việc-có-lọc-và-ghi-chú-cục-bộ)
+- [Bài tập ngắn](#bài-tập-ngắn)
+  - [Bài 1: Sửa lỗi v-if đi cùng v-for và chọn directive phù hợp](#bài-1-sửa-lỗi-v-if-đi-cùng-v-for-và-chọn-directive-phù-hợp)
+  - [Bài 2: Chẩn đoán bug lệch trạng thái khi xóa phần tử](#bài-2-chẩn-đoán-bug-lệch-trạng-thái-khi-xóa-phần-tử)
+  - [Bài 3: Sắp xếp danh sách an toàn bằng computed](#bài-3-sắp-xếp-danh-sách-an-toàn-bằng-computed)
+- [Tài liệu chính thức](#tài-liệu-chính-thức)
+- [Bước tiếp theo](#bước-tiếp-theo)
+
+## Render theo điều kiện với v-if và v-show
+
+Khi một khối giao diện chỉ nên xuất hiện trong một trạng thái nhất định, Vue cho bạn hai directive (chỉ thị gắn trực tiếp trên thẻ HTML trong template): `v-if` và `v-show`. Nhìn ngoài màn hình thì hai cách này giống hệt nhau lúc ẩn hoặc hiện, nhưng bên dưới DOM chúng vận hành theo hai cơ chế hoàn toàn khác.
+
+### Phân nhánh với v-if, v-else-if và v-else
+
+`v-if` quyết định một phần tử có thực sự tồn tại trong cây DOM hay không. Khi biểu thức điều kiện là falsy, Vue không tạo nút DOM đó (và nếu bên trong có component con thì component con cũng chưa được *mount* — tức chưa khởi tạo và chưa gắn vào trang). Khi điều kiện chuyển từ `true` sang `false`, Vue gỡ bỏ hẳn phần tử đó (*unmount*) cùng toàn bộ event listener và state nội bộ của các component con bên trong.
+
+Hãy xem một khối hiển thị trạng thái tải đơn hàng gồm bốn nhánh độc lập:
+
+```vue
+<script setup>
+import { ref } from 'vue'
+
+const status = ref('loading') // 'loading' | 'error' | 'empty' | 'ready'
+const errorMessage = ref('')
+const orders = ref([])
+</script>
+
+<template>
+  <section>
+    <p v-if="status === 'loading'">Đang tải danh sách đơn hàng...</p>
+
+    <div v-else-if="status === 'error'" role="alert">
+      <p>Không thể tải dữ liệu: {{ errorMessage }}</p>
+    </div>
+
+    <p v-else-if="orders.length === 0">Chưa có đơn hàng nào trong hôm nay.</p>
+
+    <template v-else>
+      <h2>Đơn hàng hôm nay ({{ orders.length }})</h2>
+      <p>Chọn một đơn để xem chi tiết giao nhận.</p>
+    </template>
+  </section>
+</template>
+```
+
+Hai quy tắc nhỏ bạn cần nhớ khi viết chuỗi phân nhánh này:
+
+1. `v-else-if` và `v-else` phải đứng **ngay liền kề** sau phần tử mang `v-if` hoặc `v-else-if`. Nếu bạn chèn một thẻ `<div>` bình thường vào giữa, Vue sẽ không nối được nhánh và báo cảnh báo biên dịch.
+2. Khi muốn ẩn hiện cùng lúc nhiều thẻ anh em mà không muốn sinh thêm một thẻ `<div>` thừa làm vỡ bố cục CSS (như Flex hoặc Grid), hãy bọc chúng bằng `<template v-if="...">` như nhánh `v-else` ở ví dụ trên. Thẻ `<template>` chỉ đóng vai trò khung nhóm ở lúc biên dịch và hoàn toàn không xuất hiện trong HTML đầu ra.
+
+### Ẩn hiện nhanh bằng v-show
+
+Trái với `v-if`, `v-show` **luôn luôn render** phần tử vào DOM ngay từ đầu. Khi điều kiện là falsy, Vue chỉ gắn thêm thuộc tính CSS nội tuyến `display: none` lên phần tử đó; khi điều kiện bật lại thành truthy, Vue khôi phục giá trị `display` ban đầu.
+
+Điểm ăn tiền của `v-show` là mọi trạng thái đang nằm trên DOM hoặc trong component con đều được giữ nguyên qua các lần ẩn hiện. Ví dụ, bạn có một thanh bộ lọc nâng cao mà người dùng hay bấm đóng mở liên tục để xem rộng bảng dữ liệu:
+
+```vue
+<script setup>
+import { ref } from 'vue'
+
+const showFilters = ref(false)
+const keyword = ref('')
+</script>
+
+<template>
+  <button type="button" @click="showFilters = !showFilters">
+    {{ showFilters ? 'Ẩn bộ lọc' : 'Mở bộ lọc' }}
+  </button>
+
+  <div v-show="showFilters" class="filter-panel">
+    <label>
+      Tìm theo mã đơn
+      <input v-model="keyword" placeholder="VD: DH-1024" />
+    </label>
+  </div>
+</template>
+```
+
+Khi người dùng bấm "Ẩn bộ lọc", Vue không hủy `<div class="filter-panel">` hay các component con của nó. Mở lại panel không chạy lại chu kỳ mount, nên state cục bộ vẫn còn. Đừng dựa vào `v-show` để giữ focus: phần tử bị `display: none` không còn nhận focus.
+
+<Callout type="warn" title="Giới hạn của v-show">
+  `v-show` không hỗ trợ thẻ `<template>` (vì `<template>` không phải phần tử DOM thật để gắn CSS `display: none`) và cũng không đi kèm với `v-else`. Nếu cần hai nhánh đối lập hoặc cần nhóm nhiều thẻ không vỏ bọc, hãy dùng `v-if`.
+</Callout>
+
+### Khi nào chọn v-if, khi nào chọn v-show?
+
+Sơ đồ dưới đây đối chiếu những gì Vue làm với DOM và state cục bộ ở hai chế độ. Bạn có thể chuyển tab để so sánh trực tiếp đường đi của `v-if` và `v-show`.
+
+```d2 mode=tabs title="So sánh vòng đời DOM của v-if và v-show"
+direction: down
+state: "Biến điều kiện đổi\n(false -> true -> false)"
+mode: "v-if: Tháo lắp DOM thật"
+dom: "DOM & Component con\n(false: unmount hẳn, không tạo node)"
+cost: "Kết quả: Reset state cục bộ,\nrender đầu nhẹ, đổi trạng thái nặng hơn"
+
+state -> mode
+mode -> dom
+dom -> cost
+
+scenarios: {
+  "v-show": {
+    mode: "v-show: Bật tắt CSS display"
+    dom: "DOM & Component con\n(false: vẫn mount sẵn, chỉ đặt display: none)"
+    cost: "Kết quả: Giữ nguyên state cục bộ,\nrender đầu nặng hơn, đổi trạng thái rất nhanh"
+  }
+}
+```
+
+Bảng so sánh nhanh để bạn tra cứu khi viết code:
+
+| Tiêu chí | `v-if` | `v-show` |
+| --- | --- | --- |
+| Tồn tại trong DOM khi điều kiện `false` | Không | Có (`display: none`) |
+| Chi phí render lần đầu khi `false` | Thấp (lazy, chưa mount) | Cao hơn (vẫn mount ngay) |
+| Chi phí mỗi lần bật/tắt | Cao hơn (hủy và tạo lại DOM/component) | Rất thấp (đổi một thuộc tính CSS) |
+| State nội bộ của component con khi ẩn | Bị reset khi hiện lại | Được giữ nguyên |
+| Dùng được trên `<template>` và `v-else` | Có | Không |
+
+**Mặc định mình chọn `v-if`.** Trong đa số trường hợp — chẳng hạn kiểm tra quyền truy cập, kiểm tra `user !== null` trước khi đọc `user.name`, hay hiển thị modal nặng chỉ mở vài lần — `v-if` an toàn hơn và tránh phải render sẵn những phần người dùng có khi chẳng bao giờ bấm tới. Chỉ chuyển sang `v-show` khi một khối giao diện bị bật tắt liên tục (như tab panel cần giữ trạng thái form, thanh bộ lọc, dropdown) và dữ liệu đầu vào của nó luôn sẵn sàng để render ngay từ đầu.
+
+## Render danh sách với v-for
+
+Khi dữ liệu là một tập hợp (danh sách sản phẩm, mục menu, dòng lịch sử giao dịch), bạn dùng `v-for` để lặp qua từng phần tử và sinh ra các nút DOM tương ứng.
+
+### Lặp qua mảng, object và dãy số
+
+Cú pháp phổ biến nhất của `v-for` là `item in items`, trong đó `items` là nguồn dữ liệu còn `item` là bí danh (alias) cho phần tử ở vòng lặp hiện tại. Bạn có thể lấy thêm chỉ số `index` bằng cặp ngoặc `(item, index) in items`, hoặc dùng cú pháp *destructuring* (bóc tách thuộc tính của JavaScript) ngay trong biểu thức lặp.
+
+```vue
+<script setup>
+import { ref } from 'vue'
+
+const tasks = ref([
+  { id: 't-1', title: 'Viết tài liệu API', priority: 'Cao' },
+  { id: 't-2', title: 'Rà soát pull request', priority: 'Trung bình' },
+  { id: 't-3', title: 'Cập nhật changelog', priority: 'Thấp' },
+])
+
+const projectMeta = ref({
+  owner: 'Nhóm Frontend',
+  sprint: 'Sprint 14',
+  status: 'Đang triển khai',
+})
+</script>
+
+<template>
+  <!-- 1. Lặp qua mảng (có thể destructure trực tiếp) -->
+  <ul>
+    <li v-for="({ id, title, priority }, index) in tasks" :key="id">
+      {{ index + 1 }}. {{ title }} — Ưu tiên: {{ priority }}
+    </li>
+  </ul>
+
+  <!-- 2. Lặp qua thuộc tính của object: thứ tự tham số là (value, key, index) -->
+  <dl>
+    <div v-for="(value, key) in projectMeta" :key="key">
+      <dt>{{ key }}</dt>
+      <dd>{{ value }}</dd>
+    </div>
+  </dl>
+
+  <!-- 3. Lặp theo dãy số: n chạy từ 1 đến 5 (không phải từ 0!) -->
+  <div class="rating">
+    <span v-for="n in 5" :key="n">★ {{ n }}</span>
+  </div>
+</template>
+```
+
+Một chi tiết dễ nhầm ở dạng thứ ba: khi viết `v-for="n in 5"`, biến `n` bắt đầu từ **1** (`1, 2, 3, 4, 5`), không phải từ `0` như vòng `for` trong JavaScript. Còn với object, tham số đầu tiên luôn là **giá trị** (`value`), tham số thứ hai mới là tên thuộc tính (`key`), đi theo đúng thứ tự duyệt của `Object.values()`.
+
+Ngoài ra, bạn có thể viết `of` thay cho `in` (`v-for="task of tasks"`) nếu thích cảm giác gần với `for...of` của JavaScript; Vue xử lý cả hai giống hệt nhau. Khi gắn `v-for` trực tiếp lên một component tự định nghĩa (như `<TaskItem v-for="task in tasks" :key="task.id" :task="task" />`), Vue không tự động truyền dữ liệu vòng lặp vào bên trong component con — bạn luôn cần truyền rõ qua props và gắn kèm `:key`.
+
+### Nhóm nhiều phần tử cùng lúc với template v-for
+
+Giống như `v-if`, đôi khi mỗi phần tử trong mảng cần render ra hai thẻ anh em mà bạn không muốn bọc thêm một thẻ `<div>` ở ngoài — chẳng hạn một cặp `<dt>` và `<dd>` trong danh sách định nghĩa `<dl>`, hoặc một tiêu đề đi kèm dòng mô tả trong lưới CSS. Lúc này hãy đặt `v-for` lên thẻ `<template>`:
+
+```vue
+<template>
+  <dl>
+    <template v-for="task in tasks" :key="task.id">
+      <dt>{{ task.title }}</dt>
+      <dd>Mức ưu tiên: {{ task.priority }}</dd>
+    </template>
+  </dl>
+</template>
+```
+
+Lưu ý điểm khác biệt quan trọng của Vue 3: `:key` phải đặt **ngay trên thẻ `<template>`**, không đặt lặp lại trên từng thẻ `<dt>` / `<dd>` bên trong (cách cũ của Vue 2).
+
+### Lọc và sắp xếp danh sách bằng computed
+
+Trong thực tế, rất ít khi bạn chỉ in nguyên xi mảng gốc ra màn hình. Người dùng sẽ muốn lọc theo từ khóa, ẩn các việc đã hoàn thành, hoặc sắp xếp theo hạn chót.
+
+Vue 3 tự động theo dõi (*reactive*) khi bạn gọi các phương thức thay đổi mảng gốc như `push()`, `pop()`, `shift()`, `unshift()`, `splice()`, `sort()`, `reverse()`, hoặc khi bạn gán một mảng mới vào `tasks.value`. Tuy nhiên, để **hiển thị một góc nhìn đã lọc hoặc đã sắp xếp** mà không làm hỏng dữ liệu gốc, hãy dùng `computed()` (giá trị tính toán được cache và tự cập nhật khi phụ thuộc thay đổi):
+
+```vue
+<script setup>
+import { computed, ref } from 'vue'
+
+const tasks = ref([
+  { id: 't-1', title: 'Viết tài liệu API', done: false, estimateHours: 4 },
+  { id: 't-2', title: 'Rà soát pull request', done: true, estimateHours: 1 },
+  { id: 't-3', title: 'Tối ưu câu truy vấn', done: false, estimateHours: 6 },
+])
+
+const hideDone = ref(false)
+const sortByEstimate = ref(false)
+
+const visibleTasks = computed(() => {
+  const filtered = hideDone.value
+    ? tasks.value.filter((task) => !task.done)
+    : tasks.value
+
+  if (!sortByEstimate.value) {
+    return filtered
+  }
+
+  // Tạo bản sao bằng [...filtered] trước khi sort để không mutate mảng gốc
+  return [...filtered].sort((a, b) => a.estimateHours - b.estimateHours)
+})
+</script>
+
+<template>
+  <ul>
+    <li v-for="task in visibleTasks" :key="task.id">
+      {{ task.title }} ({{ task.estimateHours }} giờ)
+    </li>
+  </ul>
+</template>
+```
+
+Cách tách này giữ cho `<template>` gọn sạch, đồng thời Vue chỉ chạy lại hàm lọc và sắp xếp khi `tasks`, `hideDone` hoặc `sortByEstimate` thực sự thay đổi.
+
+## Tại sao key ổn định lại quyết định đúng sai của danh sách?
+
+Đây là phần giải thích cho lỗi "ghi chú nhảy sang việc tiếp theo" mà mình nhắc ở đầu bài. Nhiều người quen gắn `:key="index"` chỉ để tắt cảnh báo của ESLint mà không rõ Vue thực sự làm gì với thuộc tính `:key`.
+
+### Cơ chế in-place patch mặc định của Vue
+
+Khi một mảng thay đổi thứ tự hoặc bị xóa phần tử ở đầu, nếu bạn **không cung cấp `:key`** (hoặc dùng `:key="index"`), Vue áp dụng chiến lược mặc định gọi là **in-place patch** (vá tại chỗ). Thay vì di chuyển các nút DOM thật để khớp với vị trí mới của dữ liệu, Vue giữ nguyên khung DOM tại từng vị trí `0, 1, 2...` rồi ghi đè lại nội dung văn bản và props cho khớp với phần tử mới ở vị trí đó.
+
+Bạn có thể hình dung như một dãy ghế đánh số `0, 1, 2` trong phòng họp, trên mỗi ghế có sẵn một tờ giấy nháp. Khi người ngồi ở ghế `0` rời đi, thay vì dọn cả cái ghế `0` kèm tờ giấy nháp ra khỏi phòng, ban tổ chức bảo mọi người dịch sang trái một ghế — và để nguyên tờ giấy nháp trên từng cái ghế cũ. Kết quả là người thứ hai dịch lên ghế `0` sẽ nhìn thấy tờ giấy nháp của người đầu tiên!
+
+Phép ẩn dụ này dừng lại ở chỗ: nếu bạn bind toàn bộ dữ liệu vào mảng reactive (như `v-model="task.note"`), nội dung giấy nháp đó cũng bị Vue ghi đè lại nên bề ngoài trông vẫn "đúng". Nhưng hễ có bất kỳ **trạng thái cục bộ nào không đi qua mảng dữ liệu** — như `<input>` chưa bind, trạng thái mở/đóng của `<details>`, focus con trỏ chuột, CSS transition, hay `ref()` khai báo bên trong một component con — trạng thái đó sẽ dính chặt vào cái ghế DOM cũ và đi nhầm sang phần tử khác.
+
+### Điều gì xảy ra khi bỏ qua key hoặc dùng index làm key?
+
+Hãy xem sơ đồ dưới đây mô phỏng chính xác điều diễn ra khi bạn xóa phần tử `A` khỏi danh sách `[A, B, C]`. Chuyển sang tab thứ hai để thấy sự khác biệt khi gắn `:key="item.id"`.
+
+```d2 mode=tabs title="So sánh cập nhật DOM khi xóa phần tử đầu tiên (A)"
+direction: right
+
+before: "Trước khi xóa A" {
+  r0: "Vị trí 0: A\nGhi chú nháp: 'Gọi khách'"
+  r1: "Vị trí 1: B\nGhi chú nháp: (trống)"
+  r2: "Vị trí 2: C\nGhi chú nháp: (trống)"
+}
+
+after: "Sau khi xóa A (key = index)" {
+  n0: "DOM 0 tái sử dụng -> hiện B\nNhưng giữ nháp 'Gọi khách'!"
+  n1: "DOM 1 tái sử dụng -> hiện C\nGhi chú nháp: (trống)"
+  n2: "DOM 2 bị gỡ khỏi trang"
+}
+
+before.r0 -> after.n0: "Khớp index 0 -> vá chữ A thành B"
+before.r1 -> after.n1: "Khớp index 1 -> vá chữ B thành C"
+before.r2 -> after.n2: "Thừa vị trí 2 -> xóa DOM 2"
+
+scenarios: {
+  "Dùng key = item.id": {
+    before.r0: "id=1: A\nGhi chú nháp: 'Gọi khách'"
+    before.r1: "id=2: B\nGhi chú nháp: (trống)"
+    before.r2: "id=3: C\nGhi chú nháp: (trống)"
+
+    after: "Sau khi xóa A (key = item.id)"
+    after.n0: "DOM id=1 bị hủy hoàn toàn\n(nháp 'Gọi khách' mất cùng A)"
+    after.n1: "DOM id=2 giữ nguyên -> hiện B\nGhi chú nháp: (trống)"
+    after.n2: "DOM id=3 giữ nguyên -> hiện C\nGhi chú nháp: (trống)"
+
+    (before.r0 -> after.n0)[0]: "id=1 không còn -> unmount"
+    (before.r1 -> after.n1)[0]: "Khớp đúng id=2 -> giữ DOM B"
+    (before.r2 -> after.n2)[0]: "Khớp đúng id=3 -> giữ DOM C"
+  }
+}
+```
+
+Bạn có thể tái hiện ngay bug này bằng một component 25 dòng. Trong ví dụ sau, ô `<input>` cố tình không dùng `v-model` vào mảng `items` (mô phỏng trạng thái DOM cục bộ hoặc state nội bộ của component con):
+
+```vue
+<script setup>
+import { ref } from 'vue'
+
+const items = ref([
+  { id: 101, name: 'Kiểm tra đơn hàng' },
+  { id: 102, name: 'Gửi hóa đơn' },
+  { id: 103, name: 'Đóng gói giao vận' },
+])
+
+function removeItem(id) {
+  items.value = items.value.filter((item) => item.id !== id)
+}
+</script>
+
+<template>
+  <ul>
+    <!-- Đổi :key="item.id" thành :key="index" rồi gõ vào ô đầu tiên và bấm Xóa để thấy lỗi -->
+    <li v-for="item in items" :key="item.id">
+      <span>{{ item.name }}</span>
+      <input type="text" placeholder="Ghi chú nhanh..." />
+      <button type="button" @click="removeItem(item.id)">Xóa</button>
+    </li>
+  </ul>
+</template>
+```
+
+Nếu bạn đổi `:key="item.id"` thành `:key="index"`, gõ chữ `"Gấp"` vào ô của dòng `"Kiểm tra đơn hàng"` rồi bấm **Xóa**, dòng `"Gửi hóa đơn"` sẽ nhảy lên vị trí đầu và mang theo chữ `"Gấp"` không thuộc về nó. Khi giữ `:key="item.id"`, Vue nhận ra node có `key = 101` đã biến mất nên gỡ đúng dòng đầu tiên khỏi DOM, còn node `102` và `103` giữ nguyên trạng thái riêng của từng dòng.
+
+### Cách chọn key đúng và mẹo ép reset component bằng key
+
+Một `:key` tốt phải thỏa mãn đủ ba tiêu chí:
+
+1. **Là giá trị nguyên thủy** (`string` hoặc `number`).
+2. **Duy nhất giữa các phần tử anh em** trong cùng một vòng `v-for` (không cần duy nhất toàn ứng dụng).
+3. **Ổn định qua các lần render lại** — tức là gắn với *identity* (định danh thật) của bản ghi dữ liệu như `id` từ database, mã SKU, hoặc một mã sinh một lần lúc tạo mới item (chẳng hạn `crypto.randomUUID()`).
+
+Vậy có bao giờ dùng `:key="index"` được không? Có, nhưng chỉ khi danh sách thỏa **đồng thời** hai điều kiện: mảng không bao giờ bị thêm/xóa/đảo thứ tự/lọc giữa chừng, và mỗi dòng hoàn toàn chỉ hiển thị văn bản tĩnh không có state cục bộ hay component con có trạng thái. Nói ngắn gọn: hễ dữ liệu có `id` thật (hoặc bạn tạo được ID lúc khởi tạo dữ liệu), hãy luôn dùng `id` đó làm `:key` thay vì `index`.
+
+Ngoài `v-for`, `:key` còn có một công dụng thực tế rất hay trên **một component đơn lẻ**: ép Vue hủy và tạo mới component khi bạn muốn reset sạch toàn bộ state cục bộ của nó. Chẳng hạn khi người dùng chuyển từ việc sửa khách hàng A sang khách hàng B trên cùng một form:
+
+```vue
+<template>
+  <!-- Khi selectedCustomerId đổi, Vue unmount form cũ và mount mới hoàn toàn -->
+  <CustomerEditForm :key="selectedCustomerId" :customer-id="selectedCustomerId" />
+</template>
+```
+
+Thay vì phải viết nhiều đoạn `watch()` để xóa tay từng biến lỗi validation, trạng thái đã chỉnh sửa (dirty) hay tab đang chọn bên trong `CustomerEditForm`, chỉ một thuộc tính `:key` đủ đảm bảo form luôn khởi động lại từ trạng thái sạch.
+
+## Những lỗi hay gặp và cách tránh
+
+### Đặt v-if và v-for trên cùng một phần tử
+
+Đây là bẫy kinh điển nhất khi mới học Vue 3 — và đặc biệt dễ nhầm với những bạn từng làm Vue 2.
+
+Trong **Vue 3**, khi đặt cả `v-if` và `v-for` trên cùng một thẻ, **`v-if` được đánh giá trước `v-for`** (ngược lại với Vue 2). Hệ quả là biểu thức bên trong `v-if` không thể truy cập biến vòng lặp do `v-for` tạo ra:
+
+```vue
+<!-- ❌ Sai trong Vue 3: biến `task` chưa tồn tại lúc `v-if` chạy -->
+<li v-for="task in tasks" v-if="!task.done" :key="task.id">
+  {{ task.title }}
+</li>
+```
+
+Cách sửa sạch và tối ưu nhất là lọc trước bằng `computed()` (như phần `visibleTasks` ở trên), vì bạn không lặp vô ích qua các phần tử bị ẩn trong mỗi lần render:
+
+```vue
+<!-- ✅ Cách 1 (ưu tiên): lọc danh sách bằng computed -->
+<li v-for="task in activeTasks" :key="task.id">
+  {{ task.title }}
+</li>
+```
+
+Nếu bạn thực sự cần kiểm tra điều kiện theo từng mục ngay tại template (hoặc muốn ẩn cả danh sách khi mảng rỗng), hãy tách hai directive ra hai thẻ khác nhau:
+
+```vue
+<!-- ✅ Cách 2: tách lên <template v-for> khi cần giữ điều kiện trong template -->
+<template v-for="task in tasks" :key="task.id">
+  <li v-if="!task.done">{{ task.title }}</li>
+</template>
+
+<!-- ✅ Hoặc kiểm tra điều kiện chung ở thẻ bọc ngoài -->
+<ul v-if="tasks.length > 0">
+  <li v-for="task in tasks" :key="task.id">{{ task.title }}</li>
+</ul>
+```
+
+### Dùng Math.random(), Date.now() hoặc object làm key
+
+Một số bạn thấy danh sách chưa có `id` liền viết `:key="Math.random()"` ngay trong template. Đừng làm vậy. Mỗi lần component re-render (chỉ cần bạn gõ một ký tự vào ô tìm kiếm), `Math.random()` lại sinh ra một key mới hoàn toàn. Vue tưởng toàn bộ phần tử cũ đã bị xóa và thay bằng phần tử mới, nên nó unmount và mount lại cả danh sách: ô `<input>` mất focus ngay sau mỗi phím gõ, animation chớp tắt và hiệu năng tụt mạnh.
+
+Tương tự, tránh dùng cả một object làm key (`:key="task"`). Key không phải kiểu nguyên thủy sẽ bị ép kiểu hoặc không so sánh được đúng danh tính, khiến Vue phát cảnh báo và patch sai. Nếu dữ liệu từ nguồn ngoài chưa có `id`, hãy gán ID ổn định **một lần duy nhất lúc nhận hoặc tạo dữ liệu** trong `<script setup>`, không sinh ID trong `<template>`.
+
+### Gọi sort() hoặc reverse() trực tiếp trong computed
+
+Trong JavaScript, `Array.prototype.sort()` và `Array.prototype.reverse()` thay đổi (**mutate**) trực tiếp mảng gốc. Nếu bạn viết `return tasks.value.sort(...)` bên trong `computed()`, bạn đang tạo hiệu ứng phụ (side effect) làm đổi trạng thái reactive ngay trong lúc tính toán, dễ dẫn đến vòng lặp cập nhật vô hạn hoặc làm đảo lộn dữ liệu ở các component khác đang dùng chung mảng đó.
+
+Luôn sao chép nông trước khi sắp xếp bằng `[...tasks.value].sort(...)` (hoặc dùng `tasks.value.toSorted(...)` nếu môi trường trình duyệt đích hỗ trợ ES2023).
+
+### Đặt v-show trên thẻ template hoặc ghép với v-else
+
+Viết `<template v-show="isOpen">` sẽ không ẩn được các thẻ bên trong vì `<template>` không tồn tại trong DOM thật để nhận thuộc tính `style="display: none"`. Hãy đổi sang `<template v-if="isOpen">`, hoặc đổi `<template>` thành một thẻ bọc thật như `<div>` nếu bạn thực sự cần hành vi giữ DOM của `v-show`.
+
+## Ví dụ tổng hợp: bảng công việc có lọc và ghi chú cục bộ
+
+Để ghép trọn vẹn mọi kiến thức ở trên vào một tình huống gần với ứng dụng thực tế, dưới đây là một Single-File Component hoàn chỉnh. Hãy chú ý cách từng directive đảm nhận đúng vai trò của nó:
+
+- `v-show` bật tắt thanh bộ lọc mà không tháo DOM; giá trị của các ô lọc được giữ lại.
+- `computed()` lo việc lọc và sắp xếp mà không chạm vào mảng `tasks` gốc.
+- `v-if` / `v-else` chuyển gọn giữa trạng thái danh sách rỗng và danh sách có dữ liệu.
+- `:key="task.id"` bảo toàn đúng ghi chú nháp của từng dòng khi bạn xóa hoặc đổi thứ tự.
+
+```vue
+<script setup>
+import { computed, ref } from 'vue'
+
+const tasks = ref([
+  { id: 'task-1', title: 'Hoàn thiện trang thanh toán', priority: 1, done: false },
+  { id: 'task-2', title: 'Kiểm tra responsive mobile', priority: 2, done: true },
+  { id: 'task-3', title: 'Viết unit test giỏ hàng', priority: 3, done: false },
+])
+
+const newTitle = ref('')
+const showFilterBar = ref(true)
+const onlyActive = ref(false)
+const sortByPriority = ref(true)
+
+const visibleTasks = computed(() => {
+  const filtered = onlyActive.value
+    ? tasks.value.filter((task) => !task.done)
+    : tasks.value
+
+  if (!sortByPriority.value) {
+    return filtered
+  }
+
+  return [...filtered].sort((a, b) => a.priority - b.priority)
+})
+
+function addTask() {
+  const title = newTitle.value.trim()
+  if (!title) return
+
+  tasks.value.unshift({
+    id: crypto.randomUUID(),
+    title,
+    priority: 2,
+    done: false,
+  })
+  newTitle.value = ''
+}
+
+function removeTask(id) {
+  tasks.value = tasks.value.filter((task) => task.id !== id)
+}
+</script>
+
+<template>
+  <section class="task-board">
+    <header>
+      <form @submit.prevent="addTask">
+        <input v-model="newTitle" aria-label="Tên công việc mới" placeholder="Thêm công việc mới..." />
+        <button type="submit">Thêm</button>
+      </form>
+
+      <button type="button" @click="showFilterBar = !showFilterBar">
+        {{ showFilterBar ? 'Ẩn tùy chọn lọc' : 'Hiện tùy chọn lọc' }}
+      </button>
+    </header>
+
+    <!-- v-show: thanh lọc bật tắt thường xuyên, giữ nguyên DOM -->
+    <div v-show="showFilterBar" class="filters">
+      <label>
+        <input v-model="onlyActive" type="checkbox" />
+        Chỉ hiện việc chưa xong
+      </label>
+      <label>
+        <input v-model="sortByPriority" type="checkbox" />
+        Sắp xếp theo mức ưu tiên
+      </label>
+    </div>
+
+    <!-- v-if / v-else: phân nhánh trạng thái danh sách rỗng -->
+    <p v-if="visibleTasks.length === 0">
+      Không có công việc nào khớp bộ lọc hiện tại.
+    </p>
+
+    <ul v-else>
+      <li v-for="task in visibleTasks" :key="task.id">
+        <label>
+          <input v-model="task.done" type="checkbox" />
+          <span>[P{{ task.priority }}] {{ task.title }}</span>
+        </label>
+
+        <!-- Input chưa bind vào task: vẫn bám đúng phần tử nhờ :key="task.id" -->
+        <input type="text" :aria-label="`Ghi chú cho ${task.title}`" placeholder="Ghi chú nháp riêng..." />
+
+        <button type="button" @click="removeTask(task.id)">Xóa</button>
+      </li>
+    </ul>
+  </section>
+</template>
+```
+
+Khi chạy ví dụ này, bạn thử gõ ghi chú nháp vào dòng `"Hoàn thiện trang thanh toán"`, sau đó thêm một việc mới lên đầu mảng bằng `unshift()` hoặc bấm bỏ chọn "Sắp xếp theo mức ưu tiên". Nhờ `id: crypto.randomUUID()` được tạo cố định lúc thêm việc và truyền vào `:key="task.id"`, ô ghi chú nháp sẽ di chuyển theo đúng công việc đó dù vị trí của nó trong mảng thay đổi liên tục.
+
+## Bài tập ngắn
+
+Thử tự giải ba tình huống nhỏ dưới đây trước khi mở phần gợi ý.
+
+### Bài 1: Sửa lỗi `v-if` đi cùng `v-for` và chọn directive phù hợp
+
+Đoạn template sau đang bị lỗi trong Vue 3 và có một lựa chọn directive chưa hợp lý cho bảng xem trước hay bật tắt liên tục:
+
+```vue
+<template>
+  <template v-show="showPreview">
+    <h3>Xem trước nhanh</h3>
+    <p>Nội dung đang soạn...</p>
+  </template>
+
+  <ul>
+    <li v-for="product in products" v-if="product.inStock" :key="product.sku">
+      {{ product.name }}
+    </li>
+  </ul>
+</template>
+```
+
+Hãy chỉ ra 2 lỗi trong đoạn code trên và viết lại theo cách chuẩn Vue 3.
+
+### Bài 2: Chẩn đoán bug lệch trạng thái khi xóa phần tử
+
+Một màn hình danh sách bình luận dùng `<CommentItem v-for="(comment, i) in comments" :key="i" :comment="comment" />`. Bên trong `CommentItem` có biến `const isReplying = ref(false)` để mở khung trả lời. Người dùng mở khung trả lời ở bình luận đầu tiên, rồi bấm xóa chính bình luận đó — lập tức khung trả lời lại tự động mở ở bình luận thứ hai.
+
+Giải thích nguyên nhân theo cơ chế patch của Vue và nêu cách sửa tối thiểu.
+
+### Bài 3: Sắp xếp danh sách an toàn bằng `computed`
+
+Cho `const scores = ref([{ id: 'a', name: 'An', points: 75 }, { id: 'b', name: 'Bình', points: 92 }])`. Hãy viết một `computed` tên `rankedScores` trả về danh sách sắp xếp giảm dần theo `points` mà không làm thay đổi thứ tự của mảng `scores` gốc, rồi render bằng `<template v-for>` với hai thẻ `<h4>` và `<p>` cho mỗi người.
+
+<Accordions type="single">
+  <Accordion title="Gợi ý và đáp án tham khảo">
+    **Bài 1:**
+    - Lỗi 1: `v-show` không hoạt động trên thẻ `<template>`. Nếu muốn giữ DOM khi bật tắt liên tục, hãy đổi `<template>` thành một thẻ thật như `<div v-show="showPreview">`; nếu không cần giữ DOM và không muốn thêm thẻ bọc, đổi sang `<template v-if="showPreview">`.
+    - Lỗi 2: Đặt `v-if="product.inStock"` trên cùng thẻ với `v-for` sẽ lỗi vì Vue 3 chạy `v-if` trước `v-for`. Cách chuẩn là tạo `const inStockProducts = computed(() => products.value.filter((p) => p.inStock))` rồi lặp qua `inStockProducts`.
+
+    **Bài 2:**
+    - Vì dùng `:key="i"` (chỉ số mảng), sau khi xóa bình luận đầu tiên, bình luận thứ hai nhận lại `key = 0`. Vue tái sử dụng nguyên instance `CommentItem` cũ đang có `isReplying = true` và chỉ truyền prop `:comment` mới vào.
+    - Cách sửa: đổi `:key="i"` thành định danh ổn định của bình luận như `:key="comment.id"`.
+
+    **Bài 3:**
+    ```vue
+    <script setup>
+    import { computed, ref } from 'vue'
+
+    const scores = ref([
+      { id: 'a', name: 'An', points: 75 },
+      { id: 'b', name: 'Bình', points: 92 },
+    ])
+
+    const rankedScores = computed(() =>
+      [...scores.value].sort((x, y) => y.points - x.points)
+    )
+    </script>
+
+    <template>
+      <template v-for="entry in rankedScores" :key="entry.id">
+        <h4>{{ entry.name }}</h4>
+        <p>Điểm: {{ entry.points }}</p>
+      </template>
+    </template>
+    ```
+  </Accordion>
+</Accordions>
+
+## Tài liệu chính thức
+
+- [Vue 3 Guide — Conditional Rendering (`v-if`, `v-show`)](https://vuejs.org/guide/essentials/conditional.html)
+- [Vue 3 Guide — List Rendering (`v-for`, Mutation Methods, Filtering/Sorting)](https://vuejs.org/guide/essentials/list.html)
+- [Vue 3 Guide — Maintaining State with `key`](https://vuejs.org/guide/essentials/list.html#maintaining-state-with-key)
+- [Vue 3 API — Built-in Special Attributes (`key`)](https://vuejs.org/api/built-in-special-attributes.html#key)
+- [Vue 3 Style Guide — Avoid `v-if` with `v-for`](https://vuejs.org/style-guide/rules-essential.html#avoid-v-if-with-v-for)
+
+## Bước tiếp theo
+
+<Cards>
+  <Card
+    title="Cú pháp template"
+    href="/docs/template-va-bieu-mau/cu-phap-template"
+    description="Ôn lại interpolation, v-bind và các biểu thức hợp lệ trong template Vue 3."
+  />
+  <Card
+    title="Class và style"
+    href="/docs/template-va-bieu-mau/class-va-style"
+    description="Liên kết class và inline style động theo trạng thái phần tử."
+  />
+  <Card
+    title="Sự kiện và v-model"
+    href="/docs/template-va-bieu-mau/su-kien-va-v-model"
+    description="Xử lý tương tác người dùng và đồng bộ dữ liệu hai chiều với input."
+  />
+  <Card
+    title="Computed"
+    href="/docs/reactivity-va-composition-api/computed"
+    description="Hiểu sâu cơ chế cache và cách dẫn xuất dữ liệu lọc/sắp xếp hiệu quả."
+  />
+</Cards>

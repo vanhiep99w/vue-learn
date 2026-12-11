@@ -3,8 +3,19 @@ title: "Nền tảng và bắt đầu"
 description: "Hiểu cách Vue 3 cập nhật giao diện, rồi tạo và chạy ứng dụng đầu tiên với create-vue và Vite."
 ---
 
-<Callout type="info">
-  Đây là bài khung cho bạn đã quen HTML, CSS và JavaScript cơ bản. Ví dụ và bài thực hành sẽ được bổ sung khi viết chi tiết.
+import { Accordion, Accordions } from 'fumadocs-ui/components/accordion';
+import { File, Files, Folder } from 'fumadocs-ui/components/files';
+import { Step, Steps } from 'fumadocs-ui/components/steps';
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
+
+Khi viết giao diện bằng JavaScript thuần, mọi thứ thường bắt đầu khá nhẹ nhàng: một nút bấm gọi `document.querySelector`, tăng biến đếm rồi cập nhật `textContent`. Nhưng chỉ cần thêm vài bộ lọc, một biểu mẫu và ba chỗ cùng hiển thị tổng số mục, bạn sẽ sớm tốn thời gian đi tìm những lỗi kiểu "dữ liệu trong bộ nhớ đã đổi nhưng một thẻ trên màn hình vẫn hiện giá trị cũ".
+
+Vue 3 giải quyết trực tiếp bài toán đồng bộ đó bằng hai cơ chế cốt lõi: **declarative rendering** (bạn mô tả giao diện ứng với dữ liệu hiện tại thay vì tự tay sửa từng thẻ DOM) và **reactivity** (Vue tự theo dõi khi dữ liệu thay đổi để cập nhật đúng phần giao diện liên quan). Bài này giúp bạn nắm bức tranh hoạt động của Vue 3, chọn đúng API để bắt đầu, rồi tự tạo và chạy một ứng dụng nhỏ hoàn chỉnh bằng `create-vue` và Vite.
+
+<Callout type="info" title="Yêu cầu đầu vào và tách biệt môi trường thực hành">
+  Bài này giả định bạn đã quen HTML, CSS, JavaScript cơ bản (gồm ES modules `import`/`export`, arrow function) và đã cài Node.js phiên bản `^22.18.0 || >=24.12.0` theo [hướng dẫn Quick Start của Vue](https://vuejs.org/guide/quick-start.html).
+
+  **Lưu ý quan trọng về thư mục làm việc:** Repository tài liệu `vue-learn` mà bạn đang đọc được xây bằng **Next.js và Fumadocs** để xuất bản bài học, không phải project Vue. Khi thực hành các lệnh `create-vue` ở phần dưới, hãy tạo một **thư mục riêng hoàn toàn bên ngoài** repo tài liệu này.
 </Callout>
 
 ## Mục lục
@@ -17,31 +28,642 @@ description: "Hiểu cách Vue 3 cập nhật giao diện, rồi tạo và chạ
   - [Tạo project với create-vue và Vite](#create-vue-va-vite)
   - [Single-File Component](#single-file-component)
   - [Ứng dụng Vue đầu tiên](#ung-dung-dau-tien)
+- [Lỗi hay gặp](#lỗi-hay-gặp)
+  - [Quên `.value` với `ref` trong `<script setup>`](#quen-value-voi-ref)
+  - [Nhầm giữa repo site tài liệu và project Vue](#nham-repo-docs-va-project-vue)
+  - [Trang trắng do lệch selector khi mount](#lech-selector-mount)
+  - [Lệch bố cục do CSS mẫu của create-vue](#css-mau-create-vue)
+  - [Trùng `:key` khi tạo `id` bằng `length + 1`](#trung-key-length)
+- [Bài tập ngắn](#bài-tập-ngắn)
+- [Tài liệu tham khảo](#tài-liệu-tham-khảo)
+- [Bước tiếp theo](#bước-tiếp-theo)
 
 ## Nền tảng Vue 3 [#nen-tang]
 
 ### Tổng quan Vue 3 [#tong-quan-vue-3]
 
-Vue 3 giải quyết vấn đề gì khi xây dựng giao diện, phù hợp với loại ứng dụng nào và khác gì so với framework như Nuxt.
+Vue 3 là một **progressive framework** — nghĩa là bạn có thể áp dụng nó theo đúng quy mô bài toán đang có, thay vì phải ôm cả hệ sinh thái ngay từ ngày đầu. Bạn có thể nhúng một ứng dụng Vue nhỏ vào một trang HTML có sẵn, xây trọn vẹn một **SPA** (Single-Page Application — ứng dụng một trang xử lý điều hướng phía trình duyệt), hoặc nâng lên kiến trúc render phía máy chủ khi sản phẩm cần SEO mạnh.
+
+Về cách làm việc hằng ngày, Vue 3 cho phép bạn chia giao diện thành các **component** (khối UI độc lập có trạng thái và hành vi riêng), viết HTML mở rộng trong `<template>`, và để hệ thống reactivity tự lo việc cập nhật DOM. Nhờ vậy, phần lớn công việc của bạn chuyển từ "tìm thẻ DOM nào để sửa" sang "dữ liệu cần thay đổi như thế nào".
+
+Mình khuyên dùng Vue 3 khi giao diện có nhiều trạng thái thay đổi liên tục: bảng điều khiển quản trị, biểu mẫu nhiều bước, giỏ hàng có lọc và tính tổng theo thời gian thực, hoặc các ứng dụng web nội bộ. Ngược lại, **khi nào không nên dùng Vue?** Nếu bạn chỉ làm một landing page tĩnh hoặc blog thuần nội dung chỉ cần vài dòng JavaScript bật/tắt menu, HTML/CSS thuần hoặc một static site generator sẽ gọn nhẹ và dễ bảo trì hơn nhiều.
+
+Một câu hỏi người mới rất hay đặt ra ngay lúc này: **Vue 3 khác gì Nuxt?** Hai công cụ này không cạnh tranh nhau mà nằm ở hai tầng khác nhau:
+
+| Tiêu chí | Vue 3 (+ Vite) | Nuxt |
+| --- | --- | --- |
+| Vai trò | Framework lõi cho tầng giao diện (component, reactivity, rendering) | Meta-framework xây trên Vue 3 cho ứng dụng full-stack |
+| Điều hướng & state | Tự chọn thêm khi cần (Vue Router, Pinia) | Tích hợp sẵn file-based routing, auto-import và quy ước cấu trúc thư mục |
+| Chế độ render mặc định | SPA phía trình duyệt (CSR) | Hỗ trợ sẵn SSR (Server-Side Rendering), SSG (Static Site Generation) và hybrid |
+| Phù hợp khi | Học nền tảng Vue, xây dashboard/app tương tác không đặt nặng SEO theo từng URL động | Cần SEO tốt cho trang động, tải dữ liệu phía server hoặc API routes trong cùng repo |
+
+Nói ngắn gọn: hãy bắt đầu bằng **Vue 3 + Vite** để hiểu rõ từng mảnh ghép cơ bản trước. Khi đã quen component, router và state, bạn có thể chuyển sang Nuxt ở bài [SSR và SSG với Nuxt](./trien-khai-va-production/ssr-va-ssg-voi-nuxt.mdx) mà không bị ngợp bởi lớp cấu hình tự động.
 
 ### Vue render thế nào [#mo-hinh-render]
 
-Vai trò của template và hàm render, từ lúc trạng thái thay đổi đến lúc Vue cập nhật DOM.
+Khi bạn viết `<p>Còn lại: {{ remaining }} mục</p>` rồi đổi `remaining.value = 2`, trình duyệt không tự hiểu cú pháp `{{ }}`. Vậy chuyện gì xảy ra ở phía sau để chữ trên màn hình đổi theo mà cả trang không bị vẽ lại từ đầu?
+
+Quá trình này tách thành hai giai đoạn rõ ràng: **biên dịch lúc phát triển/build** và **cập nhật phản ứng lúc chạy trên trình duyệt**.
+
+1. **Biên dịch template (Compile time):** Vite kết hợp `@vitejs/plugin-vue` dùng trình biên dịch của Vue để dịch khối `<template>` thành một hàm JavaScript gọi là **render function**. Nhờ làm bước này trước khi gửi code xuống trình duyệt, trình duyệt không phải tự phân tích cú pháp template mỗi lần trang tải.
+2. **Virtual DOM và Reactivity (Runtime):** Khi ứng dụng chạy, render function trả về một **Virtual DOM** (cây các đối tượng JavaScript nhẹ gọi là **VNode**, mô tả cấu trúc DOM mong muốn). Đồng thời, hệ thống reactivity ghi nhận biến dữ liệu nào đã được đọc trong quá trình render. Khi biến đó đổi, Vue chỉ chạy lại render function của component liên quan, tạo cây VNode mới, so sánh (**diff**) với cây VNode cũ và chỉ áp thay đổi (**patch**) lên đúng nút DOM thật bị ảnh hưởng.
+
+Điểm mạnh của Vue 3 nằm ở cơ chế **compiler-informed Virtual DOM**: vì có quyền phân tích `<template>` lúc biên dịch, Vue tách sẵn những thẻ HTML tĩnh không bao giờ đổi và gắn cờ cho phần nội dung động. Lúc diff, Vue bỏ qua phần tĩnh và đi thẳng tới đúng phần tử có dữ liệu thay đổi.
+
+Sơ đồ dưới đây mô phỏng hai luồng logic ở mức một component: lần mount đầu tiên và lần cập nhật khi state thay đổi. Bạn có thể chuyển kịch bản trong thanh điều khiển để theo dõi từng bước.
+
+```d2 mode=flow layout=dagre title="Cách Vue 3 tạo và cập nhật DOM"
+# @flow
+# scenarios:
+#   - id: mount
+#     label: Mount lần đầu
+#     steps:
+#       - edge: "(template -> compiler)[0]"
+#         description: Vite và @vitejs/plugin-vue biên dịch template thành mã JavaScript lúc dev hoặc build.
+#       - edge: "(compiler -> render)[0]"
+#         description: Trình biên dịch sinh ra hàm render thay vì phân tích chuỗi HTML lặp lại trên trình duyệt.
+#       - edge: "(render -> vnode)[0]"
+#         description: Hàm render đọc state ban đầu và trả về cây Virtual DOM (VNode) đầu tiên.
+#       - edge: "(vnode -> patch)[0]"
+#         description: Chưa có cây VNode cũ nên Vue tạo mới toàn bộ các nút DOM tương ứng.
+#       - edge: "(patch -> dom)[0]"
+#         description: Vue gắn cây DOM thật vừa tạo vào phần tử đích (#app).
+#   - id: update
+#     label: Khi state thay đổi
+#     steps:
+#       - edge: "(state -> render)[0]"
+#         description: Khi bạn cập nhật ref/reactive, hệ thống reactivity báo hiệu hàm render cần chạy lại.
+#       - edge: "(render -> vnode)[0]"
+#         description: Hàm render sinh cây VNode mới phản ánh giá trị mới của state.
+#       - edge: "(vnode -> patch)[0]"
+#         description: Vue so sánh (diff) cây VNode mới với cây VNode cũ, bỏ qua các nút tĩnh đã đánh dấu sẵn.
+#       - edge: "(patch -> dom)[0]"
+#         description: Vue chỉ cập nhật (patch) đúng nút văn bản hoặc thuộc tính bị đổi trên DOM thật.
+# @endflow
+direction: right
+template: "Template (.vue)"
+compiler: "Vue Compiler"
+state: "Reactive state (ref)"
+render: "Render function"
+vnode: "Virtual DOM (VNode)"
+patch: "Mount / Diff & Patch"
+dom: "Real DOM (#app)"
+
+template -> compiler: Biên dịch
+compiler -> render: Sinh hàm render
+state -> render: Kích hoạt render lại
+render -> vnode: Trả về VNode
+vnode -> patch: So sánh VNode
+patch -> dom: Cập nhật DOM thật
+```
+
+Lưu ý đây là mô hình luồng xử lý minh họa, không phải phép đo tốc độ thực tế. Để dễ hình dung hơn vì sao template chỉ là lớp cú pháp thân thiện trên JavaScript, bạn có thể nhìn một đoạn template ngắn và dạng hàm render tương đương (đã lược giản bằng hàm `h` của Vue):
+
+```html
+<!-- Cách bạn viết trong <template> -->
+<p class="summary">Còn lại: {{ remaining }} mục</p>
+```
+
+```js
+// Ý tưởng hàm render mà Vue thực thi ở runtime
+import { h } from 'vue'
+
+function render() {
+  return h('p', { class: 'summary' }, `Còn lại: ${remaining.value} mục`)
+}
+```
+
+Bạn hầu như không cần tự viết hàm `h()` trong công việc thường ngày — hãy cứ viết `<template>` để tận dụng tối đa các tối ưu của trình biên dịch. Việc hiểu mô hình VNode và patch vẫn rất đáng giá, vì đến bài [Điều kiện, danh sách và key](./template-va-bieu-mau/dieu-kien-danh-sach-key.mdx), bạn sẽ thấy ngay vì sao thiếu `:key` ổn định lại làm Vue ghép nhầm phần tử khi diff danh sách.
 
 ### Options API và Composition API [#options-va-composition-api]
 
-Cách tổ chức cùng một component theo hai API và khi nào nên chọn mỗi cách. Các phần thực hành ưu tiên Composition API với `script setup`.
+Vue 3 hỗ trợ hai phong cách viết component trên **cùng một bộ máy reactivity**: **Options API** (tổ chức code vào một đối tượng với các mục cố định như `data`, `computed`, `methods`) và **Composition API** (khai báo state, giá trị suy ra và hàm xử lý trực tiếp bằng các hàm nhập từ `vue`, gọn nhất khi dùng với `<script setup>`).
+
+Hãy xem cùng một component tính tổng tiền một món hàng được viết theo hai cách để thấy rõ sự khác biệt:
+
+<Tabs items={['Composition API (<script setup>)', 'Options API']}>
+  <Tab value="Composition API (<script setup>)">
+    ```vue
+    <script setup>
+    import { computed, ref } from 'vue'
+
+    const unitPrice = 45000
+    const quantity = ref(1)
+
+    const total = computed(() => quantity.value * unitPrice)
+
+    function increase() {
+      quantity.value++
+    }
+
+    function decrease() {
+      if (quantity.value > 1) quantity.value--
+    }
+    </script>
+
+    <template>
+      <div class="cart-item">
+        <button type="button" @click="decrease">-</button>
+        <span>{{ quantity }}</span>
+        <button type="button" @click="increase">+</button>
+        <p>Tạm tính: {{ total.toLocaleString('vi-VN') }} đ</p>
+      </div>
+    </template>
+    ```
+  </Tab>
+  <Tab value="Options API">
+    ```vue
+    <script>
+    export default {
+      data() {
+        return {
+          unitPrice: 45000,
+          quantity: 1,
+        }
+      },
+      computed: {
+        total() {
+          return this.quantity * this.unitPrice
+        },
+      },
+      methods: {
+        increase() {
+          this.quantity++
+        },
+        decrease() {
+          if (this.quantity > 1) this.quantity--
+        },
+      },
+    }
+    </script>
+
+    <template>
+      <div class="cart-item">
+        <button type="button" @click="decrease">-</button>
+        <span>{{ quantity }}</span>
+        <button type="button" @click="increase">+</button>
+        <p>Tạm tính: {{ total.toLocaleString('vi-VN') }} đ</p>
+      </div>
+    </template>
+    ```
+  </Tab>
+</Tabs>
+
+Ở một ví dụ 25 dòng như trên, Options API trông rất ngăn nắp: bạn biết ngay state nằm ở `data()`, hàm xử lý nằm ở `methods`. Nhưng hãy hình dung một màn hình danh sách đơn hàng thực tế có ba mảng logic cùng lúc: tìm kiếm, phân trang và chọn nhiều dòng để xóa. Với Options API, code của riêng tính năng tìm kiếm bị xé nhỏ nằm rải ở `data`, `computed`, `methods` và `watch` — mỗi lần sửa bạn phải cuộn lên xuống liên tục.
+
+Composition API với `<script setup>` đảo lại cách tổ chức: bạn đặt biến, `computed` và hàm của cùng một tính năng ngay cạnh nhau. Khi cần dùng lại logic phân trang ở ba màn hình khác nhau, bạn chỉ việc nhấc cả cụm đó ra thành một hàm JavaScript thông thường gọi là **composable** (xem thêm ở bài [Composables](./reactivity-va-composition-api/composables.mdx)). Ngoài ra, vì không phụ thuộc vào ngữ cảnh `this`, TypeScript suy luận kiểu trong `<script setup>` chính xác và ít rườm rà hơn hẳn.
+
+**Khuyến nghị mặc định:** Với mọi dự án Vue 3 mới và trong toàn bộ lộ trình này, mình chọn **Composition API với `<script setup>`**. Bạn chỉ nên chọn Options API khi đang bảo trì codebase Vue 2/Vue 3 cũ đã viết sẵn theo phong cách đó, hoặc khi nhúng một đoạn Vue rất nhỏ trực tiếp qua thẻ `<script>` CDN mà không dùng build tool. Tránh trộn cả hai kiểu trong cùng một component để đội ngũ khỏi phải đoán state đang lấy từ `this` hay từ `ref`.
 
 ## Bắt đầu với Vue 3 [#bat-dau]
 
 ### Tạo project với create-vue và Vite [#create-vue-va-vite]
 
-Tạo project Vue 3, chọn các tính năng cần thiết và phân biệt ba lệnh `dev`, `build` và `preview`.
+Để tạo dự án Vue 3 chuẩn hiện nay, Vue cung cấp công cụ khởi tạo chính thức là **`create-vue`** kết hợp với **Vite** (công cụ đóng gói và dev server thế hệ mới thay thế Vue CLI cũ). Lúc phát triển, Vite phục vụ trực tiếp ES modules và bật **HMR** (Hot Module Replacement — lưu tệp xong trình duyệt cập nhật ngay phần thay đổi mà không tải lại toàn trang). Lúc build production, Vite dùng Rollup để gộp, nén và loại bỏ mã thừa (tree-shaking).
+
+<Callout type="warn" title="Phân biệt repo site tài liệu và project thực hành Vue">
+  Nếu bạn đang mở repo `vue-learn` trên máy để đọc tài liệu:
+
+  - **Repo `vue-learn` (site tài liệu):** chạy Next.js + Fumadocs, dùng `npm run dev` trên cổng `http://localhost:3000`, chứa thư mục `content/docs/`. **Không** chạy `npm create vue@latest` hoặc cài `vue` vào trong repo này.
+  - **Project thực hành Vue (`vue-first-app`):** tạo ở một thư mục riêng bên ngoài (ví dụ `~/projects/vue-first-app`), chạy Vite dev server trên cổng `http://localhost:5173`. Hai thư mục có `package.json` và `node_modules` tách biệt hoàn toàn.
+</Callout>
+
+Làm theo ba bước sau ở một thư mục thực hành riêng trên máy của bạn:
+
+<Steps>
+<Step>
+
+#### Kiểm tra phiên bản Node.js
+
+Mở terminal ở thư mục bạn muốn chứa các dự án thực hành (ví dụ `~/projects`) và kiểm tra Node.js:
+
+```bash
+node -v
+```
+
+Dùng Node.js `22.18.0` trở lên trong nhánh 22.x hoặc `24.12.0` trở lên. Nếu phiên bản hiện tại không đáp ứng yêu cầu, hãy nâng cấp trước khi chạy `create-vue`.
+
+</Step>
+<Step>
+
+#### Khởi tạo project bằng `create-vue`
+
+Chạy lệnh khởi tạo chính thức:
+
+```bash
+npm create vue@latest
+```
+
+Trình hướng dẫn tương tác sẽ hỏi tên project và các tính năng tùy chọn. Để giữ bài đầu tiên gọn nhẹ và dễ đọc từng tệp, hãy chọn như sau:
+
+```text
+✔ Project name: … vue-first-app
+✔ Select features to include in your project: › (để trống tất cả cho bài đầu tiên)
+✔ Select experimental features to include in your project: › (để trống)
+✔ Skip all example code and start with a blank Vue project? › No
+```
+
+Các tính năng như TypeScript, Vue Router, Pinia, Vitest hay Playwright đều rất hữu ích cho dự án thật, nhưng bạn sẽ bật và học từng phần ở các chương sau của lộ trình. Việc bắt đầu từ khung tối giản giúp bạn nhìn rõ đâu là mã nguồn cốt lõi của Vue.
+
+</Step>
+<Step>
+
+#### Cài dependencies và chạy dev server
+
+Di chuyển vào thư mục vừa tạo, cài gói phụ thuộc rồi khởi chạy Vite dev server:
+
+```bash
+cd vue-first-app
+npm install
+npm run dev
+```
+
+Khi thành công, terminal sẽ in đường dẫn local của Vite (thường là `http://localhost:5173/`). Mở địa chỉ đó trên trình duyệt, bạn sẽ thấy trang chào mặc định của Vue 3.
+
+</Step>
+</Steps>
+
+Mở thư mục `vue-first-app` trong trình soạn thảo, cấu trúc cốt lõi bạn cần nắm ngay lúc này gồm các tệp sau:
+
+<Files>
+  <File name="index.html" />
+  <File name="package.json" />
+  <File name="vite.config.js" />
+  <Folder name="src" defaultOpen>
+    <Folder name="assets">
+      <File name="main.css" />
+    </Folder>
+    <Folder name="components">
+      <File name="HelloWorld.vue" />
+    </Folder>
+    <File name="App.vue" />
+    <File name="main.js" />
+  </Folder>
+</Files>
+
+Trong `package.json` của project `create-vue`, bạn sẽ gặp ba lệnh chính tương ứng với ba giai đoạn làm việc:
+
+| Lệnh | Mục đích | Cách hoạt động |
+| --- | --- | --- |
+| `npm run dev` | Lập trình hằng ngày | Khởi chạy Vite dev server với HMR trên `localhost:5173`; không gộp toàn bộ mã thành bundle tĩnh |
+| `npm run build` | Đóng gói cho production | Biên dịch toàn bộ SFC, nén JS/CSS và xuất tệp tĩnh vào thư mục `dist/` |
+| `npm run preview` | Kiểm tra bản đã build ngay tại máy | Phục vụ thư mục `dist/` bằng máy chủ tĩnh cục bộ (thường trên `localhost:4173`) để rà lỗi đường dẫn/asset trước khi deploy |
+
+Điểm hay bị nhầm là chạy `npm run dev` thấy ổn rồi đẩy thẳng lên production mà quên kiểm tra bản build. Trước khi triển khai thật, hãy luôn chạy `npm run build` rồi `npm run preview` vì một số lỗi (như đường dẫn asset động hoặc biên dịch production) chỉ lộ ra sau bước đóng gói.
 
 ### Single-File Component [#single-file-component]
 
-Đọc cấu trúc tệp `.vue` qua ba phần: `template`, `script setup` và `style scoped`.
+Nếu mở `src/App.vue`, bạn sẽ thấy HTML, JavaScript và CSS nằm chung trong một tệp có đuôi `.vue`. Vue gọi định dạng này là **Single-File Component (SFC)**.
+
+Thoạt nhìn, người quen tách riêng ba tệp `.html`, `.js`, `.css` có thể thấy hơi lạ. Nhưng trong ứng dụng theo component, tách theo **loại tệp** thường khiến bạn phải mở cùng lúc ba thư mục khác nhau chỉ để sửa một nút bấm. SFC gom mọi thứ phục vụ cho cùng một mảnh giao diện vào một chỗ, chia thành ba khối rõ ràng:
+
+- **`<script setup>`**: chứa trạng thái reactive, giá trị dẫn xuất và hàm xử lý sự kiện. Đây là cú pháp compile-time của Composition API: mọi biến, hàm và component bạn `import` ở cấp cao nhất đều dùng được ngay trong `<template>` mà không cần viết `export default` hay `return`.
+- **`<template>`**: mô tả cấu trúc HTML đi kèm các chỉ thị của Vue như `{{ }}`, `:disabled`, `@click`, `v-if`, `v-for`, `v-model`. Từ Vue 3, `<template>` hỗ trợ **fragments** (nhiều phần tử gốc ngang hàng nhau), bạn không còn bị ép bọc mọi thứ trong một thẻ `<div>` thừa.
+- **`<style scoped>`**: viết CSS cho riêng component này. Khi biên dịch, Vue tự gắn một thuộc tính nhận diện duy nhất (dạng `data-v-7a7a37b1`) vào các thẻ HTML và bộ chọn CSS của component, nhờ đó class `.title` ở component này không vô tình ghi đè `.title` ở component khác.
+
+<Callout type="idea" title="Phạm vi của scoped CSS">
+  `<style scoped>` giữ CSS gói gọn trong component hiện tại, nhưng không tự động tác động sâu xuống các thẻ con nằm bên trong một component con khác (trừ phần tử gốc của component con). Nếu muốn style dùng chung toàn ứng dụng (font chữ, biến màu, reset cơ bản), hãy đặt chúng trong tệp CSS toàn cục như `src/assets/main.css` thay vì nhồi vào từng file `.vue`.
+</Callout>
+
+Trình duyệt không thể chạy trực tiếp tệp `.vue`. Khi trang mở `index.html`, Vite đứng giữa để biên dịch `.vue` thành JavaScript và CSS chuẩn mà trình duyệt hiểu được:
+
+```d2 title="Luồng khởi chạy ứng dụng Vue 3 với Vite"
+direction: right
+html: "index.html\n<div id='app'>"
+main: "src/main.js\ncreateApp(App).mount('#app')"
+vite: "Vite + @vitejs/plugin-vue\nBiên dịch tệp .vue"
+sfc: "src/App.vue\ntemplate + script setup + style"
+dom: "Trình duyệt\nDOM trong #app"
+
+html -> main: Tải ES module
+sfc -> vite: Đọc SFC nguồn
+vite -> main: Module JS + CSS
+main -> dom: Mount component gốc
+```
+
+Mọi tệp `.vue` khác mà `App.vue` import sau này cũng đi qua đúng ống biên dịch của Vite trước khi xuống trình duyệt. Vì vậy, khi thấy lỗi cú pháp trong `<template>` hoặc `<script setup>`, Vite sẽ chặn ngay ở lớp biên dịch và hiện khung thông báo lỗi rõ dòng ngay trên trình duyệt.
 
 ### Ứng dụng Vue đầu tiên [#ung-dung-dau-tien]
 
-Gắn component gốc vào DOM, thay đổi trạng thái và quan sát giao diện cập nhật. Sau đó, chuyển sang [Template và biểu mẫu](./template-va-bieu-mau/index.mdx) để tìm hiểu cách Vue hiển thị dữ liệu và xử lý tương tác.
+Trước khi viết component chính, hãy nhìn hai tệp ngắn nhất kết nối trang HTML với Vue trong `vue-first-app`.
+
+Trong `index.html` ở thư mục gốc project, trình duyệt tải một thẻ trống `#app` và gọi điểm vào `src/main.js` dưới dạng ES module:
+
+```html
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Ứng dụng Vue đầu tiên</title>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
+```
+
+Còn trong `src/main.js`, bạn khởi tạo một **application instance** từ component gốc `App.vue` rồi gắn nó vào `#app`:
+
+```js
+import { createApp } from 'vue'
+import App from './App.vue'
+
+createApp(App).mount('#app')
+```
+
+Lưu ý nhỏ: mẫu mặc định của `create-vue` có sẵn dòng `import './assets/main.css'` trong `src/main.js` với layout chia 2 cột dành cho trang chào ban đầu. Để ví dụ dưới đây căn giữa gọn gàng và dễ quan sát, bạn hãy tạm bỏ dòng import `./assets/main.css` trong `src/main.js` như đoạn mã trên.
+
+Bây giờ, thay toàn bộ nội dung `src/App.vue` bằng một ứng dụng thực tế nhỏ — **Checklist buổi học Vue đầu tiên** — cho phép thêm việc mới, đánh dấu hoàn thành, xóa mục và tự cập nhật số lượng tiến độ:
+
+```vue
+<script setup>
+import { computed, ref } from 'vue'
+
+let nextId = 4
+
+const newTaskTitle = ref('')
+const tasks = ref([
+  { id: 1, title: 'Tạo project bằng create-vue và Vite', done: true },
+  { id: 2, title: 'Hiểu 3 khối trong Single-File Component', done: false },
+  { id: 3, title: 'Sửa App.vue và quan sát Vite HMR', done: false },
+])
+
+const completedCount = computed(
+  () => tasks.value.filter((task) => task.done).length,
+)
+
+const remainingCount = computed(
+  () => tasks.value.length - completedCount.value,
+)
+
+function addTask() {
+  const title = newTaskTitle.value.trim()
+  if (!title) return
+
+  tasks.value.push({
+    id: nextId++,
+    title,
+    done: false,
+  })
+  newTaskTitle.value = ''
+}
+
+function removeTask(id) {
+  tasks.value = tasks.value.filter((task) => task.id !== id)
+}
+</script>
+
+<template>
+  <main class="container">
+    <header class="header">
+      <h1>Checklist học Vue 3</h1>
+      <p class="progress">
+        Hoàn thành <strong>{{ completedCount }} / {{ tasks.length }}</strong> mục
+        (còn {{ remainingCount }} mục)
+      </p>
+    </header>
+
+    <form class="task-form" @submit.prevent="addTask">
+      <input
+        v-model="newTaskTitle"
+        type="text"
+        placeholder="Nhập việc cần thực hành..."
+        aria-label="Tên việc cần thực hành"
+      />
+      <button type="submit" :disabled="!newTaskTitle.trim()">Thêm</button>
+    </form>
+
+    <p v-if="tasks.length === 0" class="empty">
+      Chưa có mục nào. Hãy thêm một việc ở ô phía trên.
+    </p>
+
+    <ul v-else class="task-list">
+      <li v-for="task in tasks" :key="task.id" class="task-item">
+        <label class="task-label">
+          <input v-model="task.done" type="checkbox" />
+          <span :class="{ done: task.done }">{{ task.title }}</span>
+        </label>
+        <button
+          type="button"
+          class="remove-btn"
+          @click="removeTask(task.id)"
+        >
+          Xóa
+        </button>
+      </li>
+    </ul>
+  </main>
+</template>
+
+<style scoped>
+.container {
+  max-width: 560px;
+  margin: 2.5rem auto;
+  padding: 1.5rem;
+  font-family: system-ui, -apple-system, sans-serif;
+  color: #1f2937;
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+}
+
+.header h1 {
+  margin: 0 0 0.35rem;
+  font-size: 1.5rem;
+}
+
+.progress {
+  margin: 0 0 1.25rem;
+  color: #4b5563;
+}
+
+.task-form {
+  display: flex;
+  gap: 0.5rem;
+  margin-bottom: 1.25rem;
+}
+
+.task-form input {
+  flex: 1;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  font-size: 1rem;
+}
+
+.task-form button {
+  padding: 0.6rem 1rem;
+  border: none;
+  border-radius: 8px;
+  background: #10b981;
+  color: #ffffff;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.task-form button:disabled {
+  background: #9ca3af;
+  cursor: not-allowed;
+}
+
+.task-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.6rem;
+}
+
+.task-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+}
+
+.task-label {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  cursor: pointer;
+}
+
+.done {
+  text-decoration: line-through;
+  color: #6b7280;
+}
+
+.remove-btn {
+  padding: 0.3rem 0.6rem;
+  border: 1px solid #fca5a5;
+  border-radius: 6px;
+  background: #fef2f2;
+  color: #b91c1c;
+  cursor: pointer;
+}
+
+.empty {
+  color: #6b7280;
+  font-style: italic;
+}
+</style>
+```
+
+Lưu tệp `src/App.vue` và kiểm tra trình duyệt ở `http://localhost:5173/`. Nếu mọi thứ đúng, bạn sẽ thấy ngay những hành vi sau mà không cần viết một dòng thao tác DOM thủ công nào:
+
+- **Nhập và thêm mục:** gõ nội dung vào ô nhập khiến `:disabled="!newTaskTitle.trim()"` tự mở khóa nút **Thêm**. Nhấn Enter hoặc bấm nút, `@submit.prevent="addTask"` chặn trình duyệt tải lại trang, thêm phần tử mới vào `tasks.value` bằng `nextId++` (để `id` luôn duy nhất kể cả sau khi xóa mục ở giữa), rồi xóa trống ô nhập.
+- **Đánh dấu hoàn thành:** tích vào một checkbox làm `v-model="task.done"` đổi thuộc tính `done` thành `true`. Ngay lập tức, Vue gạch ngang dòng chữ qua `:class="{ done: task.done }"` và tự tính lại cả `completedCount` lẫn `remainingCount` nhờ `computed`.
+- **Thử Vite HMR:** giữ nguyên danh sách bạn vừa thêm, sửa chữ `Checklist học Vue 3` trong `<template>` thành tiêu đề khác rồi lưu tệp. Trình duyệt đổi tiêu đề gần như tức thì.
+
+Sau khi đã chạy thông ứng dụng đầu tiên này, bạn có thể chuyển sang [Template và biểu mẫu](./template-va-bieu-mau/index.mdx) để tìm hiểu có hệ thống về từng cú pháp `{{ }}`, `v-if`, `v-for`, `:class` và `v-model` vừa dùng ở trên.
+
+## Lỗi hay gặp
+
+Dưới đây là những vướng mắc phổ biến nhất ngay trong buổi đầu làm việc với Vue 3 và Vite, kèm cách xử lý nhanh:
+
+### Quên `.value` với `ref` trong `<script setup>` [#quen-value-voi-ref]
+
+Trong `<template>`, Vue tự động mở bọc (**unwrap**) `ref` nên bạn viết `{{ newTaskTitle }}` hoặc `tasks.length` là đủ. Nhưng trong `<script setup>`, `ref` là một đối tượng bọc có thuộc tính `.value`. Nếu bạn viết `newTaskTitle = ''` thay vì `newTaskTitle.value = ''`, JavaScript sẽ báo lỗi gán lại biến `const`, hoặc nếu dùng `let` thì làm mất luôn liên kết reactivity.
+
+**Cách tránh:** Nhớ quy tắc đơn giản: **trong `<script setup>` luôn dùng `.value` với `ref` và `computed`; trong `<template>` bỏ `.value`.** Bạn sẽ đào sâu cơ chế này ở bài [ref và reactive](./reactivity-va-composition-api/ref-va-reactive.mdx).
+
+### Nhầm giữa repo site tài liệu và project Vue [#nham-repo-docs-va-project-vue]
+
+Nếu bạn đang chạy cả repo tài liệu `vue-learn` lẫn project thực hành `vue-first-app`, rất dễ gõ `npm run dev` nhầm cửa sổ terminal rồi ngạc nhiên khi `localhost:3000` vẫn hiện trang tài liệu thay vì app Vue.
+
+**Cách tránh:** Luôn kiểm tra tên thư mục hiện tại bằng `pwd` (hoặc nhìn prompt terminal) trước khi chạy `npm install` và `npm run dev`. Ghi nhớ nhanh: site docs Next.js chạy ở `:3000`, project Vue + Vite chạy ở `:5173`.
+
+### Trang trắng do lệch selector khi mount [#lech-selector-mount]
+
+Nếu bạn đổi `<div id="app">` trong `index.html` thành `<div id="root">` nhưng quên cập nhật `createApp(App).mount('#app')` trong `src/main.js`, trình duyệt chỉ hiện trang trắng và mở DevTools Console sẽ thấy cảnh báo:
+
+```text
+[Vue warn]: Failed to mount app: mount target selector "#app" returned null.
+```
+
+**Cách tránh:** Đảm bảo chuỗi truyền vào `.mount(...)` khớp chính xác với phần tử có sẵn trong `index.html` và thẻ `<script type="module" src="/src/main.js">` đặt sau hoặc chạy khi DOM đã sẵn sàng (mặc định module script được trì hoãn tương đương `defer`).
+
+### Lệch bố cục do CSS mẫu của create-vue [#css-mau-create-vue]
+
+Project tạo từ `create-vue` mặc định có `src/assets/main.css` chứa quy tắc `display: grid; grid-template-columns: 1fr 1fr;` cho màn hình lớn (`@media (min-width: 1024px)`). Nếu bạn giữ nguyên dòng import `main.css` khi viết `App.vue` mới, giao diện thường bị đẩy dạt sang nửa trái màn hình.
+
+**Cách tránh:** Gỡ bỏ `import './assets/main.css'` trong `src/main.js` hoặc dọn sạch nội dung `main.css` để chỉ giữ lại phần reset cơ bản bạn thực sự cần.
+
+### Trùng `:key` khi tạo `id` bằng `length + 1` [#trung-key-length]
+
+Khi bạn thêm 3 mục (id 1, 2, 3), xóa mục số 2 (còn lại `length = 2`), rồi thêm mục mới bằng `tasks.length + 1`, mục mới nhận `id = 3` — **trùng với mục đang có**. Trùng `:key` khiến Vue ghép nhầm trạng thái DOM khi cập nhật danh sách.
+
+**Cách tránh:** Dùng bộ đếm tăng dần độc lập như `nextId++` (hoặc `crypto.randomUUID()` cho ứng dụng thực tế) thay vì dựa vào độ dài hiện tại của mảng.
+
+## Bài tập ngắn
+
+Mở lại `src/App.vue` trong project `vue-first-app` và thử tự nâng cấp ứng dụng theo 3 yêu cầu nhỏ sau:
+
+1. **Thêm bộ lọc hiển thị (`Tất cả` / `Chưa xong` / `Đã xong`):** Khai báo `const filter = ref('all')`, thêm ba nút chuyển bộ lọc, và tạo một `computed` tên `filteredTasks` để duyệt trong `v-for` thay vì duyệt trực tiếp `tasks`. Đảm bảo khi chuyển bộ lọc, dữ liệu gốc trong `tasks` không bị mất.
+2. **Thêm nút "Xóa mục đã xong":** Đặt nút cạnh dòng tiến độ để lọc bỏ toàn bộ các mục có `done === true`. Vô hiệu hóa nút bằng `:disabled="completedCount === 0"` khi chưa có mục nào hoàn thành.
+3. **Thử xóa sạch danh sách và quan sát trạng thái rỗng:** Xóa hết toàn bộ mục để kiểm tra nhánh `v-if="tasks.length === 0"`, sau đó thử thêm mục chỉ gồm khoảng trắng (`"   "`) để chắc chắn hàm `addTask` không tạo dòng rỗng.
+
+<Accordions type="single">
+  <Accordion title="Gợi ý kiểm tra nhanh cho Bài tập 1 và 2">
+    Với Bài tập 1, `filteredTasks` nên chỉ đọc `filter.value` và `tasks.value` mà không sửa trực tiếp mảng gốc:
+
+    ```js
+    const filter = ref('all')
+
+    const filteredTasks = computed(() => {
+      if (filter.value === 'active') return tasks.value.filter((t) => !t.done)
+      if (filter.value === 'done') return tasks.value.filter((t) => t.done)
+      return tasks.value
+    })
+    ```
+
+    Với Bài tập 2, hàm xóa mục đã hoàn thành chỉ cần một dòng gán mảng mới:
+
+    ```js
+    function clearCompleted() {
+      tasks.value = tasks.value.filter((task) => !task.done)
+    }
+    ```
+  </Accordion>
+</Accordions>
+
+## Tài liệu tham khảo
+
+- [Vue.js — Introduction](https://vuejs.org/guide/introduction.html): Tổng quan Vue 3, mô hình Progressive Framework, Single-File Components và đối chiếu Options API với Composition API.
+- [Vue.js — Quick Start](https://vuejs.org/guide/quick-start.html): Hướng dẫn tạo dự án với `create-vue`, yêu cầu Node.js và các cách tích hợp Vue.
+- [Vue.js — Creating a Vue Application](https://vuejs.org/guide/essentials/application.html): Cách khởi tạo application instance bằng `createApp` và gắn vào DOM với `.mount()`.
+- [Vue.js — Rendering Mechanism](https://vuejs.org/guide/extras/rendering-mechanism.html): Cơ chế biên dịch template, Virtual DOM, compiler-informed optimizations và patch.
+- [Vue.js — Single-File Components](https://vuejs.org/guide/scaling-up/sfc.html): Cấu trúc tệp `.vue` và lý do Vue khuyến nghị dùng SFC.
+- [Vue.js — Composition API FAQ](https://vuejs.org/guide/extras/composition-api-faq.html): Phân tích chi tiết ưu nhược điểm và thời điểm chọn Composition API hay Options API.
+- [Vite — Getting Started](https://vite.dev/guide/): Cách hoạt động của Vite dev server, HMR và các lệnh `dev`, `build`, `preview`.
+- [GitHub — vuejs/create-vue](https://github.com/vuejs/create-vue): Mã nguồn và danh sách tùy chọn của công cụ khởi tạo dự án Vue 3 chính thức.
+
+## Bước tiếp theo
+
+<Cards>
+  <Card
+    title="Template và biểu mẫu"
+    href="/docs/template-va-bieu-mau"
+    description="Hiểu sâu cú pháp template, v-if/v-for, :key, class/style và biểu mẫu với v-model."
+  />
+  <Card
+    title="Cú pháp template"
+    href="/docs/template-va-bieu-mau/cu-phap-template"
+    description="Đi thẳng vào bài đầu tiên của chương Template: interpolation, directive và biểu thức."
+  />
+  <Card
+    title="ref và reactive"
+    href="/docs/reactivity-va-composition-api/ref-va-reactive"
+    description="Tìm hiểu kỹ vì sao ref cần .value, cách chọn ref hay reactive và tránh mất reactivity."
+  />
+  <Card
+    title="Gỡ lỗi với Vue Devtools"
+    href="/docs/go-loi/vue-devtools"
+    description="Cài đặt và soi cây component, state reactive ngay trong trình duyệt khi thực hành."
+  />
+</Cards>

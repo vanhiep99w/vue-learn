@@ -3,8 +3,891 @@ title: "Class và style"
 description: "Liên kết class và inline style theo trạng thái, đồng thời giữ CSS dễ bảo trì."
 ---
 
-Liên kết class và inline style theo trạng thái, đồng thời giữ CSS dễ bảo trì.
+import { Accordion, Accordions } from 'fumadocs-ui/components/accordion';
+
+Hình dung bạn đang làm một nút gửi đơn hàng hoặc thanh tiến độ tải tệp: khi đang tải thì nút mờ đi và hiện hiệu ứng xoay, khi có lỗi thì viền đổi đỏ, còn thanh tiến độ phải giãn mượt từ `0%` đến `100%`. Nếu bạn tự ghép chuỗi trong template kiểu `` :class="`btn ${isLoading ? 'is-loading' : ''} ${hasError ? 'is-error' : ''}`" ``, chỉ cần thêm hai trạng thái nữa là chuỗi bắt đầu rối mắt, dư khoảng trắng và rất khó đọc khi quay lại sửa.
+
+Vue 3 xử lý riêng `class` và `style` trên `v-bind` để bạn không phải tự nối chuỗi thủ công. Ngoài chuỗi bình thường, `:class` và `:style` chấp nhận trực tiếp **object** và **mảng**, tự gộp an toàn với `class`/`style` tĩnh có sẵn và tự thêm tiền tố trình duyệt khi cần. Bài này giúp bạn dùng đúng cú pháp `:class` và `:style` với `<script setup>`, hiểu cách `class` truyền xuống component con, và chọn ranh giới hợp lý giữa class, inline style và biến CSS để stylesheet luôn gọn gàng.
 
 <Callout type="info">
-  Đây là bài khung. Nội dung, ví dụ và bài thực hành sẽ được bổ sung ở lượt biên soạn chi tiết.
+  Các ví dụ trong bài dùng Vue 3 Composition API với `<script setup>`. Bạn nên nắm trước cú pháp `v-bind` cơ bản ở bài [Cú pháp template](./cu-phap-template.mdx) và render theo điều kiện ở bài [Điều kiện, danh sách và key](./dieu-kien-danh-sach-key.mdx).
 </Callout>
+
+## Mục lục
+
+- [Liên kết class với :class](#liên-kết-class-với-class)
+  - [Cú pháp object và ghép cùng class tĩnh](#cú-pháp-object-và-ghép-cùng-class-tĩnh)
+  - [Cú pháp mảng và kết hợp object bên trong mảng](#cú-pháp-mảng-và-kết-hợp-object-bên-trong-mảng)
+  - [Tách logic nhiều trạng thái sang computed](#tách-logic-nhiều-trạng-thái-sang-computed)
+- [Truyền class xuống component con](#truyền-class-xuống-component-con)
+  - [Component có một thẻ gốc](#component-có-một-thẻ-gốc)
+  - [Component có nhiều thẻ gốc và thuộc tính $attrs](#component-có-nhiều-thẻ-gốc-và-thuộc-tính-attrs)
+- [Liên kết inline style với :style](#liên-kết-inline-style-với-style)
+  - [Cú pháp object và quy ước đặt tên thuộc tính](#cú-pháp-object-và-quy-ước-đặt-tên-thuộc-tính)
+  - [Cú pháp mảng, tự thêm tiền tố và giá trị dự phòng](#cú-pháp-mảng-tự-thêm-tiền-tố-và-giá-trị-dự-phòng)
+- [Giữ CSS dễ bảo trì trong Vue 3](#giữ-css-dễ-bảo-trì-trong-vue-3)
+  - [Khi nào chọn :class, :style hay biến CSS](#khi-nào-chọn-class-style-hay-biến-css)
+  - [Dùng biến CSS và v-bind trong thẻ style](#dùng-biến-css-và-v-bind-trong-thẻ-style)
+  - [Cô lập style với scoped và CSS Modules](#cô-lập-style-với-scoped-và-css-modules)
+  - [Lưu ý khi dùng với Tailwind CSS hoặc utility CSS](#lưu-ý-khi-dùng-với-tailwind-css-hoặc-utility-css)
+- [Ví dụ thực tế với thẻ tiến độ tải tệp](#ví-dụ-thực-tế-với-thẻ-tiến-độ-tải-tệp)
+- [Lỗi hay gặp và cách sửa](#lỗi-hay-gặp-và-cách-sửa)
+  - [Quên đơn vị đo trong :style](#quên-đơn-vị-đo-trong-style)
+  - [Viết tên class có dấu gạch nối không đặt trong dấu nháy](#viết-tên-class-có-dấu-gạch-nối-không-đặt-trong-dấu-nháy)
+  - [Ghép chuỗi tên class động khi dùng utility CSS](#ghép-chuỗi-tên-class-động-khi-dùng-utility-css)
+  - [Truyền class vào component nhiều thẻ gốc mà quên $attrs.class](#truyền-class-vào-component-nhiều-thẻ-gốc-mà-quên-attrsclass)
+  - [Lạm dụng inline :style rồi phải ghi đè bằng !important](#lạm-dụng-inline-style-rồi-phải-ghi-đè-bằng-important)
+- [Bài tập ngắn](#bài-tập-ngắn)
+  - [Bài 1 viết lại nút bấm từ ghép chuỗi sang computed và sửa lỗi đơn vị](#bài-1-viết-lại-nút-bấm-từ-ghép-chuỗi-sang-computed-và-sửa-lỗi-đơn-vị)
+  - [Bài 2 sửa component nhiều thẻ gốc không nhận class từ cha](#bài-2-sửa-component-nhiều-thẻ-gốc-không-nhận-class-từ-cha)
+  - [Bài 3 tách trạng thái rời rạc và giá trị liên tục bằng biến CSS](#bài-3-tách-trạng-thái-rời-rạc-và-giá-trị-liên-tục-bằng-biến-css)
+- [Nguồn chính thức](#nguồn-chính-thức)
+- [Bước tiếp theo](#bước-tiếp-theo)
+
+## Liên kết class với `:class`
+
+Bật tắt CSS class theo trạng thái là việc bạn sẽ làm lặp đi lặp lại trong hầu hết component Vue. Thay vì tự lắp ghép chuỗi, hãy truyền object hoặc mảng để Vue lo phần gộp class sạch sẽ cho DOM.
+
+### Cú pháp object và ghép cùng class tĩnh
+
+Khi truyền một object vào `:class`, mỗi **key** là tên class CSS và **value** là biểu thức điều kiện. Nếu giá trị của key là *truthy* (đánh giá là đúng trong JavaScript), Vue gắn class đó vào phần tử; nếu *falsy*, Vue gỡ bỏ nó.
+
+Điểm tiện lợi là `:class` có thể đứng cạnh thuộc tính `class` tĩnh trên cùng một thẻ. Vue tự gộp cả hai lại thay vì ghi đè mất class gốc:
+
+```vue
+<script setup>
+import { ref } from 'vue'
+
+const isActive = ref(true)
+const hasError = ref(false)
+</script>
+
+<template>
+  <button
+    type="button"
+    class="btn"
+    :class="{ active: isActive, 'btn-error': hasError }"
+  >
+    Lưu thay đổi
+  </button>
+</template>
+```
+
+Với trạng thái khởi tạo ở trên, HTML đầu ra trên DOM là `<button type="button" class="btn active">`. Khi `hasError.value = true`, Vue tự cập nhật thành `class="btn active btn-error"`, còn class nền `btn` vẫn giữ nguyên.
+
+Để ý hai tên key trong object: `active` không có dấu gạch nối nên viết trần được, còn `'btn-error'` có dấu gạch nối nên bắt buộc phải bọc trong dấu nháy đơn hoặc nháy kép để đúng cú pháp object JavaScript.
+
+### Cú pháp mảng và kết hợp object bên trong mảng
+
+Khi bạn muốn áp dụng đồng thời nhiều biến chứa tên class (ví dụ một biến cho kiểu hiển thị và một biến cho kích thước), hãy truyền mảng vào `:class`:
+
+```vue
+<script setup>
+import { ref } from 'vue'
+
+const variantClass = ref('badge-info')
+const sizeClass = ref('badge-sm')
+const isDismissable = ref(true)
+</script>
+
+<template>
+  <!-- Dùng toán tử ba ngôi khi có một điều kiện đơn giản -->
+  <span :class="[variantClass, isDismissable ? 'is-dismissable' : '']">
+    Mới cập nhật
+  </span>
+
+  <!-- Nên ưu tiên đặt object bên trong mảng khi có nhiều cờ bật/tắt -->
+  <span :class="[variantClass, sizeClass, { 'is-dismissable': isDismissable }]">
+    Mới cập nhật
+  </span>
+</template>
+```
+
+Nếu một mảng có nhiều nhánh điều kiện kiểu `[a ? 'x' : '', b ? 'y' : '', c ? 'z' : '']`, dòng template sẽ nhanh chóng trở nên rối. Mình khuyên mặc định dùng **object đặt bên trong mảng** như thẻ `<span>` thứ hai: vừa bỏ được các chuỗi rỗng `''` thừa, vừa nhìn thấy ngay class nào đi kèm biến boolean nào.
+
+### Tách logic nhiều trạng thái sang `computed`
+
+Đặt object trực tiếp trong template rất gọn khi bạn chỉ có 1 hoặc 2 biến boolean. Nhưng giả sử một thẻ thông báo hoặc nút bấm phụ thuộc vào bốn năm yếu tố cùng lúc (`variant`, `size`, `isLoading`, `isDisabled`, `isFullWidth`), viết hết vào thuộc tính `:class` sẽ làm phần `<template>` khó đọc.
+
+Lúc này, hãy chuyển phần tính toán sang một `computed` (thuộc tính dẫn xuất có bộ nhớ đệm, chỉ tính lại khi state phụ thuộc thay đổi) trả về object hoặc mảng class:
+
+```vue
+<script setup>
+import { computed, ref } from 'vue'
+
+const variant = ref('primary') // 'primary' | 'danger' | 'ghost'
+const size = ref('md') // 'sm' | 'md' | 'lg'
+const isLoading = ref(false)
+const isDisabled = ref(false)
+
+const buttonClasses = computed(() => [
+  `btn-${variant.value}`,
+  `btn-${size.value}`,
+  {
+    'is-loading': isLoading.value,
+    'is-disabled': isDisabled.value || isLoading.value,
+  },
+])
+</script>
+
+<template>
+  <button
+    type="button"
+    class="btn"
+    :class="buttonClasses"
+    :disabled="isDisabled || isLoading"
+  >
+    {{ isLoading ? 'Đang xử lý...' : 'Xác nhận' }}
+  </button>
+</template>
+```
+
+Cách tách này cho bạn hai lợi ích rõ rệt. Thứ nhất, `<template>` giữ đúng vai trò mô tả cấu trúc HTML thay vì chứa đầy phép so sánh. Thứ hai, nếu component có nhiều phần tử khác đổi state mà `variant`, `size`, `isLoading`, `isDisabled` không đổi, Vue tái sử dụng kết quả đã cache của `buttonClasses` thay vì tạo lại danh sách mới mỗi lần render.
+
+Quy tắc ngắn gọn để bạn áp dụng ngay: **1–2 cờ đơn giản thì viết thẳng trong template; từ 3 điều kiện trở lên hoặc có ánh xạ biến thể thì đưa vào `computed`.**
+
+## Truyền class xuống component con
+
+Một tình huống rất hay gặp khi tách UI thành các component tái sử dụng (như `<BaseButton>`, `<StatusBadge>`, `<UserCard>`) là component cha muốn thêm class căn lề hoặc bố cục từ bên ngoài, ví dụ `<StatusBadge class="ml-2" />`. Vậy Vue xử lý class truyền từ cha xuống con như thế nào?
+
+Sơ đồ dưới đây so sánh hành vi mặc định của Vue giữa component có một thẻ gốc và component có nhiều thẻ gốc. Bạn có thể chuyển tab để xem từng trường hợp.
+
+```d2 mode=tabs title="Cách Vue xử lý class truyền từ component cha xuống con"
+direction: right
+
+parent: "Component cha\n<BaseBadge class=\"ml-2\" />"
+child: "BaseBadge (1 thẻ gốc)\n<span class=\"badge\">...</span>"
+result: "DOM đầu ra\n<span class=\"badge ml-2\">...</span>\n(Tự động gộp class)"
+
+parent -> child: "Truyền fallthrough class"
+child -> result: "Vue gộp vào root duy nhất"
+
+scenarios: {
+  "Nhiều thẻ gốc (Multi-root)": {
+    child: "BaseBadge (2 thẻ gốc)\n<p>Nhãn</p>\n<span :class=\"\$attrs.class\">...</span>"
+    result: "DOM đầu ra\n<p>Nhãn</p>\n<span class=\"badge ml-2\">...</span>\n(Chỉ thẻ chỉ định mới nhận)"
+  }
+}
+```
+
+### Component có một thẻ gốc
+
+Khi component con chỉ có **một thẻ gốc duy nhất** (single-root component), mọi thuộc tính không được khai báo trong `defineProps` — bao gồm `class` và `style` — được gọi là **fallthrough attributes** (thuộc tính rơi xuống thẻ gốc). Vue tự động gộp `class` từ cha vào thẻ gốc đó mà bạn không cần viết thêm dòng code nào.
+
+Ví dụ với `StatusBadge.vue`:
+
+```vue
+<!-- StatusBadge.vue -->
+<template>
+  <span class="badge">Đang hoạt động</span>
+</template>
+```
+
+Khi component cha gọi:
+
+```vue
+<template>
+  <StatusBadge class="badge-compact" :class="{ 'is-highlighted': isNew }" />
+</template>
+```
+
+HTML đầu ra là `<span class="badge badge-compact is-highlighted">Đang hoạt động</span>`. Lưu ý là quy tắc gộp này chỉ áp dụng khi bạn không tắt `inheritAttrs`; các class nội bộ của component con hoàn toàn không bị mất đi.
+
+### Component có nhiều thẻ gốc và thuộc tính `$attrs`
+
+Vue 3 cho phép một component trả về nhiều thẻ gốc ngang hàng (fragment), ví dụ một `<label>` đi kèm `<input>` hoặc một tiêu đề đi kèm đoạn mô tả. Tuy nhiên, khi có từ hai thẻ gốc trở lên, Vue không thể đoán bạn muốn gắn `class` của component cha vào thẻ nào.
+
+Nếu cha vẫn truyền `class` xuống mà con không xử lý, Vue sẽ bỏ qua class đó và in cảnh báo trong console ở môi trường phát triển (*"Extraneous non-props attributes (class) were passed to component but could not be automatically inherited"*).
+
+Cách giải quyết rất rõ ràng: chỉ định tường minh thẻ gốc nào nhận `class` bằng `:class="$attrs.class"` (hoặc `v-bind="$attrs"` nếu muốn chuyển tiếp luôn cả `style`, `id`, sự kiện và các thuộc tính HTML khác):
+
+```vue
+<!-- FieldStatus.vue -->
+<script setup>
+defineProps({
+  label: {
+    type: String,
+    required: true,
+  },
+  message: {
+    type: String,
+    required: true,
+  },
+})
+</script>
+
+<template>
+  <p class="field-label">{{ label }}</p>
+  <div class="field-box" :class="$attrs.class">
+    {{ message }}
+  </div>
+</template>
+```
+
+Còn nếu component chỉ có một thẻ gốc nhưng bạn muốn chặn hành vi tự gắn class lên thẻ ngoài cùng (ví dụ component bọc `<div class="input-wrapper"><input /></div>` và bạn muốn `class` từ cha rơi vào `<input>` thay vì `<div>`), hãy dùng `defineOptions({ inheritAttrs: false })` (có sẵn từ Vue 3.3+) rồi tự gắn `:class="$attrs.class"` vào đúng thẻ `<input>`. Nếu cần đọc `$attrs` trong `<script setup>`, bạn gọi hàm `useAttrs()` nhập từ `'vue'`.
+
+## Liên kết inline style với `:style`
+
+Có những giá trị giao diện không thể liệt kê trước thành một danh sách class cố định — chẳng hạn chiều rộng thanh tiến độ `width: 37.5%`, tọa độ kéo thả `transform: translate3d(124px, 48px, 0)`, hay mã màu thương hiệu do người dùng chọn từ color picker. Đó là lúc bạn cần `:style`.
+
+### Cú pháp object và quy ước đặt tên thuộc tính
+
+`:style` nhận một object JavaScript tương ứng trực tiếp với các thuộc tính CSS. Vue hỗ trợ cả hai cách viết tên thuộc tính: **camelCase** (`fontSize`, `backgroundColor`) và **kebab-case** bọc trong dấu nháy (`'font-size'`, `'background-color'`).
+
+```vue
+<script setup>
+import { computed, ref } from 'vue'
+
+const accentColor = ref('#2563eb')
+const fontSizePx = ref(16)
+const progress = ref(64)
+
+const barStyle = computed(() => ({
+  width: `${progress.value}%`,
+  backgroundColor: accentColor.value,
+}))
+</script>
+
+<template>
+  <!-- Viết trực tiếp với camelCase -->
+  <p :style="{ color: accentColor, fontSize: `${fontSizePx}px` }">
+    Màu nhấn đang chọn: {{ accentColor }}
+  </p>
+
+  <!-- Ghép cùng style tĩnh và tách object sang computed -->
+  <div class="progress-track">
+    <div class="progress-fill" style="height: 8px" :style="barStyle" />
+  </div>
+</template>
+```
+
+Mình khuyên mặc định dùng **camelCase** cho các thuộc tính CSS chuẩn (`fontSize`, `borderRadius`, `backgroundColor`) vì không cần dấu nháy và khớp với kiểu `CSSProperties` khi bạn dùng TypeScript sau này. Riêng **CSS custom properties** (biến CSS bắt đầu bằng `--`, ví dụ `'--accent-color'`) thì bắt buộc phải viết dạng chuỗi có dấu nháy vì tên biến chứa dấu gạch nối.
+
+Giống như `:class`, `:style` cũng sống chung hòa bình với thuộc tính `style` tĩnh. Ở thẻ `.progress-fill` phía trên, `height: 8px` được giữ nguyên và gộp cùng `width` và `backgroundColor` từ `barStyle`. Nếu cả hai cùng định nghĩa một thuộc tính, giá trị trong `:style` động sẽ ghi đè giá trị tĩnh.
+
+### Cú pháp mảng, tự thêm tiền tố và giá trị dự phòng
+
+Khi bạn cần ghép nhiều nhóm style lại với nhau — ví dụ một bộ style nền tảng và một bộ style ghi đè theo tương tác — hãy truyền mảng các style object vào `:style`:
+
+```vue
+<script setup>
+import { computed, ref } from 'vue'
+
+const baseCardStyle = {
+  borderRadius: '12px',
+  transition: 'transform 180ms ease',
+}
+
+const offsetX = ref(0)
+const isDragging = ref(false)
+
+const dragStyle = computed(() => ({
+  transform: `translate3d(${offsetX.value}px, 0, 0)`,
+  opacity: isDragging.value ? 0.85 : 1,
+}))
+</script>
+
+<template>
+  <div :style="[baseCardStyle, dragStyle]">
+    Kéo thả thẻ này
+  </div>
+</template>
+```
+
+Các object nằm sau trong mảng sẽ ghi đè các thuộc tính trùng tên của object nằm trước.
+
+Ngoài ra, Vue xử lý sẵn hai chi tiết khá dễ chịu khi bạn dùng `:style`:
+
+- **Tự động thêm vendor prefix (auto-prefixing):** Nếu bạn dùng một thuộc tính CSS đòi hỏi tiền tố trình duyệt (như `-webkit-` hoặc `-moz-`), Vue tự kiểm tra ở runtime xem trình duyệt hiện tại có hỗ trợ tên chuẩn không; nếu chưa, nó tự tìm và áp dụng phiên bản có tiền tố phù hợp.
+- **Giá trị dự phòng dạng mảng (multiple values):** Bạn có thể truyền một mảng các giá trị cho cùng một thuộc tính, ví dụ `:style="{ display: ['-webkit-box', '-ms-flexbox', 'flex'] }"`. Vue sẽ kiểm tra lần lượt và áp dụng **giá trị cuối cùng** trong mảng mà trình duyệt hỗ trợ (trên các trình duyệt hiện đại, kết quả là `display: flex`).
+
+## Giữ CSS dễ bảo trì trong Vue 3
+
+Biết cú pháp `:class` và `:style` chỉ mới là nửa câu chuyện. Nửa khó hơn trong dự án thật là quyết định **viết CSS ở đâu** để sáu tháng sau đồng đội mở tệp `.vue` lên vẫn sửa được màu sắc, dark mode hay responsive mà không phải đi săn từng dòng inline style.
+
+### Khi nào chọn `:class`, `:style` hay biến CSS
+
+Nguyên tắc cốt lõi rất đơn giản: **ưu tiên `:class` theo mặc định, chỉ dùng `:style` hoặc biến CSS khi giá trị thực sự biến thiên liên tục ở runtime.**
+
+Lý do nằm ở cơ chế của chính CSS. Inline `style="..."` có độ ưu tiên (**specificity** — trọng số quyết định quy tắc CSS nào thắng khi nhiều bộ chọn cùng tác động lên một phần tử) cao hơn hầu hết selector class thông thường. Không những vậy, inline style không viết được pseudo-class như `:hover`, `:focus-visible`, không viết được pseudo-element như `::before`, và không đáp ứng được `@media` query cho màn hình nhỏ.
+
+Sơ đồ dưới đây giúp bạn chốt nhanh lựa chọn mỗi khi cần đổi giao diện theo state:
+
+```d2 title="Chọn cách gắn style theo bản chất của state"
+direction: down
+
+start: "Giá trị style phụ thuộc vào state"
+q_finite: "Trạng thái có hữu hạn và biết trước?\n(VD: active, error, size sm/md/lg)"
+use_class: "Dùng :class + quy tắc trong <style>\n(Hỗ trợ :hover, @media, dark mode)"
+q_reuse: "Giá trị động có dùng ở nhiều quy tắc CSS,\nphần tử con hoặc cần fallback trong CSS?"
+use_var: "Truyền qua biến CSS (--var)\nhoặc v-bind() trong <style>"
+use_style: "Dùng :style trực tiếp\n(VD: width %, translate3d(x, y, 0))"
+
+start -> q_finite
+q_finite -> use_class: "Có (phần lớn trường hợp)"
+q_finite -> q_reuse: "Không (giá trị liên tục / từ API)"
+q_reuse -> use_var: "Có"
+q_reuse -> use_style: "Không, chỉ đổi 1-2 thuộc tính trên thẻ đó"
+```
+
+Bạn có thể tra nhanh sự khác nhau giữa ba hướng tiếp cận trong bảng sau:
+
+| Tiêu chí | `:class` + CSS | `:style` trực tiếp | Biến CSS (`--var` / `v-bind()`) |
+| --- | --- | --- | --- |
+| Phù hợp nhất cho | Trạng thái rời rạc (`loading`, `selected`, `error`) | Tọa độ, phần trăm, kích thước tính ở runtime | Màu chủ đề, mật độ, giá trị động dùng chung nhiều nơi |
+| Hỗ trợ `:hover`, `:focus`, `@media` | Có đầy đủ | Không | Có đầy đủ trong stylesheet |
+| Nguy cơ đụng độ specificity | Thấp, dễ ghi đè theo cascade | Cao (inline style thắng class thường) | Thấp, giữ nguyên cascade của class |
+| Khả năng đọc và bảo trì | Rất cao | Dễ rối nếu nhồi nhiều thuộc tính | Cao, tách sạch dữ liệu và quy tắc hiển thị |
+
+### Dùng biến CSS và `v-bind()` trong thẻ `<style>`
+
+Giả sử API trả về một mã màu nhấn `themeColor` cho từng nhóm sản phẩm, và bạn muốn dùng màu đó cho cả viền thẻ, chữ tiêu đề lẫn hiệu ứng `:hover`. Nếu viết `:style` lên từng thẻ con thì rất lắt nhắt và không xử lý được `:hover`.
+
+Vue 3 cho bạn hai cách sạch hơn nhiều để đưa state reactive vào CSS mà vẫn giữ toàn bộ quy tắc hiển thị trong thẻ `<style>`.
+
+**Cách 1: Truyền CSS Custom Property qua `:style`.** Bạn chỉ đặt một biến `--accent` ở thẻ bọc ngoài, rồi dùng `var(--accent)` thoải mái trong `<style scoped>`:
+
+```vue
+<script setup>
+import { ref } from 'vue'
+
+const accentColor = ref('#0f766e')
+</script>
+
+<template>
+  <article class="plan-card" :style="{ '--accent': accentColor }">
+    <h3 class="plan-title">Gói tiêu chuẩn</h3>
+    <button type="button" class="plan-cta">Chọn gói</button>
+  </article>
+</template>
+
+<style scoped>
+.plan-card {
+  border: 1px solid var(--accent, #2563eb);
+  border-radius: 12px;
+  padding: 16px;
+}
+
+.plan-title {
+  color: var(--accent, #2563eb);
+}
+
+.plan-cta:hover {
+  background-color: var(--accent, #2563eb);
+  color: #ffffff;
+}
+</style>
+```
+
+**Cách 2: Dùng `v-bind()` trực tiếp trong `<style>` (SFC CSS `v-bind`).** Từ Vue 3.2+, thẻ `<style>` trong tệp `.vue` hỗ trợ hàm `v-bind()` nối thẳng vào state của `<script setup>`:
+
+```vue
+<script setup>
+import { reactive, ref } from 'vue'
+
+const accentColor = ref('#0f766e')
+const spacing = reactive({ padding: '16px' })
+</script>
+
+<template>
+  <article class="plan-card">
+    <h3 class="plan-title">Gói tiêu chuẩn</h3>
+  </article>
+</template>
+
+<style scoped>
+.plan-card {
+  border: 1px solid v-bind(accentColor);
+  /* Khi truy cập thuộc tính lồng nhau trong object, bọc biểu thức trong dấu nháy */
+  padding: v-bind('spacing.padding');
+  border-radius: 12px;
+}
+
+.plan-title {
+  color: v-bind(accentColor);
+}
+</style>
+```
+
+Bên dưới hậu trường, Vue không biên dịch lại tệp CSS mỗi khi `accentColor` đổi. Thay vào đó, trình biên dịch sinh ra một biến CSS có tên băm duy nhất (dạng `--7a7a37b1-accentColor`), gắn nó vào inline style của thẻ gốc component và cập nhật biến đó khi state đổi.
+
+<Callout type="warn" title="Lưu ý nhỏ với v-bind() trong CSS">
+  Vì Vue gắn biến CSS tự sinh lên thẻ gốc của component, tính năng này hoạt động mượt nhất trên **component có một thẻ gốc**. Ngoài ra, đừng dùng `v-bind()` cho những giá trị đổi 60 lần mỗi giây (như vị trí chuột khi kéo thả mượt) nếu bạn cập nhật lên một thẻ gốc lớn có nhiều phần tử con — thay đổi biến CSS ở thẻ gốc buộc trình duyệt tính lại style cho cây con bên dưới. Với animation liên tục theo từng khung hình, gắn thẳng `transform` qua `:style` trên đúng phần tử di chuyển sẽ nhẹ hơn.
+</Callout>
+
+### Cô lập style với `scoped` và CSS Modules
+
+Trong ứng dụng có hàng chục component, viết `<style>` không phạm vi rất dễ làm class `.title` hay `.active` của component này đè nhầm sang component khác. Vue cung cấp sẵn hai cơ chế cô lập ngay trong Single-File Component:
+
+- **`<style scoped>` (lựa chọn mặc định nên dùng):** Vue tự gắn một thuộc tính duy nhất kiểu `data-v-f3f3eg9` vào các thẻ HTML trong template của component và viết lại selector thành `.card[data-v-f3f3eg9]`. Nhờ vậy CSS không rò rỉ ra ngoài. Nếu bạn thực sự cần định dạng một phần tử nằm sâu bên trong component con (hoặc bên trong nội dung `v-html`), hãy dùng bộ chọn `:deep(.child-class)` — nhưng nên hạn chế tối đa vì nó làm component cha phụ thuộc vào cấu trúc DOM nội bộ của component con.
+- **`<style module>` (CSS Modules):** Vue băm tên class thành chuỗi duy nhất và đưa ánh xạ vào biến `$style` trong template (hoặc đọc trong `<script setup>` bằng `useCssModule()`). Cách này hữu ích khi bạn muốn tên class rõ ràng theo kiểu JavaScript và tránh tăng specificity từ attribute selector của `scoped`:
+
+```vue
+<template>
+  <p :class="[$style.notice, isWarning && $style.warning]">
+    Hệ thống bảo trì lúc 23:00.
+  </p>
+</template>
+
+<style module>
+.notice {
+  padding: 12px 16px;
+  border-radius: 8px;
+}
+
+.warning {
+  background-color: #fef3c7;
+  color: #92400e;
+}
+</style>
+```
+
+Nói ngắn gọn: với đa số dự án Vue 3, cứ bắt đầu bằng `<style scoped>` vì cú pháp tự nhiên như CSS thường và tương thích trực tiếp với `:class`. Chỉ chuyển sang `<style module>` khi team đã thống nhất theo hướng CSS Modules hoặc cần truyền tên class đã băm qua JS/TS.
+
+### Lưu ý khi dùng với Tailwind CSS hoặc utility CSS
+
+Rất nhiều dự án Vue 3 hiện nay dùng Tailwind CSS hoặc UnoCSS thay cho tệp CSS viết tay. Mọi cú pháp `:class` (object, mảng, `computed`) đều hoạt động bình thường với utility class, **trừ một bẫy cực kỳ phổ biến**: ghép tên class động bằng template literal.
+
+Công cụ build của Tailwind quét mã nguồn tĩnh để tìm các chuỗi class xuất hiện nguyên vẹn trong tệp rồi mới sinh CSS tương ứng. Nếu bạn viết `` :class="`bg-${tone}-100 text-${tone}-800`" ``, bộ quét không nhìn thấy chuỗi hoàn chỉnh `bg-emerald-100` hay `bg-rose-100`, nên bản build cuối cùng sẽ thiếu hẳn các class đó.
+
+Cách đúng là luôn khai báo một **bảng ánh xạ chứa tên class đầy đủ**:
+
+```vue
+<script setup>
+import { computed } from 'vue'
+
+const props = defineProps({
+  tone: {
+    type: String,
+    default: 'info', // 'info' | 'success' | 'danger'
+  },
+})
+
+const TONE_CLASSES = {
+  info: 'bg-sky-50 text-sky-800 border-sky-200',
+  success: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+  danger: 'bg-rose-50 text-rose-800 border-rose-200',
+}
+
+const alertClass = computed(() => TONE_CLASSES[props.tone] ?? TONE_CLASSES.info)
+</script>
+
+<template>
+  <div class="rounded-lg border px-4 py-3 text-sm" :class="alertClass">
+    <slot />
+  </div>
+</template>
+```
+
+Bảng ánh xạ tĩnh vừa đảm bảo bộ quét CSS giữ lại đầy đủ class, vừa giúp TypeScript và đồng đội nhìn phát biết ngay component hỗ trợ đúng những biến thể nào.
+
+## Ví dụ thực tế với thẻ tiến độ tải tệp
+
+Hãy ghép toàn bộ những gì vừa học vào một component thực tế: `UploadProgressCard.vue`. Component này mô phỏng thẻ theo dõi tiến độ tải tệp lên máy chủ với bốn trạng thái (`idle`, `uploading`, `success`, `error`), chế độ hiển thị thu gọn (`compact`), phần trăm tiến độ liên tục từ `0` đến `100`, và màu nhấn đổi theo trạng thái.
+
+```vue
+<!-- UploadProgressCard.vue -->
+<script setup>
+import { computed, ref } from 'vue'
+
+const fileName = ref('bao-cao-quy-3.pdf')
+const status = ref('uploading') // 'idle' | 'uploading' | 'success' | 'error'
+const progress = ref(68)
+const isCompact = ref(false)
+
+const STATUS_META = {
+  idle: { label: 'Chờ tải lên', accent: '#64748b' },
+  uploading: { label: 'Đang tải lên...', accent: '#2563eb' },
+  success: { label: 'Tải lên hoàn tất', accent: '#059669' },
+  error: { label: 'Tải lên thất bại', accent: '#dc2626' },
+}
+
+const currentMeta = computed(() => STATUS_META[status.value] ?? STATUS_META.idle)
+
+// Giới hạn giá trị trong [0, 100] trước khi gắn vào CSS width
+const clampedProgress = computed(() =>
+  Math.min(100, Math.max(0, Number(progress.value) || 0))
+)
+
+// Trạng thái rời rạc -> đưa vào :class qua computed
+const cardClasses = computed(() => [
+  `is-${status.value}`,
+  {
+    'is-compact': isCompact.value,
+  },
+])
+
+// Giá trị liên tục -> đưa vào :style
+const fillStyle = computed(() => ({
+  width: `${clampedProgress.value}%`,
+}))
+
+// Biến CSS làm cầu nối cho màu trạng thái dùng ở nhiều nơi trong <style scoped>
+const themeVars = computed(() => ({
+  '--status-accent': currentMeta.value.accent,
+}))
+
+function simulateAdvance() {
+  if (status.value === 'error') {
+    status.value = 'uploading'
+    progress.value = 25
+    return
+  }
+
+  const next = Math.min(100, progress.value + 16)
+  progress.value = next
+  status.value = next === 100 ? 'success' : 'uploading'
+}
+
+function simulateError() {
+  status.value = 'error'
+}
+</script>
+
+<template>
+  <section class="upload-card" :class="cardClasses" :style="themeVars">
+    <header class="upload-header">
+      <strong class="file-name">{{ fileName }}</strong>
+      <span class="status-pill">{{ currentMeta.label }}</span>
+    </header>
+
+    <div
+      class="progress-track"
+      role="progressbar"
+      :aria-valuenow="clampedProgress"
+      aria-valuemin="0"
+      aria-valuemax="100"
+    >
+      <div class="progress-fill" :style="fillStyle" />
+    </div>
+
+    <div class="upload-footer">
+      <span>{{ clampedProgress }}%</span>
+
+      <div class="actions">
+        <button type="button" @click="isCompact = !isCompact">
+          {{ isCompact ? 'Mở rộng' : 'Thu gọn' }}
+        </button>
+        <button type="button" @click="simulateAdvance">
+          Tăng tiến độ
+        </button>
+        <button type="button" @click="simulateError">
+          Giả lập lỗi
+        </button>
+      </div>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.upload-card {
+  border: 1px solid var(--status-accent);
+  border-radius: 12px;
+  padding: 16px;
+  display: grid;
+  gap: 12px;
+  transition: border-color 180ms ease, padding 180ms ease;
+}
+
+.upload-card.is-compact {
+  padding: 10px 12px;
+  gap: 8px;
+}
+
+.upload-card.is-error {
+  background-color: #fef2f2;
+}
+
+.upload-header,
+.upload-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.status-pill {
+  color: var(--status-accent);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.progress-track {
+  height: 8px;
+  border-radius: 999px;
+  background-color: #e2e8f0;
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%;
+  background-color: var(--status-accent);
+  transition: width 220ms ease;
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+}
+</style>
+```
+
+Nhìn lại cách tách trách nhiệm trong ví dụ trên để thấy mọi mảnh ghép ăn khớp với nhau:
+
+- `cardClasses` dùng `:class` cho những trạng thái hữu hạn (`is-uploading`, `is-error`, `is-compact`), nhờ đó phần bố cục thu gọn và nền lỗi nằm trọn trong `<style scoped>`.
+- `fillStyle` chỉ đặt thuộc tính `width`. Giá trị lấy từ `clampedProgress` đã được giới hạn trong khoảng `[0, 100]`, rồi ghép thêm dấu `%` để thanh tiến độ không tràn khung.
+- `themeVars` truyền duy nhất biến `--status-accent` ở thẻ bọc ngoài, giúp viền thẻ, chữ trạng thái và màu thanh tiến độ đổi đồng bộ mà không cần gắn `:style` lặp đi lặp lại trên ba thẻ khác nhau.
+
+## Lỗi hay gặp và cách sửa
+
+### Quên đơn vị đo trong `:style`
+
+Một số framework khác (như React) tự động nối thêm `px` khi bạn truyền số cho `width` hoặc `fontSize`. **Vue thì không làm vậy.** Nếu bạn viết `:style="{ fontSize: 18, width: 240 }"`, trình duyệt sẽ nhận `font-size: 18` không hợp lệ và âm thầm bỏ qua quy tắc đó.
+
+- **Sai:** `:style="{ fontSize: size, width: boxWidth }"` khi `size` là số `18`.
+- **Đúng:** ``:style="{ fontSize: `${size}px`, width: `${boxWidth}px` }"``. Chỉ bỏ đơn vị với các thuộc tính CSS vốn không có đơn vị như `opacity`, `zIndex`, `lineHeight` (tỉ lệ), `flexGrow` hoặc `fontWeight`.
+
+### Viết tên class có dấu gạch nối không đặt trong dấu nháy
+
+Trong CSS, tên class theo kiểu kebab-case như `is-active`, `text-muted` xuất hiện khắp nơi. Nếu bạn quên dấu nháy khi viết object literal trong `:class`, JavaScript sẽ hiểu dấu `-` là phép trừ giữa hai biến.
+
+- **Sai:** `<div :class="{ is-active: active }">` → lỗi biên dịch template ngay lập tức.
+- **Đúng:** `<div :class="{ 'is-active': active }">`.
+
+### Ghép chuỗi tên class động khi dùng utility CSS
+
+Với Tailwind CSS hoặc UnoCSS, việc lắp tên class bằng biến ở runtime khiến trình quét tĩnh lúc build bỏ sót class đó:
+
+- **Sai:** ``<span :class="`text-${statusColor}-600 bg-${statusColor}-50`">``
+- **Đúng:** Dùng object ánh xạ chứa đầy đủ tên class tường minh như `const COLOR_MAP = { green: 'text-green-600 bg-green-50', red: 'text-red-600 bg-red-50' }` rồi gắn `:class="COLOR_MAP[statusColor]"`.
+
+### Truyền `class` vào component nhiều thẻ gốc mà quên `$attrs.class`
+
+Khi bạn thêm một thẻ anh em vào component con (biến nó từ 1 thẻ gốc thành 2 thẻ gốc), mọi nơi ở component cha đang truyền `<MyCard class="mt-4" />` sẽ đột ngột mất khoảng cách `mt-4` mà không gây crash giao diện.
+
+- **Cách sửa:** Hoặc bọc lại trong một thẻ gốc hợp lý nếu cấu trúc HTML cho phép, hoặc gắn tường minh `:class="$attrs.class"` lên đúng thẻ gốc đại diện cho khối giao diện đó.
+
+### Lạm dụng inline `:style` rồi phải ghi đè bằng `!important`
+
+Khi một component dùng `:style="{ backgroundColor: isSelected ? '#dbeafe' : '#ffffff' }"`, bạn không thể đổi màu nền lúc di chuột bằng `.item:hover { background-color: #f1f5f9; }` vì inline style có specificity cao hơn selector class. Nhiều người xử lý nhanh bằng cách thêm `!important`, từ đó kéo theo dây chuyền `!important` ở các nơi khác.
+
+- **Cách sửa:** Đổi sang `:class="{ 'is-selected': isSelected }"` và viết cả `.item.is-selected` lẫn `.item:hover` trong `<style scoped>`. Chỉ giữ `:style` cho những giá trị thực sự không thể biểu diễn bằng tập class hữu hạn.
+
+## Bài tập ngắn
+
+Thử tự xử lý ba bài ngắn dưới đây trước khi mở phần gợi ý.
+
+### Bài 1 viết lại nút bấm từ ghép chuỗi sang `computed` và sửa lỗi đơn vị
+
+Đoạn component sau có hai vấn đề: template nối chuỗi class rườm rà (lại thiếu khoảng trắng ở một nhánh) và phần `:style` bị trình duyệt bỏ qua kích thước chữ. Hãy viết lại sạch sẽ bằng `<script setup>` với `computed`:
+
+```vue
+<script setup>
+import { ref } from 'vue'
+
+const variant = ref('danger')
+const isOutline = ref(true)
+const isLoading = ref(false)
+const fontSize = ref(15)
+</script>
+
+<template>
+  <button
+    type="button"
+    :class="'btn btn-' + variant + (isOutline ? 'btn-outline' : '') + (isLoading ? ' is-loading' : '')"
+    :style="{ fontSize: fontSize }"
+  >
+    Xóa mục
+  </button>
+</template>
+```
+
+<Accordions type="single">
+  <Accordion title="Xem gợi ý và đáp án cho Bài 1">
+    Hai lỗi trong đề:
+    1. Chuỗi `'btn-outline'` thiếu khoảng trắng ở đầu nên bị dính thành `btn-dangerbtn-outline`.
+    2. `:style="{ fontSize: fontSize }"` truyền số nguyên `15` thiếu đơn vị `px`, nên trình duyệt bỏ qua.
+
+    Cách viết lại chuẩn Vue 3:
+
+    ```vue
+    <script setup>
+    import { computed, ref } from 'vue'
+
+    const variant = ref('danger')
+    const isOutline = ref(true)
+    const isLoading = ref(false)
+    const fontSize = ref(15)
+
+    const buttonClasses = computed(() => [
+      `btn-${variant.value}`,
+      {
+        'btn-outline': isOutline.value,
+        'is-loading': isLoading.value,
+      },
+    ])
+
+    const buttonStyle = computed(() => ({
+      fontSize: `${fontSize.value}px`,
+    }))
+    </script>
+
+    <template>
+      <button
+        type="button"
+        class="btn"
+        :class="buttonClasses"
+        :style="buttonStyle"
+      >
+        Xóa mục
+      </button>
+    </template>
+    ```
+  </Accordion>
+</Accordions>
+
+### Bài 2 sửa component nhiều thẻ gốc không nhận class từ cha
+
+Component `StatusBanner.vue` có hai thẻ gốc:
+
+```vue
+<!-- StatusBanner.vue -->
+<script setup>
+defineProps({
+  title: String,
+  description: String,
+})
+</script>
+
+<template>
+  <h3 class="banner-title">{{ title }}</h3>
+  <p class="banner-desc">{{ description }}</p>
+</template>
+```
+
+Component cha gọi `<StatusBanner class="mb-6" title="Bảo trì" description="Hệ thống sẽ tạm dừng 10 phút." />`, nhưng class `mb-6` không xuất hiện trên DOM và console có cảnh báo. Hãy sửa `StatusBanner.vue` để `mb-6` áp dụng đúng vào thẻ `<p class="banner-desc">` mà không phải thêm thẻ bọc `<div>` thừa.
+
+<Accordions type="single">
+  <Accordion title="Xem gợi ý và đáp án cho Bài 2">
+    Gắn tường minh `:class="$attrs.class"` vào thẻ `<p>`:
+
+    ```vue
+    <script setup>
+    defineProps({
+      title: String,
+      description: String,
+    })
+    </script>
+
+    <template>
+      <h3 class="banner-title">{{ title }}</h3>
+      <p class="banner-desc" :class="$attrs.class">{{ description }}</p>
+    </template>
+    ```
+
+    Vue sẽ tự gộp `banner-desc` và `mb-6` thành `class="banner-desc mb-6"` trên thẻ `<p>`, đồng thời hết cảnh báo fallthrough attribute.
+  </Accordion>
+</Accordions>
+
+### Bài 3 tách trạng thái rời rạc và giá trị liên tục bằng biến CSS
+
+Giả sử bạn có một thẻ hiển thị dung lượng bộ nhớ với hai biến reactive: `usedPercent` (số từ `0` đến `100`) và `isNearLimit` (`boolean`, đúng khi `usedPercent >= 85`). Yêu cầu:
+
+- Đổi màu viền và màu chữ cảnh báo khi `isNearLimit` là `true` mà vẫn giữ được hiệu ứng `:hover` trong `<style scoped>` (không dùng `!important`).
+- Thanh biểu thị mức sử dụng thay đổi chiều rộng theo `usedPercent`.
+
+Hãy phác thảo cách phân chia giữa `:class` và `:style` (hoặc biến CSS).
+
+<Accordions type="single">
+  <Accordion title="Xem gợi ý và đáp án cho Bài 3">
+    - Dùng `:class="{ 'is-warning': isNearLimit }"` trên thẻ bọc ngoài cho trạng thái rời rạc, và viết quy tắc `.storage-card.is-warning` cùng `.storage-card:hover` trong `<style scoped>`.
+    - Giới hạn phần trăm trong khoảng 0–100 rồi truyền cho `width` qua `:style`. Nếu muốn đặt quy tắc chiều rộng trong CSS, hãy truyền cùng giá trị qua biến `--used` và đọc `width: var(--used)`.
+
+    ```vue
+    <script setup>
+    import { computed, ref } from 'vue'
+
+    const usedPercent = ref(88)
+    const clampedPercent = computed(() =>
+      Math.min(100, Math.max(0, usedPercent.value))
+    )
+    const isNearLimit = computed(() => clampedPercent.value >= 85)
+    </script>
+
+    <template>
+      <div class="storage-card" :class="{ 'is-warning': isNearLimit }">
+        <p class="storage-label">Đã dùng {{ clampedPercent }}%</p>
+        <div class="storage-track">
+          <div class="storage-bar" :style="{ width: `${clampedPercent}%` }" />
+        </div>
+      </div>
+    </template>
+
+    <style scoped>
+    .storage-card {
+      border: 1px solid #cbd5e1;
+      border-radius: 10px;
+      padding: 12px;
+      transition: background-color 150ms ease;
+    }
+
+    .storage-card:hover {
+      background-color: #f8fafc;
+    }
+
+    .storage-card.is-warning {
+      border-color: #dc2626;
+      color: #b91c1c;
+    }
+
+    .storage-track {
+      height: 8px;
+      background-color: #e2e8f0;
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    .storage-bar {
+      height: 100%;
+      background-color: currentColor;
+    }
+    </style>
+    ```
+  </Accordion>
+</Accordions>
+
+## Nguồn chính thức
+
+Các quy tắc cú pháp, cơ chế fallthrough và tính năng CSS của Single-File Component trong bài này được đối chiếu từ tài liệu chính thức của Vue 3:
+
+- [Class and Style Bindings — Vue.js Guide](https://vuejs.org/guide/essentials/class-and-style.html): cú pháp object/mảng cho `:class` và `:style`, gộp với thuộc tính tĩnh, auto-prefixing và multiple values.
+- [Fallthrough Attributes — Vue.js Guide](https://vuejs.org/guide/components/attrs.html): cách `class` và `style` tự gộp vào thẻ gốc, xử lý component nhiều thẻ gốc với `$attrs` và `inheritAttrs: false`.
+- [SFC CSS Features — Vue.js API](https://vuejs.org/api/sfc-css-features.html): đặc tả `<style scoped>`, `:deep()`, `<style module>`, `useCssModule()` và `v-bind()` trong CSS.
+- [Built-in Directives (`v-bind`) — Vue.js API](https://vuejs.org/api/built-in-directives.html#v-bind): tài liệu tham chiếu đầy đủ cho `v-bind` và các quy tắc liên kết thuộc tính.
+
+## Bước tiếp theo
+
+Sau khi kiểm soát được giao diện theo state bằng `:class`, `:style` và biến CSS, bạn có thể chuyển sang xử lý sự kiện người dùng, đồng bộ dữ liệu biểu mẫu và hiểu sâu hơn về `computed` cũng như hợp đồng giữa component cha – con:
+
+<Cards>
+  <Card
+    title="Sự kiện và v-model"
+    href="/docs/template-va-bieu-mau/su-kien-va-v-model"
+    description="Lắng nghe sự kiện DOM, dùng modifiers và liên kết hai chiều các kiểu input với state."
+  />
+  <Card
+    title="Điều kiện, danh sách và key"
+    href="/docs/template-va-bieu-mau/dieu-kien-danh-sach-key"
+    description="Ôn lại v-if, v-show, v-for và vai trò của key ổn định khi render danh sách."
+  />
+  <Card
+    title="Computed"
+    href="/docs/reactivity-va-composition-api/computed"
+    description="Hiểu cơ chế cache của computed khi gom logic class, style và dữ liệu dẫn xuất."
+  />
+  <Card
+    title="Props và emits"
+    href="/docs/thiet-ke-component/props-va-emits"
+    description="Thiết kế giao diện truyền dữ liệu và biến thể hiển thị rõ ràng giữa component cha và con."
+  />
+</Cards>

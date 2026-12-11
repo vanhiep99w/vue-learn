@@ -3,8 +3,1321 @@ title: "Vitest và Vue Test Utils"
 description: "Kiểm thử composable và hành vi component qua tương tác, nội dung hiển thị và sự kiện phát ra."
 ---
 
-Kiểm thử composable và hành vi component qua tương tác, nội dung hiển thị và sự kiện phát ra.
+import { Accordion, Accordions } from 'fumadocs-ui/components/accordion';
+import { File, Files, Folder } from 'fumadocs-ui/components/files';
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
+import { TypeTable } from 'fumadocs-ui/components/type-table';
 
-<Callout type="info">
-  Đây là bài khung. Nội dung, ví dụ và bài thực hành sẽ được bổ sung ở lượt biên soạn chi tiết.
+Hình dung bạn vừa hoàn thiện ô nhập mã giảm giá cho màn hình thanh toán. `vue-tsc` báo 0 lỗi kiểu, `vite build` chạy mượt mà. Nhưng ra môi trường thật, chỉ cần người dùng gõ vài dấu cách rồi bấm **Áp dụng**, ứng dụng vẫn gửi request thừa lên API; hoặc khi mã thứ hai bị từ chối, giao diện báo lỗi nhưng số tiền giảm của mã cũ vẫn nằm lì trên hóa đơn.
+
+Kiểm tra kiểu tĩnh ở bài trước chỉ đảm bảo bạn truyền đúng **hình dạng dữ liệu**, chứ không xác minh **hành vi lúc chạy thật**. Để bắt nhóm lỗi logic và tương tác đó trong vài trăm mili-giây ngay trên máy, hệ sinh thái Vue 3 dùng bộ đôi **Vitest** (test runner — trình chạy bài kiểm thử chia sẻ thẳng cấu hình Vite) và **Vue Test Utils** (thư viện chính thức để gắn component vào DOM mô phỏng, giả lập thao tác và kiểm tra kết quả). Bài này đi trọn một ví dụ áp mã giảm giá bằng Composition API (`<script setup lang="ts">`) để bạn kiểm thử chắc tay từ composable thuần, composable gắn vòng đời cho tới tương tác, nội dung hiển thị và sự kiện phát ra của component.
+
+<Callout type="info" title="Phạm vi bài viết và yêu cầu đầu vào">
+  Bài này giả định bạn đã nắm `<script setup>`, `ref()`, `computed()`, `onUnmounted()`, `defineProps` và `defineEmits` từ các bài [Composables](../reactivity-va-composition-api/composables.mdx), [Props và emits](../thiet-ke-component/props-va-emits.mdx) và [Vue và TypeScript](./vue-va-typescript.mdx). Phần kiểm thử luồng người dùng nhiều trang trên trình duyệt thật được trình bày riêng ở [Kiểm thử end-to-end với Playwright](./kiem-thu-e2e-voi-playwright.mdx).
+
+  **Lưu ý thư mục thực hành:** Nếu muốn gõ lại ví dụ và chạy `vitest`, hãy tạo một project Vue 3 + TypeScript + Vitest riêng bên ngoài repo tài liệu `vue-learn` này (bằng `npm create vue@latest` và chọn **Add Vitest for Unit Testing = Yes**).
 </Callout>
+
+## Mục lục
+
+- [Phạm vi của Vitest và Vue Test Utils](#phạm-vi-của-vitest-và-vue-test-utils)
+  - [Kiểm thử hành vi thay vì chi tiết triển khai](#kiểm-thử-hành-vi-thay-vì-chi-tiết-triển-khai)
+  - [Bản đồ ví dụ chính OrderCoupon](#bản-đồ-ví-dụ-chính-ordercoupon)
+- [Thiết lập môi trường kiểm thử với Vitest](#thiết-lập-môi-trường-kiểm-thử-với-vitest)
+  - [Cấu hình Vitest và môi trường DOM mô phỏng](#cấu-hình-vitest-và-môi-trường-dom-mô-phỏng)
+  - [Chạy bài test và đọc kết quả](#chạy-bài-test-và-đọc-kết-quả)
+- [Kiểm thử composable trong Vue 3](#kiểm-thử-composable-trong-vue-3)
+  - [Composable chỉ dùng reactivity không cần mount component](#composable-chỉ-dùng-reactivity-không-cần-mount-component)
+  - [Composable dùng vòng đời và timer với helper withSetup](#composable-dùng-vòng-đời-và-timer-với-helper-withsetup)
+- [Kiểm thử hành vi component với Vue Test Utils](#kiểm-thử-hành-vi-component-với-vue-test-utils)
+  - [Vòng đời một bài test component](#vòng-đời-một-bài-test-component)
+  - [Xác minh nội dung hiển thị, props, slots và render phòng thủ](#xác-minh-nội-dung-hiển-thị-props-slots-và-render-phòng-thủ)
+  - [Mô phỏng tương tác người dùng và kiểm tra sự kiện phát ra](#mô-phỏng-tương-tác-người-dùng-và-kiểm-tra-sự-kiện-phát-ra)
+- [Kiểm thử luồng bất đồng bộ và ghép component cha con](#kiểm-thử-luồng-bất-đồng-bộ-và-ghép-component-cha-con)
+  - [Giả lập ranh giới gọi API và chờ DOM bằng flushPromises](#giả-lập-ranh-giới-gọi-api-và-chờ-dom-bằng-flushpromises)
+  - [Chọn mount hay shallowMount và khi nào dùng stubs](#chọn-mount-hay-shallowmount-và-khi-nào-dùng-stubs)
+- [Lỗi hay gặp](#lỗi-hay-gặp)
+  - [Quên await sau trigger hoặc setValue](#quên-await-sau-trigger-hoặc-setvalue)
+  - [Kiểm tra biến nội bộ của component thay vì giao diện và emits](#kiểm-tra-biến-nội-bộ-của-component-thay-vì-giao-diện-và-emits)
+  - [Dùng bộ chọn theo CSS class dễ vỡ khi đổi giao diện](#dùng-bộ-chọn-theo-css-class-dễ-vỡ-khi-đổi-giao-diện)
+  - [Rò rỉ trạng thái giữa các test vì quên dọn mock, timer hoặc unmount](#rò-rỉ-trạng-thái-giữa-các-test-vì-quên-dọn-mock-timer-hoặc-unmount)
+  - [Lạm dụng shallowMount hoặc mock quá sâu làm test xanh giả](#lạm-dụng-shallowmount-hoặc-mock-quá-sâu-làm-test-xanh-giả)
+- [Bài tập ngắn](#bài-tập-ngắn)
+- [Nguồn chính thức](#nguồn-chính-thức)
+- [Bước tiếp theo](#bước-tiếp-theo)
+
+## Phạm vi của Vitest và Vue Test Utils
+
+### Kiểm thử hành vi thay vì chi tiết triển khai
+
+Một bộ test tốt giúp bạn tự tin refactor code mà không sợ vỡ tính năng. Nếu bạn đổi tên một biến nội bộ từ `codeInput` thành `draftCode` trong `<script setup>` mà bài test lập tức đỏ dù giao diện không hề thay đổi, bộ test đó đang làm chậm đội ngũ thay vì bảo vệ nó.
+
+Nguyên tắc cốt lõi của kiểm thử trong Vue 3 là **test theo hợp đồng công khai (public contract)** ở đúng tầng của nó:
+
+- **Với composable:** đầu vào là tham số (giá trị tĩnh, `ref`, getter, hàm phụ thuộc); đầu ra là các giá trị reactive trả về, hàm hành động và việc dọn tài nguyên khi hết vòng đời.
+- **Với component:** đầu vào là **props**, **slots** và **tương tác người dùng** (gõ phím, bấm nút, submit form); đầu ra là **nội dung DOM hiển thị** và **sự kiện `emits` phát ra**.
+
+Trước khi viết dòng test đầu tiên, bạn nên nhìn rõ ranh giới giữa bốn lớp kiểm chứng trong một dự án Vue 3 để không viết test trùng lặp hoặc dùng sai công cụ:
+
+```d2 title="Phân tầng kiểm chứng trong dự án Vue 3"
+direction: right
+
+types: "1. TypeScript + vue-tsc\nHợp đồng kiểu tĩnh\n(props, emits, template)"
+unit: "2. Vitest thuần\nHàm tiện ích & composable\nchỉ dùng reactivity"
+comp: "3. Vitest + Vue Test Utils\nComposable có vòng đời &\nhành vi component trong DOM mô phỏng"
+e2e: "4. Playwright (E2E)\nHành trình nhiều trang\ntrên trình duyệt thật"
+
+types -> unit: "Nhanh nhất, không cần DOM"
+unit -> comp: "Phạm vi bài này"
+comp -> e2e: "Chuyển sang trình duyệt thật"
+```
+
+Chốt nhanh phạm vi: dùng **Vitest** để chạy test cho logic và composable, ghép thêm **Vue Test Utils** khi cần mount component để kiểm tra DOM và sự kiện. Đừng cố mô phỏng cả ứng dụng gồm Router, mạng thật và bố cục CSS phức tạp trong `jsdom` — phần đó thuộc về Playwright ở bài sau.
+
+### Bản đồ ví dụ chính OrderCoupon
+
+Xuyên suốt bài này, mình và bạn sẽ kiểm thử một tính năng nhỏ nhưng đủ mọi tình huống thực tế: **Khối áp mã giảm giá và tóm tắt đơn hàng (`OrderCoupon`)**. Người dùng nhập mã giảm giá, hệ thống gọi hàm kiểm tra mã bất đồng bộ, tính số tiền giảm (không vượt trần tối đa và không làm thành tiền âm), hiển thị thông báo tự ẩn sau 3 giây và cho phép gỡ mã đã áp.
+
+Cấu trúc mã nguồn và bài test đi kèm được tách rõ ràng:
+
+<Files>
+  <Folder name="src" defaultOpen>
+    <Folder name="types" defaultOpen>
+      <File name="coupon.ts" />
+    </Folder>
+    <Folder name="composables" defaultOpen>
+      <File name="useCoupon.ts" />
+      <File name="useAutoClearNotice.ts" />
+      <Folder name="__tests__" defaultOpen>
+        <File name="useCoupon.spec.ts" />
+        <File name="useAutoClearNotice.spec.ts" />
+      </Folder>
+    </Folder>
+    <Folder name="components" defaultOpen>
+      <File name="CouponForm.vue" />
+      <File name="OrderCouponPanel.vue" />
+      <Folder name="__tests__" defaultOpen>
+        <File name="CouponForm.spec.ts" />
+        <File name="OrderCouponPanel.spec.ts" />
+      </Folder>
+    </Folder>
+  </Folder>
+  <File name="vitest.config.ts" />
+</Files>
+
+Điểm khởi đầu là tệp `src/types/coupon.ts` chứa kiểu dữ liệu, hàm định dạng tiền tệ cố định (tránh khác biệt dấu phẩy/chấm giữa các máy chạy CI) và hàm kiểm tra giao thức URL phòng thủ:
+
+```ts
+// src/types/coupon.ts
+export interface Coupon {
+  code: string
+  percentOff: number
+  maxDiscount: number
+}
+
+export type CouponStatus = 'idle' | 'validating' | 'applied' | 'error'
+
+export type CouponValidator = (code: string) => Promise<Coupon>
+
+export function formatVnd(amount: number): string {
+  const safeAmount = Math.max(0, Math.round(amount))
+  return `${safeAmount.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.')} đ`
+}
+
+export function parseSafeHttpUrl(rawUrl?: string): string | null {
+  if (!rawUrl) return null
+  try {
+    const parsed = new URL(rawUrl)
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.href
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+```
+
+## Thiết lập môi trường kiểm thử với Vitest
+
+### Cấu hình Vitest và môi trường DOM mô phỏng
+
+Khi tạo dự án bằng `npm create vue@latest` có bật Vitest, cấu hình đã được nối sẵn vào Vite nên Vitest tự hiểu tệp `.vue`, TypeScript và path alias `@/` mà bạn không phải cấu hình lại một bộ biên dịch riêng như thời dùng Jest.
+
+Nếu bạn thêm vào một dự án Vue + Vite có sẵn, hãy cài ba gói dev cơ bản gồm `vitest`, `@vue/test-utils` và `jsdom`:
+
+```bash
+npm install -D vitest @vue/test-utils jsdom
+```
+
+Sau đó tạo tệp `vitest.config.ts` ở thư mục gốc của project Vue để kế thừa cấu hình `vite.config.ts`:
+
+```ts
+// vitest.config.ts
+import { fileURLToPath } from 'node:url'
+import { configDefaults, defineConfig, mergeConfig } from 'vitest/config'
+import viteConfig from './vite.config'
+
+export default mergeConfig(
+  viteConfig,
+  defineConfig({
+    test: {
+      environment: 'jsdom',
+      exclude: [...configDefaults.exclude, 'e2e/**'],
+      root: fileURLToPath(new URL('./', import.meta.url)),
+      restoreMocks: true,
+    },
+  }),
+)
+```
+
+Ba lựa chọn trong cấu hình trên đều có lý do rõ ràng:
+
+- **`environment: 'jsdom'`**: Node.js không có `window` hay `document`. Vitest dùng **jsdom** (bộ mô phỏng chuẩn DOM chạy trong Node.js) để Vue Test Utils có thể mount component và kích hoạt sự kiện DOM. Một lựa chọn thay thế nhanh hơn là **`happy-dom`**, nhưng `jsdom` bám sát đặc tả trình duyệt tốt hơn và là mặc định của `create-vue`. Mặc định mình chọn `jsdom`; chỉ cân nhắc đổi sang `happy-dom` khi bộ test lớn tới mức bạn đo thấy thời gian khởi tạo DOM thực sự là nút thắt.
+- **`exclude: [..., 'e2e/**']`**: tách hẳn thư mục test Playwright khỏi Vitest để hai test runner không chạy nhầm file của nhau.
+- **`restoreMocks: true`**: tự động khôi phục các `vi.spyOn()` sau mỗi test case, giảm nguy cơ một bài test làm hỏng môi trường của bài tiếp theo.
+
+Cuối cùng, thêm lệnh chạy test trong `package.json`:
+
+```json
+{
+  "scripts": {
+    "test:unit": "vitest",
+    "test:unit:run": "vitest run"
+  }
+}
+```
+
+### Chạy bài test và đọc kết quả
+
+Khi đang code trên máy, chạy `npm run test:unit` để Vitest bật chế độ **watch** — mỗi lần bạn lưu file `.vue` hoặc `.ts`, Vitest chỉ chạy lại đúng các file test liên quan trong tích tắc. Khi đưa lên CI hoặc cần kiểm tra một lần dứt điểm, chạy `npm run test:unit:run` để Vitest thoát với mã lỗi khác 0 nếu có bất kỳ assertion nào thất bại.
+
+Đầu ra minh họa khi chạy trọn bộ 4 file test của ví dụ `OrderCoupon` trong project thực hành sẽ có dạng:
+
+```text
+$ npm run test:unit:run
+
+ ✓ src/composables/__tests__/useCoupon.spec.ts (5 tests) 8ms
+ ✓ src/composables/__tests__/useAutoClearNotice.spec.ts (3 tests) 14ms
+ ✓ src/components/__tests__/CouponForm.spec.ts (6 tests) 42ms
+ ✓ src/components/__tests__/OrderCouponPanel.spec.ts (4 tests) 38ms
+
+ Test Files  4 passed (4)
+      Tests  18 passed (18)
+```
+
+*(Đầu ra trên là minh họa bố cục kết quả của Vitest cho bộ test trong bài, không phải số đo hiệu năng thực tế.)*
+
+## Kiểm thử composable trong Vue 3
+
+Trước khi viết test cho composable, bạn cần phân biệt nó thuộc nhóm nào trong hai nhóm sau:
+
+1. **Composable chỉ dùng reactivity** (`ref`, `computed`, `watch`, `toValue`): không phụ thuộc component instance hay vòng đời DOM. Bạn gọi thẳng hàm đó bên trong `it(...)` như một hàm TypeScript thông thường.
+2. **Composable dùng lifecycle hooks hoặc `provide`/`inject`** (`onMounted`, `onUnmounted`, `inject`): cần một component chủ đang được mount để Vue gắn hook vòng đời đúng cách.
+
+Cách tách đôi này giúp test của nhóm 1 chạy cực gọn, còn test của nhóm 2 kiểm chứng được đúng hành vi dọn tài nguyên khi component bị gỡ bỏ.
+
+### Composable chỉ dùng reactivity không cần mount component
+
+Hãy xem tệp `src/composables/useCoupon.ts`. Nó nhận `subtotal` qua `MaybeRefOrGetter<number>` và nhận hàm `validateCoupon` từ bên ngoài thay vì gọi thẳng `fetch()` bên trong. Nhờ thiết kế **dependency injection qua tham số** (tiêm hàm phụ thuộc vào đầu vào), bài test chỉ cần truyền một hàm giả lập `vi.fn()` là kiểm soát được cả nhánh thành công, nhánh lỗi lẫn trạng thái đang tải.
+
+```ts
+// src/composables/useCoupon.ts
+import { computed, readonly, ref, toValue, type MaybeRefOrGetter } from 'vue'
+import type { Coupon, CouponStatus, CouponValidator } from '../types/coupon'
+
+export function useCoupon(
+  subtotal: MaybeRefOrGetter<number>,
+  validateCoupon: CouponValidator,
+) {
+  const appliedCoupon = ref<Coupon | null>(null)
+  const status = ref<CouponStatus>('idle')
+  const errorMessage = ref<string | null>(null)
+
+  const discountAmount = computed(() => {
+    const currentSubtotal = Math.max(0, toValue(subtotal))
+    if (!appliedCoupon.value || currentSubtotal === 0) return 0
+
+    const rawDiscount = Math.round(
+      (currentSubtotal * appliedCoupon.value.percentOff) / 100,
+    )
+    return Math.min(rawDiscount, appliedCoupon.value.maxDiscount, currentSubtotal)
+  })
+
+  const finalTotal = computed(() => {
+    const currentSubtotal = Math.max(0, toValue(subtotal))
+    return Math.max(0, currentSubtotal - discountAmount.value)
+  })
+
+  async function applyCoupon(rawCode: string): Promise<boolean> {
+    const normalized = rawCode.trim().toUpperCase()
+    if (!normalized) {
+      status.value = 'error'
+      errorMessage.value = 'Vui lòng nhập mã giảm giá.'
+      return false
+    }
+
+    if (status.value === 'validating') return false
+
+    status.value = 'validating'
+    errorMessage.value = null
+
+    try {
+      const coupon = await validateCoupon(normalized)
+      appliedCoupon.value = coupon
+      status.value = 'applied'
+      return true
+    } catch (error) {
+      appliedCoupon.value = null
+      status.value = 'error'
+      errorMessage.value =
+        error instanceof Error && error.message
+          ? error.message
+          : 'Không thể áp dụng mã giảm giá.'
+      return false
+    }
+  }
+
+  function clearCoupon() {
+    appliedCoupon.value = null
+    status.value = 'idle'
+    errorMessage.value = null
+  }
+
+  return {
+    appliedCoupon: readonly(appliedCoupon),
+    status: readonly(status),
+    errorMessage: readonly(errorMessage),
+    discountAmount,
+    finalTotal,
+    applyCoupon,
+    clearCoupon,
+  }
+}
+```
+
+Bây giờ viết tệp test `src/composables/__tests__/useCoupon.spec.ts`. Để ý cách mỗi bài test chỉ kiểm tra **hợp đồng công khai**: gọi `applyCoupon`, đổi `subtotal.value`, kiểm tra `discountAmount.value`, `finalTotal.value`, `status.value` và số lần gọi `validateCoupon`.
+
+```ts
+// src/composables/__tests__/useCoupon.spec.ts
+import { describe, expect, it, vi } from 'vitest'
+import { ref } from 'vue'
+import { useCoupon } from '../useCoupon'
+import type { CouponValidator } from '../../types/coupon'
+
+describe('useCoupon', () => {
+  it('chuẩn hóa mã, tính tiền giảm có giới hạn trần và cập nhật khi subtotal đổi', async () => {
+    const subtotal = ref(200_000)
+    const validateCoupon = vi.fn<CouponValidator>().mockResolvedValue({
+      code: 'SAVE20',
+      percentOff: 20,
+      maxDiscount: 50_000,
+    })
+
+    const { appliedCoupon, discountAmount, finalTotal, status, applyCoupon } =
+      useCoupon(subtotal, validateCoupon)
+
+    const ok = await applyCoupon('  save20  ')
+
+    expect(ok).toBe(true)
+    expect(validateCoupon).toHaveBeenCalledWith('SAVE20')
+    expect(status.value).toBe('applied')
+    expect(appliedCoupon.value?.code).toBe('SAVE20')
+    expect(discountAmount.value).toBe(40_000)
+    expect(finalTotal.value).toBe(160_000)
+
+    // Tăng tạm tính lên 500.000 đ -> 20% là 100.000 đ nhưng bị chặn bởi maxDiscount = 50.000 đ
+    subtotal.value = 500_000
+    expect(discountAmount.value).toBe(50_000)
+    expect(finalTotal.value).toBe(450_000)
+  })
+
+  it('từ chối mã rỗng hoặc chỉ có khoảng trắng mà không gọi API', async () => {
+    const validateCoupon = vi.fn<CouponValidator>()
+    const { status, errorMessage, applyCoupon } = useCoupon(200_000, validateCoupon)
+
+    const ok = await applyCoupon('   ')
+
+    expect(ok).toBe(false)
+    expect(validateCoupon).not.toHaveBeenCalled()
+    expect(status.value).toBe('error')
+    expect(errorMessage.value).toBe('Vui lòng nhập mã giảm giá.')
+  })
+
+  it('xóa mã cũ đang áp dụng khi kiểm tra mã mới thất bại', async () => {
+    const validateCoupon = vi
+      .fn<CouponValidator>()
+      .mockResolvedValueOnce({
+        code: 'SAVE20',
+        percentOff: 20,
+        maxDiscount: 50_000,
+      })
+      .mockRejectedValueOnce(new Error('Mã đã hết hạn.'))
+
+    const { appliedCoupon, discountAmount, finalTotal, status, errorMessage, applyCoupon } =
+      useCoupon(200_000, validateCoupon)
+
+    await applyCoupon('SAVE20')
+    expect(discountAmount.value).toBe(40_000)
+
+    const ok = await applyCoupon('OLD10')
+
+    expect(ok).toBe(false)
+    expect(appliedCoupon.value).toBeNull()
+    expect(discountAmount.value).toBe(0)
+    expect(finalTotal.value).toBe(200_000)
+    expect(status.value).toBe('error')
+    expect(errorMessage.value).toBe('Mã đã hết hạn.')
+  })
+
+  it('chặn gọi trùng khi đang có một lần kiểm tra chạy dở', async () => {
+    let resolveRequest!: (value: { code: string; percentOff: number; maxDiscount: number }) => void
+    const validateCoupon = vi.fn<CouponValidator>(
+      () =>
+        new Promise((resolve) => {
+          resolveRequest = resolve
+        }),
+    )
+
+    const { status, applyCoupon } = useCoupon(100_000, validateCoupon)
+
+    const firstCall = applyCoupon('SAVE10')
+    expect(status.value).toBe('validating')
+
+    const secondCall = await applyCoupon('SAVE20')
+    expect(secondCall).toBe(false)
+    expect(validateCoupon).toHaveBeenCalledTimes(1)
+
+    resolveRequest({ code: 'SAVE10', percentOff: 10, maxDiscount: 20_000 })
+    await expect(firstCall).resolves.toBe(true)
+  })
+
+  it('đưa toàn bộ trạng thái về mặc định khi gọi clearCoupon', async () => {
+    const validateCoupon = vi.fn<CouponValidator>().mockResolvedValue({
+      code: 'SAVE10',
+      percentOff: 10,
+      maxDiscount: 20_000,
+    })
+
+    const { appliedCoupon, status, discountAmount, applyCoupon, clearCoupon } =
+      useCoupon(100_000, validateCoupon)
+
+    await applyCoupon('SAVE10')
+    clearCoupon()
+
+    expect(appliedCoupon.value).toBeNull()
+    expect(status.value).toBe('idle')
+    expect(discountAmount.value).toBe(0)
+  })
+})
+```
+
+Để ý trường hợp test thứ tư (`chặn gọi trùng khi đang có một lần kiểm tra chạy dở`): ta tạo một Promise chủ động giữ nguyên trạng thái pending qua biến `resolveRequest`. Nhờ đó bạn kiểm tra được chính xác trạng thái `validating` giữa chừng và hành vi chống double-submit mà không cần dùng `setTimeout` thật gây chậm test.
+
+### Composable dùng vòng đời và timer với helper withSetup
+
+Bây giờ xét composable thứ hai: `src/composables/useAutoClearNotice.ts`. Composable này dùng `setTimeout` để tự ẩn thông báo sau `durationMs`, và đăng ký `onUnmounted()` để hủy timer nếu người dùng rời màn hình sớm.
+
+```ts
+// src/composables/useAutoClearNotice.ts
+import { onUnmounted, readonly, ref } from 'vue'
+
+export function useAutoClearNotice(durationMs = 3000) {
+  const message = ref<string | null>(null)
+  let timerId: ReturnType<typeof setTimeout> | null = null
+
+  function clearNotice() {
+    if (timerId !== null) {
+      clearTimeout(timerId)
+      timerId = null
+    }
+    message.value = null
+  }
+
+  function showNotice(text: string) {
+    clearNotice()
+    message.value = text
+    timerId = setTimeout(() => {
+      message.value = null
+      timerId = null
+    }, durationMs)
+  }
+
+  onUnmounted(() => {
+    clearNotice()
+  })
+
+  return {
+    message: readonly(message),
+    showNotice,
+    clearNotice,
+  }
+}
+```
+
+Nếu bạn gọi thẳng `useAutoClearNotice()` trong bài test như `useCoupon`, Vue sẽ in cảnh báo *"onUnmounted is called when there is no active component instance"* và callback dọn timer sẽ không bao giờ chạy.
+
+Để kiểm thử đúng cả vòng đời, tài liệu chính thức của Vue khuyên dùng một hàm trợ giúp nhỏ `withSetup`: tạo một component rỗng với `createApp()`, chạy composable bên trong `setup()` của nó, mount vào một thẻ `div` ảo rồi trả về cả kết quả lẫn `app` để bạn chủ động gọi `app.unmount()` cuối bài test.
+
+Kết hợp thêm **`vi.useFakeTimers()`** (đồng hồ giả của Vitest giúp tua nhanh thời gian tức thì thay vì chờ 3 giây thật), ta có tệp test sạch và chắc chắn:
+
+```ts
+// src/composables/__tests__/useAutoClearNotice.spec.ts
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createApp, type App } from 'vue'
+import { useAutoClearNotice } from '../useAutoClearNotice'
+
+function withSetup<T>(composable: () => T): [T, App<Element>] {
+  let result!: T
+  const app = createApp({
+    setup() {
+      result = composable()
+      // Trả về hàm render rỗng để tránh cảnh báo thiếu template
+      return () => {}
+    },
+  })
+  app.mount(document.createElement('div'))
+  return [result, app]
+}
+
+describe('useAutoClearNotice', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('hiển thị thông báo rồi tự xóa sau khoảng thời gian cấu hình', () => {
+    const [noticeApi, app] = withSetup(() => useAutoClearNotice(3000))
+
+    try {
+      noticeApi.showNotice('Đã áp dụng mã SAVE20.')
+      expect(noticeApi.message.value).toBe('Đã áp dụng mã SAVE20.')
+
+      vi.advanceTimersByTime(2999)
+      expect(noticeApi.message.value).toBe('Đã áp dụng mã SAVE20.')
+
+      vi.advanceTimersByTime(1)
+      expect(noticeApi.message.value).toBeNull()
+    } finally {
+      app.unmount()
+    }
+  })
+
+  it('đặt lại bộ đếm thời gian khi hiện thông báo mới liên tiếp', () => {
+    const [noticeApi, app] = withSetup(() => useAutoClearNotice(3000))
+
+    try {
+      noticeApi.showNotice('Thông báo 1')
+      vi.advanceTimersByTime(2000)
+
+      noticeApi.showNotice('Thông báo 2')
+      vi.advanceTimersByTime(2000)
+      // Nếu không hủy timer cũ, thông báo đã bị xóa ở giây thứ 3 tổng cộng
+      expect(noticeApi.message.value).toBe('Thông báo 2')
+
+      vi.advanceTimersByTime(1000)
+      expect(noticeApi.message.value).toBeNull()
+    } finally {
+      app.unmount()
+    }
+  })
+
+  it('hủy timer đang chờ khi component unmount', () => {
+    const clearTimeoutSpy = vi.spyOn(globalThis, 'clearTimeout')
+    const [noticeApi, app] = withSetup(() => useAutoClearNotice(3000))
+
+    noticeApi.showNotice('Sắp unmount')
+    clearTimeoutSpy.mockClear()
+
+    app.unmount()
+
+    expect(clearTimeoutSpy).toHaveBeenCalledTimes(1)
+    expect(noticeApi.message.value).toBeNull()
+  })
+})
+```
+
+<Callout type="idea" title="Khi composable dùng onScopeDispose thay cho onUnmounted">
+  Nếu composable của bạn dùng `onScopeDispose()` (như trong bài [Composables](../reactivity-va-composition-api/composables.mdx)) thay vì `onUnmounted()`, bạn thậm chí không cần `createApp()`: chỉ cần bọc trong `const scope = effectScope()`, gọi `scope.run(() => useMyComposable())`, rồi kết thúc bằng `scope.stop()`. Tuy nhiên, khi composable gắn với DOM hook như `onMounted`/`onUnmounted`, `withSetup` vẫn là cách đúng và đầy đủ nhất.
+</Callout>
+
+## Kiểm thử hành vi component với Vue Test Utils
+
+### Vòng đời một bài test component
+
+Khi chuyển sang kiểm thử component `.vue`, điểm khác biệt lớn nhất so với test hàm thuần là **Vue gộp các cập nhật DOM thành từng đợt bất đồng bộ (DOM batching)**. Khi bạn gọi `trigger('click')` hoặc `setValue('SAVE20')`, state reactive đổi ngay lập tức, nhưng cây DOM chỉ được vẽ lại ở microtask tiếp theo (`nextTick`).
+
+Sơ đồ dưới đây mô tả đúng 4 bước của một bài test component với Vue Test Utils để bạn nhớ chính xác chỗ nào cần `await`:
+
+```d2 title="Vòng đời một bài test component với Vue Test Utils"
+direction: right
+
+arrange: "1. Arrange\nmount(Component, { props, slots, global })\nTạo wrapper trong jsdom"
+act: "2. Act\nwrapper.get(...).setValue(...)\nwrapper.get(...).trigger(...)"
+flush: "3. Await DOM / Async\nawait setValue / trigger / setProps\nhoặc await flushPromises()"
+assert: "4. Assert (Hợp đồng công khai)\nNội dung DOM (text, exists, attributes)\nvà sự kiện phát ra (emitted)"
+
+arrange -> act: "Tương tác như người dùng"
+act -> flush: "Vue xếp lịch cập nhật DOM"
+flush -> assert: "DOM đã đồng bộ"
+```
+
+Nếu bạn bỏ qua bước 3 (quên `await`), bước 4 sẽ đọc bản DOM **cũ trước khi Vue vẽ lại**, khiến test đỏ một cách khó hiểu dù code component hoàn toàn đúng.
+
+Bảng tra cứu nhanh các API bạn sẽ dùng nhiều nhất trên `wrapper` (đối tượng Vue Test Utils trả về sau khi gọi `mount`):
+
+<TypeTable
+  type={{
+    'mount(Comp, options)': {
+      description: 'Render component thật cùng cây component con vào DOM mô phỏng và trả về VueWrapper.',
+      type: '(Comp, MountingOptions) => VueWrapper',
+    },
+    'wrapper.get(selector)': {
+      description: 'Tìm phần tử bắt buộc phải có; ném lỗi rõ ràng ngay nếu không tìm thấy.',
+      type: '(selector: string) => DOMWrapper',
+    },
+    'wrapper.find(selector)': {
+      description: 'Tìm phần tử có thể không tồn tại; dùng cặp với .exists() để kiểm tra v-if.',
+      type: '(selector: string) => DOMWrapper | ErrorWrapper',
+    },
+    'setValue(value)': {
+      description: 'Gán giá trị cho input/select/checkbox và phát sự kiện DOM tương ứng; trả về Promise chờ nextTick.',
+      type: '(value: unknown) => Promise<void>',
+    },
+    'trigger(eventName)': {
+      description: 'Phát sự kiện DOM (click, submit, keydown...); trả về Promise chờ nextTick.',
+      type: '(eventName: string, payload?) => Promise<void>',
+    },
+    'wrapper.setProps(nextProps)': {
+      description: 'Cập nhật props cho component đang mount; trả về Promise chờ DOM vẽ lại.',
+      type: '(props: Partial<Props>) => Promise<void>',
+    },
+    'wrapper.emitted(eventName)': {
+      description: 'Trả về mảng các lần phát sự kiện (mỗi phần tử là mảng tham số payload), hoặc undefined nếu chưa phát.',
+      type: '(name?: string) => unknown[][] | undefined',
+    },
+    'flushPromises()': {
+      description: 'Xả toàn bộ Promise đã resolve trong microtask queue và đợi Vue cập nhật DOM xong.',
+      type: '() => Promise<void>',
+    },
+  }}
+/>
+
+### Xác minh nội dung hiển thị, props, slots và render phòng thủ
+
+Đây là component `src/components/CouponForm.vue` của ví dụ chính. Nó không tự gọi API; toàn bộ giao tiếp với bên ngoài đi qua `props`, `slots` và `emits`, nên là ứng cử viên lý tưởng để viết component test sắc gọn:
+
+```vue
+<!-- src/components/CouponForm.vue -->
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import { parseSafeHttpUrl } from '../types/coupon'
+
+interface Props {
+  appliedCode?: string | null
+  loading?: boolean
+  errorMessage?: string | null
+  helpUrl?: string
+}
+
+const {
+  appliedCode = null,
+  loading = false,
+  errorMessage = null,
+  helpUrl,
+} = defineProps<Props>()
+
+const emit = defineEmits<{
+  apply: [code: string]
+  clear: []
+}>()
+
+const codeInput = ref('')
+
+const normalizedInput = computed(() => codeInput.value.trim().toUpperCase())
+const canSubmit = computed(() => normalizedInput.value.length > 0 && !loading)
+const safeHelpUrl = computed(() => parseSafeHttpUrl(helpUrl))
+
+function handleSubmit() {
+  if (!canSubmit.value) return
+  emit('apply', normalizedInput.value)
+}
+
+function handleClear() {
+  codeInput.value = ''
+  emit('clear')
+}
+</script>
+
+<template>
+  <section class="coupon-form">
+    <form @submit.prevent="handleSubmit">
+      <label for="coupon-code">Mã giảm giá</label>
+      <div class="coupon-controls">
+        <input
+          id="coupon-code"
+          v-model="codeInput"
+          type="text"
+          autocomplete="off"
+          placeholder="Ví dụ: SAVE20"
+          :disabled="loading"
+          data-testid="coupon-input"
+        />
+        <button
+          type="submit"
+          :disabled="!canSubmit"
+          :aria-busy="loading"
+          data-testid="apply-button"
+        >
+          {{ loading ? 'Đang kiểm tra...' : 'Áp dụng' }}
+        </button>
+      </div>
+    </form>
+
+    <p class="coupon-hint" data-testid="coupon-hint">
+      <slot name="hint">Mỗi đơn hàng áp dụng tối đa một mã giảm giá.</slot>
+    </p>
+
+    <a
+      v-if="safeHelpUrl"
+      :href="safeHelpUrl"
+      target="_blank"
+      rel="noopener noreferrer"
+      data-testid="help-link"
+    >
+      Xem điều kiện áp mã
+    </a>
+
+    <div v-if="appliedCode" class="coupon-badge" data-testid="applied-badge">
+      <span>Đã áp mã: <strong>{{ appliedCode }}</strong></span>
+      <button
+        type="button"
+        :disabled="loading"
+        data-testid="clear-button"
+        @click="handleClear"
+      >
+        Gỡ mã
+      </button>
+    </div>
+
+    <p v-if="errorMessage" role="alert" data-testid="error-message">
+      {{ errorMessage }}
+    </p>
+  </section>
+</template>
+```
+
+Hãy quan sát hai chi tiết phòng thủ được đặt sẵn trong `CouponForm.vue`:
+
+- Liên kết hướng dẫn `helpUrl` luôn đi qua `parseSafeHttpUrl()` để chỉ render thẻ `<a>` khi giao thức là `https:` hoặc `http:`, kèm `rel="noopener noreferrer"`.
+- Giá trị `appliedCode` được hiển thị qua nội suy văn bản `{{ appliedCode }}` thay vì `v-html`, nên mọi ký tự góc nhọn từ dữ liệu ngoài đều được Vue chuyển thành văn bản thuần chứ không tạo thẻ HTML mới.
+
+Cả hai cam kết phòng thủ đó đều có thể khóa chặt bằng unit test rất ngắn.
+
+### Mô phỏng tương tác người dùng và kiểm tra sự kiện phát ra
+
+Dưới đây là tệp `src/components/__tests__/CouponForm.spec.ts` kiểm tra đủ bốn góc nhìn: hiển thị ban đầu và slot, cập nhật props (trạng thái loading và lỗi), tương tác gõ/submit/xóa cùng `emitted()`, và cơ chế render phòng thủ:
+
+```ts
+// src/components/__tests__/CouponForm.spec.ts
+import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { afterEach, describe, expect, it } from 'vitest'
+import CouponForm from '../CouponForm.vue'
+
+// Tự động unmount mọi wrapper sau mỗi bài test để tránh rò rỉ DOM
+enableAutoUnmount(afterEach)
+
+describe('CouponForm', () => {
+  it('khóa nút Áp dụng khi ô nhập trống và hiển thị nội dung slot mặc định', () => {
+    const wrapper = mount(CouponForm)
+
+    const applyButton = wrapper.get('[data-testid="apply-button"]')
+    expect(applyButton.text()).toBe('Áp dụng')
+    expect(applyButton.attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-testid="coupon-hint"]').text()).toBe(
+      'Mỗi đơn hàng áp dụng tối đa một mã giảm giá.',
+    )
+    expect(wrapper.find('[data-testid="applied-badge"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="error-message"]').exists()).toBe(false)
+  })
+
+  it('hiển thị nội dung tùy biến khi truyền named slot hint', () => {
+    const wrapper = mount(CouponForm, {
+      slots: {
+        hint: 'Chỉ áp dụng cho đơn hàng từ 100.000 đ.',
+      },
+    })
+
+    expect(wrapper.get('[data-testid="coupon-hint"]').text()).toBe(
+      'Chỉ áp dụng cho đơn hàng từ 100.000 đ.',
+    )
+  })
+
+  it('chuẩn hóa mã và phát sự kiện apply khi người dùng nhập hợp lệ rồi submit', async () => {
+    const wrapper = mount(CouponForm)
+    const input = wrapper.get('[data-testid="coupon-input"]')
+    const applyButton = wrapper.get('[data-testid="apply-button"]')
+
+    await input.setValue('  save20  ')
+    expect(applyButton.attributes('disabled')).toBeUndefined()
+
+    await wrapper.get('form').trigger('submit')
+
+    const applyEvents = wrapper.emitted('apply')
+    expect(applyEvents).toHaveLength(1)
+    expect(applyEvents?.[0]).toEqual(['SAVE20'])
+  })
+
+  it('không phát sự kiện apply khi chỉ nhập khoảng trắng hoặc đang loading', async () => {
+    const wrapper = mount(CouponForm)
+
+    await wrapper.get('[data-testid="coupon-input"]').setValue('    ')
+    await wrapper.get('form').trigger('submit')
+    expect(wrapper.emitted('apply')).toBeUndefined()
+
+    await wrapper.get('[data-testid="coupon-input"]').setValue('SAVE20')
+    await wrapper.setProps({ loading: true })
+
+    const applyButton = wrapper.get('[data-testid="apply-button"]')
+    expect(applyButton.text()).toBe('Đang kiểm tra...')
+    expect(applyButton.attributes('aria-busy')).toBe('true')
+    expect(applyButton.attributes('disabled')).toBeDefined()
+
+    await wrapper.get('form').trigger('submit')
+    expect(wrapper.emitted('apply')).toBeUndefined()
+  })
+
+  it('hiển thị mã đang áp, xóa ô nhập và phát sự kiện clear khi bấm Gỡ mã', async () => {
+    const wrapper = mount(CouponForm, {
+      props: {
+        appliedCode: 'SAVE20',
+        errorMessage: null,
+      },
+    })
+
+    const input = wrapper.get<HTMLInputElement>('[data-testid="coupon-input"]')
+    await input.setValue('SAVE20')
+
+    expect(wrapper.get('[data-testid="applied-badge"]').text()).toContain('SAVE20')
+
+    await wrapper.get('[data-testid="clear-button"]').trigger('click')
+
+    expect(wrapper.emitted('clear')).toHaveLength(1)
+    expect(wrapper.emitted('clear')?.[0]).toEqual([])
+    expect(input.element.value).toBe('')
+  })
+
+  it('chỉ render link helpUrl có giao thức http/https và giữ dữ liệu hiển thị ở dạng văn bản thuần', async () => {
+    const wrapper = mount(CouponForm, {
+      props: {
+        appliedCode: '<SALE20>',
+        helpUrl: 'https://docs.example.invalid/coupons',
+      },
+    })
+
+    const helpLink = wrapper.get('[data-testid="help-link"]')
+    expect(helpLink.attributes('href')).toBe('https://docs.example.invalid/coupons')
+    expect(helpLink.attributes('rel')).toBe('noopener noreferrer')
+
+    // Dữ liệu có dấu ngoặc nhọn vẫn được hiển thị nguyên văn, không sinh thêm phần tử HTML
+    const codeStrong = wrapper.get('[data-testid="applied-badge"] strong')
+    expect(codeStrong.text()).toBe('<SALE20>')
+    expect(codeStrong.find('*').exists()).toBe(false)
+
+    // Từ chối giao thức không phải http/https
+    await wrapper.setProps({ helpUrl: 'ftp://files.example.invalid/coupons' })
+    expect(wrapper.find('[data-testid="help-link"]').exists()).toBe(false)
+  })
+})
+```
+
+Một mẹo nhỏ đáng chú ý trong bài test submit form ở trên: mình gọi **`wrapper.get('form').trigger('submit')`** thay vì chỉ bấm nút `<button type="submit">`. Trong môi trường DOM mô phỏng `jsdom`, phát sự kiện `submit` trực tiếp trên thẻ `<form>` cho hành vi đồng nhất và đúng với handler `@submit.prevent="handleSubmit"`. Còn với nút không phải submit (như nút `Gỡ mã` có `type="button"` và `@click="handleClear"`), gọi `trigger('click')` trực tiếp trên nút là chuẩn xác nhất.
+
+## Kiểm thử luồng bất đồng bộ và ghép component cha con
+
+### Giả lập ranh giới gọi API và chờ DOM bằng flushPromises
+
+Component `CouponForm.vue` ở trên đã được kiểm thử độc lập, nhưng trên trang thật nó sống bên trong `OrderCouponPanel.vue` — nơi nối giữa `useCoupon`, `useAutoClearNotice`, form con và bảng tóm tắt tiền hàng.
+
+```vue
+<!-- src/components/OrderCouponPanel.vue -->
+<script setup lang="ts">
+import { useAutoClearNotice } from '../composables/useAutoClearNotice'
+import { useCoupon } from '../composables/useCoupon'
+import { formatVnd, type CouponValidator } from '../types/coupon'
+import CouponForm from './CouponForm.vue'
+
+interface Props {
+  subtotal: number
+  validateCoupon: CouponValidator
+}
+
+const props = defineProps<Props>()
+
+const {
+  appliedCoupon,
+  status,
+  errorMessage,
+  discountAmount,
+  finalTotal,
+  applyCoupon,
+  clearCoupon,
+} = useCoupon(() => props.subtotal, props.validateCoupon)
+
+const { message: notice, showNotice, clearNotice } = useAutoClearNotice(3000)
+
+async function handleApply(code: string) {
+  const ok = await applyCoupon(code)
+  if (ok) {
+    showNotice(`Đã áp dụng mã ${code}.`)
+  }
+}
+
+function handleClear() {
+  clearCoupon()
+  clearNotice()
+}
+</script>
+
+<template>
+  <article class="order-coupon-panel">
+    <h3>Thanh toán đơn hàng</h3>
+
+    <CouponForm
+      :applied-code="appliedCoupon?.code ?? null"
+      :loading="status === 'validating'"
+      :error-message="errorMessage"
+      @apply="handleApply"
+      @clear="handleClear"
+    />
+
+    <p v-if="notice" role="status" data-testid="notice-banner">
+      {{ notice }}
+    </p>
+
+    <dl class="order-totals">
+      <div>
+        <dt>Tạm tính</dt>
+        <dd data-testid="subtotal">{{ formatVnd(props.subtotal) }}</dd>
+      </div>
+      <div>
+        <dt>Giảm giá</dt>
+        <dd data-testid="discount">-{{ formatVnd(discountAmount) }}</dd>
+      </div>
+      <div>
+        <dt>Thành tiền</dt>
+        <dd data-testid="final-total">{{ formatVnd(finalTotal) }}</dd>
+      </div>
+    </dl>
+  </article>
+</template>
+```
+
+Khi người dùng bấm áp mã trong `OrderCouponPanel`, chuỗi sự kiện đi qua nhiều nhịp bất đồng bộ: `CouponForm` phát `apply` → `handleApply` gọi `validateCoupon` (Promise) → `applyCoupon` cập nhật `appliedCoupon`, `discountAmount`, `finalTotal` → `showNotice` bật banner thông báo → Vue vẽ lại cả `CouponForm` lẫn bảng tổng tiền.
+
+Một lần `await wrapper.get('form').trigger('submit')` chỉ chờ hết `nextTick` ngay sau khi phát sự kiện, **chưa chờ** các Promise bên trong `validateCoupon` hoàn tất. Đó là lúc bạn gọi **`await flushPromises()`** từ `@vue/test-utils` để xả hết chuỗi Promise đã resolve rồi mới assert DOM cuối cùng:
+
+```ts
+// src/components/__tests__/OrderCouponPanel.spec.ts
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { nextTick } from 'vue'
+import OrderCouponPanel from '../OrderCouponPanel.vue'
+import type { CouponValidator } from '../../types/coupon'
+
+enableAutoUnmount(afterEach)
+
+describe('OrderCouponPanel', () => {
+  it('cập nhật giảm giá, thành tiền và hiện thông báo khi áp mã thành công', async () => {
+    const validateCoupon = vi.fn<CouponValidator>().mockResolvedValue({
+      code: 'SAVE20',
+      percentOff: 20,
+      maxDiscount: 50_000,
+    })
+
+    const wrapper = mount(OrderCouponPanel, {
+      props: {
+        subtotal: 200_000,
+        validateCoupon,
+      },
+    })
+
+    expect(wrapper.get('[data-testid="final-total"]').text()).toBe('200.000 đ')
+
+    await wrapper.get('[data-testid="coupon-input"]').setValue('save20')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(validateCoupon).toHaveBeenCalledWith('SAVE20')
+    expect(wrapper.get('[data-testid="discount"]').text()).toBe('-40.000 đ')
+    expect(wrapper.get('[data-testid="final-total"]').text()).toBe('160.000 đ')
+    expect(wrapper.get('[data-testid="applied-badge"]').text()).toContain('SAVE20')
+    expect(wrapper.get('[data-testid="notice-banner"]').text()).toBe(
+      'Đã áp dụng mã SAVE20.',
+    )
+  })
+
+  it('hiển thị thông báo lỗi và giữ nguyên thành tiền khi API từ chối mã', async () => {
+    const validateCoupon = vi
+      .fn<CouponValidator>()
+      .mockRejectedValue(new Error('Mã không tồn tại.'))
+
+    const wrapper = mount(OrderCouponPanel, {
+      props: {
+        subtotal: 200_000,
+        validateCoupon,
+      },
+    })
+
+    await wrapper.get('[data-testid="coupon-input"]').setValue('INVALID')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="error-message"]').text()).toBe(
+      'Mã không tồn tại.',
+    )
+    expect(wrapper.get('[data-testid="discount"]').text()).toBe('-0 đ')
+    expect(wrapper.get('[data-testid="final-total"]').text()).toBe('200.000 đ')
+    expect(wrapper.find('[data-testid="notice-banner"]').exists()).toBe(false)
+  })
+
+  it('tính lại thành tiền khi prop subtotal từ cha thay đổi và gỡ mã sạch sẽ', async () => {
+    const validateCoupon = vi.fn<CouponValidator>().mockResolvedValue({
+      code: 'SAVE20',
+      percentOff: 20,
+      maxDiscount: 50_000,
+    })
+
+    const wrapper = mount(OrderCouponPanel, {
+      props: {
+        subtotal: 200_000,
+        validateCoupon,
+      },
+    })
+
+    await wrapper.get('[data-testid="coupon-input"]').setValue('SAVE20')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    // Cập nhật subtotal từ component cha
+    await wrapper.setProps({ subtotal: 300_000 })
+    expect(wrapper.get('[data-testid="discount"]').text()).toBe('-50.000 đ')
+    expect(wrapper.get('[data-testid="final-total"]').text()).toBe('250.000 đ')
+
+    // Bấm gỡ mã ngay trên CouponForm con
+    await wrapper.get('[data-testid="clear-button"]').trigger('click')
+    expect(wrapper.get('[data-testid="discount"]').text()).toBe('-0 đ')
+    expect(wrapper.get('[data-testid="final-total"]').text()).toBe('300.000 đ')
+    expect(wrapper.find('[data-testid="notice-banner"]').exists()).toBe(false)
+  })
+
+  it('tự ẩn banner thông báo sau 3 giây với fake timers', async () => {
+    vi.useFakeTimers()
+    try {
+      const validateCoupon = vi.fn<CouponValidator>().mockResolvedValue({
+        code: 'SAVE10',
+        percentOff: 10,
+        maxDiscount: 30_000,
+      })
+
+      const wrapper = mount(OrderCouponPanel, {
+        props: {
+          subtotal: 200_000,
+          validateCoupon,
+        },
+      })
+
+      await wrapper.get('[data-testid="coupon-input"]').setValue('SAVE10')
+      await wrapper.get('form').trigger('submit')
+      await flushPromises()
+
+      expect(wrapper.find('[data-testid="notice-banner"]').exists()).toBe(true)
+
+      vi.advanceTimersByTime(3000)
+      await nextTick()
+
+      expect(wrapper.find('[data-testid="notice-banner"]').exists()).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+```
+
+Để ý trường hợp test thứ ba: vì `OrderCouponPanel` được mount cùng `CouponForm` thật, bài test xác minh luôn cả việc bạn có nối đúng `@apply`, `@clear` và `:applied-code` giữa cha và con hay không. Nếu ai đó gõ nhầm `@clear-coupon="handleClear"` trong template của `OrderCouponPanel`, bài test này bắt lỗi ngay lập tức.
+
+### Chọn mount hay shallowMount và khi nào dùng stubs
+
+Vue Test Utils cung cấp hai hàm gắn component: **`mount()`** (render đầy đủ cả component con) và **`shallowMount()`** (tự động thay mọi component con bằng một thẻ giữ chỗ rỗng gọi là **stub**).
+
+Lập trường rõ ràng cho dự án Vue 3 hiện đại: **hãy dùng `mount()` làm mặc định.** Component con như `CouponForm` nhẹ, nhanh và chính là cách người dùng tương tác thật với `OrderCouponPanel`. Nếu bạn dùng `shallowMount(OrderCouponPanel)`, `CouponForm` biến thành `<coupon-form-stub>`, mọi ô nhập và nút bấm biến mất, buộc bài test phải phát sự kiện giả bằng tay và bỏ sót ngay lỗi nối sai tên sự kiện giữa cha và con.
+
+Chỉ nên thay thế **từng phần tử cụ thể** bằng `global.stubs` hoặc `global.provide` khi bạn gặp một trong ba tình huống sau:
+
+- Component con kéo theo thư viện trình duyệt nặng không chạy ổn trong `jsdom` (như bản đồ WebGL, trình soạn thảo văn bản phong phú hoặc biểu đồ Canvas).
+- Component dùng `<Teleport to="#modal-root">` mà bạn muốn giữ nội dung ở ngay bên trong `wrapper` để dễ truy vấn.
+- Component cần dữ liệu từ `inject()` của cha ở tầng cao hơn (ví dụ cấu hình ứng dụng hoặc logger).
+
+<Tabs items={['Stub chọn lọc một component con nặng', 'Truyền provide hoặc stub Teleport']}>
+  <Tab value="Stub chọn lọc một component con nặng">
+```ts
+const wrapper = mount(CheckoutPage, {
+  global: {
+    stubs: {
+      // Giữ nguyên các component con nhẹ khác, chỉ stub thành phần bản đồ nặng
+      DeliveryMap: {
+        template: '<div data-testid="delivery-map-stub" />',
+      },
+    },
+  },
+})
+```
+  </Tab>
+  <Tab value="Truyền provide hoặc stub Teleport">
+```ts
+import { CURRENCY_KEY } from '../keys/currency'
+
+const wrapper = mount(OrderCouponPanel, {
+  props: { subtotal: 200_000, validateCoupon },
+  global: {
+    provide: {
+      [CURRENCY_KEY as symbol]: 'VND',
+    },
+    stubs: {
+      // Render nội dung Teleport tại chỗ thay vì đẩy ra ngoài wrapper
+      teleport: true,
+    },
+  },
+})
+```
+  </Tab>
+</Tabs>
+
+Tóm lại: **mock/stub ở ranh giới hệ thống** (API mạng, đồng hồ thời gian, thư viện trình duyệt nặng), và để **component con thật chạy cùng component cha** bất cứ khi nào chúng gọn nhẹ.
+
+## Lỗi hay gặp
+
+### Quên await sau trigger hoặc setValue
+
+Đây là lỗi phổ biến nhất khi mới viết test Vue Test Utils. Vì Vue cập nhật DOM ở microtask tiếp theo, đọc `wrapper.text()` ngay sau `trigger()` không có `await` sẽ nhận giá trị cũ.
+
+```ts
+// SAI: DOM chưa kịp cập nhật nên nút vẫn còn disabled
+wrapper.get('[data-testid="coupon-input"]').setValue('SAVE20')
+expect(wrapper.get('[data-testid="apply-button"]').attributes('disabled')).toBeUndefined()
+
+// ĐÚNG: luôn await các thao tác làm đổi DOM (setValue, trigger, setProps)
+await wrapper.get('[data-testid="coupon-input"]').setValue('SAVE20')
+expect(wrapper.get('[data-testid="apply-button"]').attributes('disabled')).toBeUndefined()
+```
+
+Với tương tác kích hoạt thêm lời gọi Promise (như `fetch` hoặc `validateCoupon`), nhớ thêm `await flushPromises()` sau `await trigger(...)`.
+
+### Kiểm tra biến nội bộ của component thay vì giao diện và emits
+
+Truy cập trực tiếp vào `wrapper.vm.codeInput` hoặc gọi thẳng `wrapper.vm.handleSubmit()` nghe có vẻ nhanh, nhưng nó khóa chặt bài test vào tên biến và tên hàm riêng tư bên trong `<script setup>`. Khi bạn tái cấu trúc component mà giữ nguyên giao diện và hợp đồng `emits`, toàn bộ test kiểu này sẽ vỡ hàng loạt.
+
+```ts
+// SAI: phụ thuộc vào chi tiết cài đặt nội bộ
+;(wrapper.vm as unknown as { handleSubmit: () => void }).handleSubmit()
+
+// ĐÚNG: tác động qua DOM như người dùng và kiểm tra kết quả bên ngoài
+await wrapper.get('[data-testid="coupon-input"]').setValue('SAVE20')
+await wrapper.get('form').trigger('submit')
+expect(wrapper.emitted('apply')?.[0]).toEqual(['SAVE20'])
+```
+
+Chỉ truy cập qua `wrapper.vm` cho những gì component **chủ động công khai** bằng `defineExpose` (ví dụ gọi `focusSearch()` nếu đó là hợp đồng của component với cha).
+
+### Dùng bộ chọn theo CSS class dễ vỡ khi đổi giao diện
+
+Nếu bài test tìm nút bằng `wrapper.get('.btn.btn-primary.mt-4')`, chỉ cần đồng đội sửa khoảng cách Tailwind thành `mt-6` hoặc đổi tên class là test đỏ dù hành vi không sai chút nào.
+
+Quy tắc chọn selector bền vững trong Vue Test Utils:
+
+- Ưu tiên ngữ nghĩa rõ ràng khi có thể (`form`, `[role="alert"]`, `button[type="submit"]`).
+- Khi cần định danh chính xác một phần tử trên màn hình có nhiều nút hoặc nhiều ô nhập, gắn thuộc tính chuyên cho test như `data-testid="apply-button"` — tách bạch hoàn toàn khỏi CSS tạo kiểu.
+
+### Rò rỉ trạng thái giữa các test vì quên dọn mock, timer hoặc unmount
+
+Một bài test chạy riêng lẻ thì xanh, nhưng chạy chung cả suite lại đỏ thất thường — nguyên nhân rất hay gặp là:
+
+- Bật `vi.useFakeTimers()` trong một test nhưng quên `vi.useRealTimers()` khi test ném lỗi giữa chừng, làm các test phía sau treo ở `flushPromises()`. Hãy luôn đặt `vi.useRealTimers()` trong `afterEach` hoặc khối `finally`.
+- Mount component có gắn `window.addEventListener` hoặc `setInterval` nhưng không `unmount()`. Dùng **`enableAutoUnmount(afterEach)`** ngay đầu file spec để Vue Test Utils tự dọn mọi `wrapper`.
+- Dùng `vi.mock()` hoặc `vi.spyOn()` mà quên reset số lần gọi (`restoreMocks: true` trong `vitest.config.ts` hoặc `vi.clearAllMocks()` trong `beforeEach`).
+
+### Lạm dụng shallowMount hoặc mock quá sâu làm test xanh giả
+
+Nếu bạn stub luôn `CouponForm` khi test `OrderCouponPanel`, rồi tự tay gọi `wrapper.findComponent(CouponForm).vm.$emit('apply', 'SAVE20')`, bài test vẫn xanh ngay cả khi `CouponForm` bị hỏng nút submit hoặc đã đổi tên sự kiện thành `submitCode`.
+
+Hãy giữ nguyên tắc: **chỉ mock thứ ở ngoài tầm kiểm soát của đơn vị đang test** (API, thời gian, bộ nhớ trình duyệt), còn các component con nội bộ gọn nhẹ thì cứ để `mount()` chạy thật.
+
+## Bài tập ngắn
+
+Mở rộng ví dụ **OrderCoupon** để hỗ trợ tính năng **chọn nhanh mã gợi ý có sẵn** và viết đầy đủ bài test bằng Vitest + Vue Test Utils:
+
+1. Trong `src/components/CouponForm.vue`, thêm prop tùy chọn `suggestedCodes?: readonly string[]` (mặc định `[]`). Khi `suggestedCodes.length > 0`, hiển thị một danh sách nút gợi ý (`data-testid="suggested-code"`). Khi người dùng bấm một mã gợi ý (và không đang `loading`), điền mã đó vào ô nhập `codeInput` và phát ngay sự kiện `apply` với mã đã chuẩn hóa.
+2. Trong `src/components/__tests__/CouponForm.spec.ts`, thêm ít nhất 3 test case:
+   - Không hiển thị vùng gợi ý khi không truyền `suggestedCodes` hoặc mảng rỗng.
+   - Hiển thị đúng danh sách mã gợi ý, bấm vào một mã thì ô nhập cập nhật theo và phát `apply` đúng mã đó.
+   - Khi `loading: true`, các nút gợi ý bị vô hiệu hóa (`disabled`) và bấm vào không phát sự kiện `apply`.
+3. Trong `src/components/__tests__/OrderCouponPanel.spec.ts`, bổ sung 1 test kiểm tra trường hợp người dùng bấm trực tiếp vào một mã gợi ý được truyền xuống `CouponForm` và bảng tổng tiền cập nhật đúng sau `await flushPromises()`.
+
+<Accordions type="single">
+  <Accordion title="Gợi ý lời giải tham khảo">
+
+**1. Bổ sung vào `src/components/CouponForm.vue`:**
+
+```vue
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import { parseSafeHttpUrl } from '../types/coupon'
+
+interface Props {
+  appliedCode?: string | null
+  loading?: boolean
+  errorMessage?: string | null
+  helpUrl?: string
+  suggestedCodes?: readonly string[]
+}
+
+const {
+  appliedCode = null,
+  loading = false,
+  errorMessage = null,
+  helpUrl,
+  suggestedCodes = [],
+} = defineProps<Props>()
+
+const emit = defineEmits<{
+  apply: [code: string]
+  clear: []
+}>()
+
+const codeInput = ref('')
+const normalizedInput = computed(() => codeInput.value.trim().toUpperCase())
+const canSubmit = computed(() => normalizedInput.value.length > 0 && !loading)
+const safeHelpUrl = computed(() => parseSafeHttpUrl(helpUrl))
+
+function handleSubmit() {
+  if (!canSubmit.value) return
+  emit('apply', normalizedInput.value)
+}
+
+function handleSelectSuggested(rawCode: string) {
+  if (loading) return
+  const normalized = rawCode.trim().toUpperCase()
+  if (!normalized) return
+  codeInput.value = normalized
+  emit('apply', normalized)
+}
+
+function handleClear() {
+  codeInput.value = ''
+  emit('clear')
+}
+</script>
+
+<template>
+  <!-- Đặt bên dưới thẻ <form> trong CouponForm.vue -->
+  <div v-if="suggestedCodes.length > 0" data-testid="suggested-list">
+    <button
+      v-for="code in suggestedCodes"
+      :key="code"
+      type="button"
+      :disabled="loading"
+      data-testid="suggested-code"
+      @click="handleSelectSuggested(code)"
+    >
+      {{ code }}
+    </button>
+  </div>
+</template>
+```
+
+**2. Bổ sung test vào `src/components/__tests__/CouponForm.spec.ts`:**
+
+```ts
+it('không hiển thị danh sách gợi ý khi mảng suggestedCodes rỗng', () => {
+  const wrapper = mount(CouponForm)
+  expect(wrapper.find('[data-testid="suggested-list"]').exists()).toBe(false)
+})
+
+it('điền mã vào ô nhập và phát sự kiện apply khi bấm mã gợi ý', async () => {
+  const wrapper = mount(CouponForm, {
+    props: {
+      suggestedCodes: ['save10', 'FREESHIP'],
+    },
+  })
+
+  const buttons = wrapper.findAll('[data-testid="suggested-code"]')
+  expect(buttons).toHaveLength(2)
+
+  await buttons[0].trigger('click')
+
+  const input = wrapper.get<HTMLInputElement>('[data-testid="coupon-input"]')
+  expect(input.element.value).toBe('SAVE10')
+  expect(wrapper.emitted('apply')).toEqual([['SAVE10']])
+})
+
+it('vô hiệu hóa mã gợi ý và không phát apply khi đang loading', async () => {
+  const wrapper = mount(CouponForm, {
+    props: {
+      loading: true,
+      suggestedCodes: ['SAVE10'],
+    },
+  })
+
+  const button = wrapper.get('[data-testid="suggested-code"]')
+  expect(button.attributes('disabled')).toBeDefined()
+
+  await button.trigger('click')
+  expect(wrapper.emitted('apply')).toBeUndefined()
+})
+```
+
+**3. Kiểm tra tự đối chiếu ở `OrderCouponPanel.spec.ts`:**
+
+Truyền `suggestedCodes` từ `OrderCouponPanel` xuống `CouponForm`, sau đó viết test bấm `wrapper.get('[data-testid="suggested-code"]').trigger('click')`, gọi `await flushPromises()`, và xác nhận `validateCoupon` nhận đúng mã viết hoa cùng `[data-testid="final-total"]` đã giảm tương ứng.
+
+  </Accordion>
+</Accordions>
+
+## Nguồn chính thức
+
+Toàn bộ API và quy ước kiểm thử trong bài được đối chiếu từ tài liệu chính thức của Vue 3, Vue Test Utils và Vitest:
+
+- [Testing — Vue.js Guide](https://vuejs.org/guide/scaling-up/testing.html): hướng dẫn chính thức về phân loại unit/component/E2E, mẫu `withSetup` cho composable dùng vòng đời và khuyến nghị công cụ.
+- [Vue Test Utils v2 Documentation](https://test-utils.vuejs.org/): tài liệu đầy đủ cho `mount`, `shallowMount`, kiểm tra `emitted()`, `slots`, `flushPromises`, `stubs`, `provide` và `enableAutoUnmount`.
+- [Vitest Documentation](https://vitest.dev/guide/): cấu hình `vitest.config.ts`, môi trường DOM (`jsdom` / `happy-dom`), chế độ watch và mocking (`vi.fn`, `vi.spyOn`, `vi.useFakeTimers`).
+- [Vitest Mocking API (`vi`)](https://vitest.dev/api/vi.html): tham chiếu chi tiết cho `vi.useFakeTimers`, `vi.advanceTimersByTime`, `vi.useRealTimers` và `restoreMocks`.
+
+## Bước tiếp theo
+
+Khi logic composable và hành vi từng component đã được khóa chặt bằng Vitest và Vue Test Utils, bước cuối trong chuỗi kiểm thử là xác minh luồng người dùng trọn vẹn trên trình duyệt thật:
+
+<Cards>
+  <Card
+    title="Kiểm thử end-to-end với Playwright"
+    href="/docs/typescript-va-kiem-thu/kiem-thu-e2e-voi-playwright"
+    description="Xác minh hành trình người dùng trên trình duyệt và chọn locator ổn định."
+  />
+  <Card
+    title="Vue và TypeScript"
+    href="/docs/typescript-va-kiem-thu/vue-va-typescript"
+    description="Định kiểu props, emits, refs và composables; chạy kiểm tra kiểu cho SFC bằng vue-tsc."
+  />
+  <Card
+    title="Composables"
+    href="/docs/reactivity-va-composition-api/composables"
+    description="Tách logic có state thành hàm tái sử dụng với đầu vào rõ ràng và cleanup đúng vòng đời."
+  />
+  <Card
+    title="Props và emits"
+    href="/docs/thiet-ke-component/props-va-emits"
+    description="Truyền dữ liệu xuống và báo thay đổi lên qua hợp đồng rõ ràng giữa parent và child."
+  />
+</Cards>

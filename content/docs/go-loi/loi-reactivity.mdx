@@ -3,8 +3,886 @@ title: "Lỗi reactivity thường gặp"
 description: "Khoanh vùng state không cập nhật, computed lỗi thời và watcher chạy ngoài dự kiến."
 ---
 
-Khoanh vùng state không cập nhật, computed lỗi thời và watcher chạy ngoài dự kiến.
+import { Accordion, Accordions } from 'fumadocs-ui/components/accordion';
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
 
 <Callout type="info">
-  Đây là bài khung. Nội dung, ví dụ và bài thực hành sẽ được bổ sung ở lượt biên soạn chi tiết.
+  Bài này tập trung vào kỹ năng **khoanh vùng và xử lý lỗi reactivity theo triệu chứng** trong Vue 3 (Composition API với `<script setup>`). Để xem phần nền tảng lý thuyết của từng API, bạn có thể đọc trước [ref và reactive](../reactivity-va-composition-api/ref-va-reactive.mdx), [Giá trị dẫn xuất với computed](../reactivity-va-composition-api/computed.mdx) và [watch và watchEffect](../reactivity-va-composition-api/watch-va-watcheffect.mdx).
 </Callout>
+
+Bạn bấm nút đổi trạng thái của một bản ghi, mở console thấy dữ liệu trong mảng rõ ràng đã đổi, nhưng dòng chữ trên màn hình vẫn đứng im. Hay tệ hơn: một ô tổng đếm bằng `computed` giữ mãi con số cũ dù bạn vừa đổi cấu hình, còn một `watch` lại bắn liên tiếp hàng chục lần chỉ sau một cú click và làm console đầy cảnh báo đỏ.
+
+Lúc gặp những lỗi kiểu này, phản xạ quen thuộc nhất là rải `console.log` khắp component rồi đoán mò. Cách đó rất tốn thời gian vì lỗi reactivity hiếm khi nằm ở dòng in dữ liệu — nó nằm ở chỗ **hệ thống theo dõi phụ thuộc (dependency tracking) của Vue đã bị đứt, bỏ sót, hoặc tự kích hoạt ngược**. Bài này đưa cho bạn quy trình khoanh vùng theo đúng ba nhóm triệu chứng phổ biến nhất, cách dùng các hook gỡ lỗi có sẵn trong Vue 3 để bắt tận tay nguyên nhân, và một ví dụ xuyên suốt để bạn tự tay tái hiện rồi sửa dứt điểm cả ba lỗi.
+
+## Mục lục
+
+- [Quy trình khoanh vùng lỗi reactivity theo triệu chứng](#quy-trình-khoanh-vùng-lỗi-reactivity-theo-triệu-chứng)
+- [Bộ công cụ chẩn đoán tích hợp trong Vue 3](#bộ-công-cụ-chẩn-đoán-tích-hợp-trong-vue-3)
+  - [Kiểm tra lớp bọc reactive bằng các hàm tiện ích](#kiểm-tra-lớp-bọc-reactive-bằng-các-hàm-tiện-ích)
+  - [Theo dõi lần render với onRenderTracked và onRenderTriggered](#theo-dõi-lần-render-với-onrendertracked-và-onrendertriggered)
+  - [Soi phụ thuộc của computed và watcher với onTrack và onTrigger](#soi-phụ-thuộc-của-computed-và-watcher-với-ontrack-và-ontrigger)
+- [Ví dụ chính gỡ ba lỗi reactivity trên bảng phiếu hỗ trợ](#ví-dụ-chính-gỡ-ba-lỗi-reactivity-trên-bảng-phiếu-hỗ-trợ)
+  - [Phiên bản lỗi và ba triệu chứng tái hiện được](#phiên-bản-lỗi-và-ba-triệu-chứng-tái-hiện-được)
+  - [Bước 1 khoanh vùng state không cập nhật khi đánh dấu hoàn tất](#bước-1-khoanh-vùng-state-không-cập-nhật-khi-đánh-dấu-hoàn-tất)
+  - [Bước 2 khoanh vùng computed lỗi thời khi đổi ngưỡng SLA](#bước-2-khoanh-vùng-computed-lỗi-thời-khi-đổi-ngưỡng-sla)
+  - [Bước 3 khoanh vùng watcher tự kích hoạt ngoài dự kiến](#bước-3-khoanh-vùng-watcher-tự-kích-hoạt-ngoài-dự-kiến)
+  - [Phiên bản đã sửa hoàn chỉnh và kiểm chứng lại](#phiên-bản-đã-sửa-hoàn-chỉnh-và-kiểm-chứng-lại)
+- [Các lỗi reactivity hay gặp khác và cách nhận diện nhanh](#các-lỗi-reactivity-hay-gặp-khác-và-cách-nhận-diện-nhanh)
+  - [Bảng tra nhanh từ triệu chứng sang nguyên nhân gốc](#bảng-tra-nhanh-từ-triệu-chứng-sang-nguyên-nhân-gốc)
+  - [Sửa object gốc hoặc giá trị đã đánh dấu markRaw](#sửa-object-gốc-hoặc-giá-trị-đã-đánh-dấu-markraw)
+  - [Nhánh điều kiện làm computed bỏ sót phụ thuộc](#nhánh-điều-kiện-làm-computed-bỏ-sót-phụ-thuộc)
+  - [Destructure store Pinia trực tiếp làm đứt reactivity](#destructure-store-pinia-trực-tiếp-làm-đứt-reactivity)
+  - [So sánh newVal và oldVal cùng tham chiếu khiến watcher tưởng như không chạy](#so-sánh-newval-và-oldval-cùng-tham-chiếu-khiến-watcher-tưởng-như-không-chạy)
+  - [Quên gỡ hook gỡ lỗi hoặc in dữ liệu nhạy cảm ra console](#quên-gỡ-hook-gỡ-lỗi-hoặc-in-dữ-liệu-nhạy-cảm-ra-console)
+- [Bài tập ngắn](#bài-tập-ngắn)
+  - [Bài 1 chẩn đoán từ log của onTrack và các hàm kiểm tra](#bài-1-chẩn-đoán-từ-log-của-ontrack-và-các-hàm-kiểm-tra)
+  - [Bài 2 sửa component theo dõi đơn hàng có đủ ba triệu chứng](#bài-2-sửa-component-theo-dõi-đơn-hàng-có-đủ-ba-triệu-chứng)
+- [Nguồn chính thức](#nguồn-chính-thức)
+- [Bước tiếp theo](#bước-tiếp-theo)
+
+## Quy trình khoanh vùng lỗi reactivity theo triệu chứng
+
+Thay vì đọc lại từ đầu cả một file component dài hàng trăm dòng, bạn hãy chia bài toán gỡ lỗi theo đúng **triệu chứng quan sát được trên màn hình**. Mỗi triệu chứng chỉ cần một phép kiểm tra rất ngắn để loại trừ hơn nửa khả năng sai.
+
+Sơ đồ dưới đây là cây quyết định giúp bạn đi thẳng từ triệu chứng tới đúng công cụ kiểm tra và hướng sửa:
+
+```d2 title="Cây khoanh vùng nhanh lỗi reactivity theo triệu chứng"
+direction: right
+
+symptom: "Triệu chứng\nlỗi reactivity"
+s1: "1. State đổi trong RAM\nnhưng UI đứng im"
+s2: "2. computed giữ\ngiá trị lỗi thời"
+s3: "3. Watcher chạy lặp,\nchạy thừa hoặc im re"
+
+c1: "Kiểm tra isRef / isProxy /\nisShallow + onRenderTriggered"
+c2: "Gắn onTrack lên computed\nxem phụ thuộc đã đăng ký"
+c3: "Gắn onTrigger lên watch\nxem key nào đang kích hoạt"
+
+f1: "Giữ liên kết Proxy,\nthay .value của shallowRef,\nhoặc dùng toRefs / storeToRefs"
+f2: "Đưa nguồn ngoài (storage, clock)\nvào ref; kiểm tra nhánh điều kiện\nvà tránh sửa sâu trong shallowRef"
+f3: "Thu hẹp nguồn bằng getter,\ntách state ghi ra khỏi nguồn watch,\nđọc đủ dep trước await"
+
+symptom -> s1
+symptom -> s2
+symptom -> s3
+
+s1 -> c1
+s2 -> c2
+s3 -> c3
+
+c1 -> f1
+c2 -> f2
+c3 -> f3
+```
+
+Điểm quan trọng nhất trong quy trình này là **xác minh tín hiệu ở ranh giới track/trigger trước khi sửa code**. Nếu bạn chưa biết Vue *có nhận ra thay đổi hay không*, việc đổi qua lại giữa `ref` và `reactive` hay bật thêm `{ deep: true }` rất dễ biến một lỗi nhỏ thành lỗi hiệu năng hoặc vòng lặp mới.
+
+## Bộ công cụ chẩn đoán tích hợp trong Vue 3
+
+Trước khi mở Vue Devtools để lần theo toàn bộ cây component (xem chi tiết trong bài [Gỡ lỗi với Vue Devtools](./vue-devtools.mdx)), bản thân Vue 3 đã có sẵn hai nhóm API rất nhẹ để bạn đặt trực tiếp ngay tại chỗ nghi ngờ: nhóm **hàm kiểm tra kiểu bọc** và nhóm **hook gỡ lỗi track/trigger**.
+
+### Kiểm tra lớp bọc reactive bằng các hàm tiện ích
+
+Khi nghi ngờ một biến đã bị "rớt" khỏi hệ thống reactivity (chẳng hạn sau khi đi qua một composable, destructure, hoặc thư viện bên ngoài), bạn không cần đoán. Gọi trực tiếp bộ bốn hàm kiểm tra từ `'vue'`:
+
+| Hàm | Trả về `true` khi nào | Dùng để bắt lỗi nào |
+| --- | --- | --- |
+| `isRef(val)` | `val` là một đối tượng `ref` (kể cả `computed`, `shallowRef`) | Bắt lỗi vô tình gán đè `ref` thành giá trị thường hoặc destructure mất `ref` |
+| `isReactive(val)` | `val` là Proxy tạo bởi `reactive()` hoặc `shallowReactive()` | Bắt lỗi sửa nhầm object gốc (`raw`) hoặc object đã bọc `markRaw()` |
+| `isProxy(val)` | `val` là Proxy tạo bởi `reactive()`, `readonly()`, `shallowReactive()` hoặc `shallowReadonly()` | Xác nhận nhanh một object/mảng có đang đi qua lớp chặn Proxy hay không |
+| `isShallow(val)` | `val` tạo bởi `shallowRef()`, `shallowReactive()` hoặc `shallowReadonly()` | Bắt lỗi sửa thuộc tính lồng sâu bên trong cấu trúc shallow khiến UI đứng im |
+
+```js
+import { isProxy, isReactive, isRef, isShallow, shallowRef } from 'vue'
+
+const tickets = shallowRef([{ id: 1, status: 'open' }])
+
+console.log({
+  isRef: isRef(tickets),               // true
+  isShallow: isShallow(tickets),       // true  -> cảnh báo: chỉ theo dõi gán lại .value!
+  innerIsProxy: isProxy(tickets.value), // false -> mảng bên trong KHÔNG được bọc Proxy
+  itemIsReactive: isReactive(tickets.value[0]), // false
+})
+```
+
+Chỉ với bốn dòng log trên, bạn biết ngay `tickets.value` là mảng JavaScript thuần không hề có Proxy. Mọi thao tác sửa `tickets.value[0].status = 'done'` chắc chắn không thể đánh thức giao diện.
+
+### Theo dõi lần render với onRenderTracked và onRenderTriggered
+
+Nếu một component **không chịu render lại** hoặc **render lại liên tục ngoài dự kiến**, bạn có thể gắn hai lifecycle hook gỡ lỗi ngay trong `<script setup>`:
+
+- **`onRenderTracked(event)`**: chạy mỗi khi hàm render của component đọc một thuộc tính reactive và đăng ký nó làm phụ thuộc.
+- **`onRenderTriggered(event)`**: chạy ngay khi một phụ thuộc vừa thay đổi và kích hoạt component xếp lịch render lại.
+
+Cả hai hook nhận một đối tượng **`DebuggerEvent`** chứa các trường then chốt giúp bạn đọc vị lỗi trong vài giây:
+
+- **`type`**: loại thao tác vừa xảy ra (`'get'`, `'has'`, `'iterate'` ở pha track; `'set'`, `'add'`, `'delete'`, `'clear'` ở pha trigger).
+- **`key`**: tên thuộc tính vừa bị đọc hoặc bị ghi (ví dụ `'value'`, `'status'`, `'length'`).
+- **`target`**: đối tượng gốc chứa thuộc tính đó.
+- **`oldValue` / `newValue`** (ở `onRenderTriggered`): giá trị cũ và mới vừa được ghi.
+
+```vue
+<script setup>
+import { onRenderTracked, onRenderTriggered } from 'vue'
+
+onRenderTracked((event) => {
+  console.log('[render track]', event.type, event.key)
+})
+
+onRenderTriggered((event) => {
+  console.log('[render trigger]', event.type, event.key, event.oldValue, '->', event.newValue)
+})
+</script>
+```
+
+Cách đọc kết quả rất thẳng thắn: bạn bấm nút gây lỗi rồi nhìn console. Nếu **`onRenderTriggered` hoàn toàn im lặng**, lỗi nằm ở phía *ghi dữ liệu* (bạn đang sửa sai tham chiếu hoặc sửa sâu trong `shallowRef`). Nếu **`onRenderTriggered` bắn ra hàng loạt**, nhìn vào `event.key` sẽ thấy ngay thuộc tính nào đang gây render thừa.
+
+### Soi phụ thuộc của computed và watcher với onTrack và onTrigger
+
+`onRenderTracked` và `onRenderTriggered` chỉ soi phần render của component. Khi lỗi nằm riêng trong một `computed()` bị lỗi thời hoặc một `watch()` / `watchEffect()` chạy sai nhịp, bạn gắn trực tiếp tùy chọn **`onTrack`** và **`onTrigger`** vào chính `computed` hoặc watcher đó:
+
+```js
+import { computed, ref, watch } from 'vue'
+
+const filter = ref('open')
+
+const summary = computed(
+  () => `Đang lọc: ${filter.value}`,
+  {
+    onTrack(event) {
+      console.log('[computed track]', event.type, event.key)
+    },
+    onTrigger(event) {
+      console.log('[computed trigger]', event.type, event.key)
+    },
+  }
+)
+
+watch(
+  filter,
+  (next) => {
+    console.log('Lọc mới:', next)
+  },
+  {
+    onTrack(event) {
+      console.log('[watch track]', event.type, event.key)
+    },
+    onTrigger(event) {
+      // Đặt debugger tại đây để mở Call Stack và thấy đúng dòng code vừa ghi state
+      console.log('[watch trigger]', event.type, event.key, event.oldValue, '->', event.newValue)
+    },
+  }
+)
+```
+
+<Callout type="warn" title="Chỉ hoạt động ở môi trường development">
+  Tất cả các hook `onRenderTracked`, `onRenderTriggered`, `onTrack` và `onTrigger` đều **chỉ chạy trong bản development** và không chạy khi SSR hay build production. Đừng để các hook này lại trong mã nguồn sau khi đã tìm ra lỗi, và tránh in nguyên đối tượng `event.target` nếu state của bạn chứa dữ liệu nhạy cảm như token hoặc thông tin cá nhân người dùng.
+</Callout>
+
+## Ví dụ chính gỡ ba lỗi reactivity trên bảng phiếu hỗ trợ
+
+Để thấy rõ cách áp dụng quy trình khoanh vùng vào thực tế, hãy đi xuyên suốt một component duy nhất: **`TicketTriageBoard.vue`** — bảng điều phối phiếu hỗ trợ kỹ thuật. Bạn có thể dán trực tiếp component này vào dự án Vite + Vue 3 hoặc [Vue SFC Playground](https://play.vuejs.org/) để tái hiện từng triệu chứng rồi sửa dần từng bước.
+
+### Phiên bản lỗi và ba triệu chứng tái hiện được
+
+Component bên dưới chứa đúng **3 lỗi reactivity độc lập**, ứng với ba triệu chứng mà người dùng báo về:
+
+1. Bấm nút **Hoàn tất** trên một phiếu: dòng log trong console báo `status` đã đổi thành `'done'`, nhưng nhãn trạng thái trên giao diện đứng im ở `'open'`.
+2. Đổi ô chọn **Ngưỡng quá hạn (SLA)** từ `30 phút` sang `15 phút`: `localStorage` đã lưu giá trị `15`, nhưng con số **Phiếu quá hạn** tính bằng `computed` không hề thay đổi.
+3. Đổi bộ lọc trạng thái từ **Tất cả** sang **Đang mở**: bộ đếm số lần chạy watcher nhảy vọt một mạch lên `10` lần thay vì chỉ chạy `1` lần (đoạn mẫu có đặt chốt chặn an toàn ở lượt 10; nếu bỏ chốt này, Vue sẽ tự ngắt vòng lặp vô hạn bằng cảnh báo `Maximum recursive updates exceeded`).
+
+```vue
+<!-- TicketTriageBoard.vue — BẢN LỖI ĐỂ TÁI HIỆN -->
+<script setup>
+import { computed, reactive, ref, shallowRef, watch } from 'vue'
+
+const SLA_STORAGE_KEY = 'ticket_sla_minutes'
+localStorage.setItem(SLA_STORAGE_KEY, '30')
+
+// LỖI 1: dùng shallowRef nhưng lát nữa lại sửa trực tiếp thuộc tính bên trong phần tử
+const tickets = shallowRef([
+  { id: 'TK-101', title: 'Lỗi đăng nhập SSO', ageMinutes: 45, status: 'open' },
+  { id: 'TK-102', title: 'Chậm xuất báo cáo CSV', ageMinutes: 20, status: 'open' },
+  { id: 'TK-103', title: 'Sai múi giờ email thông báo', ageMinutes: 12, status: 'done' },
+])
+
+const board = reactive({
+  filterStatus: 'all',
+  lastCheckedAt: 0,
+})
+
+const selectedSlaUi = ref(30)
+const watcherRuns = ref(0)
+
+// LỖI 1 (tiếp): sửa trực tiếp object bên trong shallowRef
+function markDone(ticketId) {
+  const target = tickets.value.find((item) => item.id === ticketId)
+  if (!target) return
+
+  target.status = 'done'
+  console.log('Trong RAM đã đổi:', target.id, target.status)
+}
+
+// LỖI 2: computed đọc localStorage (nguồn không reactive)
+function updateSlaMinutes(minutes) {
+  selectedSlaUi.value = minutes
+  localStorage.setItem(SLA_STORAGE_KEY, String(minutes))
+}
+
+const overdueCount = computed(() => {
+  const limit = Number(localStorage.getItem(SLA_STORAGE_KEY) || 30)
+  return tickets.value.filter(
+    (item) => item.status === 'open' && item.ageMinutes > limit
+  ).length
+})
+
+const visibleTickets = computed(() => {
+  if (board.filterStatus === 'all') return tickets.value
+  return tickets.value.filter((item) => item.status === board.filterStatus)
+})
+
+// LỖI 3: deep watch toàn bộ object `board`, nhưng bên trong lại ghi ngược `board.lastCheckedAt`
+watch(
+  board,
+  () => {
+    // Chốt chặn ở 10 lượt để tránh spam console khi chạy thử;
+    // nếu bỏ dòng if này, Vue sẽ cảnh báo "Maximum recursive updates exceeded"
+    if (watcherRuns.value >= 10) return
+
+    watcherRuns.value++
+    board.lastCheckedAt = Date.now()
+  },
+  { deep: true }
+)
+</script>
+
+<template>
+  <section class="triage-board">
+    <header class="toolbar">
+      <label>
+        Lọc trạng thái:
+        <select v-model="board.filterStatus">
+          <option value="all">Tất cả</option>
+          <option value="open">Đang mở</option>
+          <option value="done">Hoàn tất</option>
+        </select>
+      </label>
+
+      <label>
+        Ngưỡng SLA:
+        <select
+          :value="selectedSlaUi"
+          @change="updateSlaMinutes(Number($event.target.value))"
+        >
+          <option :value="15">15 phút</option>
+          <option :value="30">30 phút</option>
+          <option :value="60">60 phút</option>
+        </select>
+      </label>
+    </header>
+
+    <p>Phiếu quá hạn: <strong>{{ overdueCount }}</strong></p>
+    <p>Số lần watcher chạy: <strong>{{ watcherRuns }}</strong></p>
+
+    <ul>
+      <li v-for="ticket in visibleTickets" :key="ticket.id">
+        <strong>{{ ticket.id }}</strong> — {{ ticket.title }}
+        ({{ ticket.ageMinutes }} phút · {{ ticket.status }})
+        <button
+          v-if="ticket.status === 'open'"
+          type="button"
+          @click="markDone(ticket.id)"
+        >
+          Hoàn tất
+        </button>
+      </li>
+    </ul>
+  </section>
+</template>
+```
+
+Bây giờ hãy khoanh vùng lần lượt từng lỗi bằng đúng bộ công cụ ở phần trên thay vì đoán mò.
+
+### Bước 1 khoanh vùng state không cập nhật khi đánh dấu hoàn tất
+
+Triệu chứng: bấm **Hoàn tất** ở phiếu `TK-101`, console in `Trong RAM đã đổi: TK-101 done`, nhưng giao diện vẫn hiện `open` và nút **Hoàn tất** không biến mất.
+
+**Phép kiểm tra:** thêm tạm `onRenderTriggered` và in trạng thái lớp bọc của `tickets`:
+
+```js
+import { isProxy, isShallow, onRenderTriggered } from 'vue'
+
+console.log('tickets:', {
+  isShallow: isShallow(tickets),        // true
+  arrayIsProxy: isProxy(tickets.value), // false
+})
+
+onRenderTriggered((event) => {
+  console.log('[render trigger]', event.type, event.key)
+})
+```
+
+Khi bạn bấm **Hoàn tất**, console **không in bất kỳ dòng `[render trigger]` nào**. Kết hợp với kết quả `isShallow: true` và `arrayIsProxy: false`, nguyên nhân hiện ra ngay lập tức: `shallowRef` chỉ theo dõi khi bạn gán đè chính `tickets.value = ...`. Mảng và từng object phiếu bên trong không có Proxy, nên câu lệnh `target.status = 'done'` đi vòng hoàn toàn qua hệ thống reactivity.
+
+Sơ đồ luồng dưới đây so sánh đường đi của dữ liệu trong hai trường hợp — hãy chuyển qua lại giữa **Đứt reactivity (sửa sâu trong shallowRef)** và **Giữ reactivity (thay tham chiếu .value)** để thấy rõ vì sao `console.log` thấy dữ liệu đổi trong khi `onRenderTriggered` và DOM lại hoàn toàn im lặng:
+
+```d2 mode=flow layout=dagre title="Luồng chẩn đoán khi state đổi trong RAM nhưng giao diện đứng im"
+# @flow
+# scenarios:
+#   - id: broken
+#     label: Đứt reactivity (sửa sâu trong shallowRef)
+#     steps:
+#       - edge: "(handler -> memory)[0]"
+#         description: markDone() gán target.status = 'done' trực tiếp lên phần tử bên trong shallowRef.
+#       - edge: "(memory -> console)[0]"
+#         description: console.log() đọc từ RAM nên thấy 'done', nhưng setter, onRenderTriggered và DOM đều không nhận tín hiệu.
+#   - id: fixed
+#     label: Giữ reactivity (thay tham chiếu .value)
+#     steps:
+#       - edge: "(handler -> setter)[0]"
+#         description: markDone() tạo mảng mới rồi gán vào tickets.value (hoặc đổi sang ref sâu), đi qua setter của ref.
+#       - edge: "(setter -> hook)[0]"
+#         description: Trong bản dev, onRenderTriggered lập tức ghi nhận key 'value' vừa đổi.
+#       - edge: "(setter -> dom)[0]"
+#         description: Vue xếp lịch render lại component và cập nhật đúng dòng phiếu trên DOM.
+# @endflow
+direction: right
+
+handler: "Hàm sự kiện\n(markDone)"
+memory: "Object bên trong\n(shallowRef / raw)"
+console: "console.log()\n(Thấy status = 'done')"
+setter: "Setter ref / Proxy\n(Track & Trigger)"
+hook: "Hook gỡ lỗi\n(onRenderTriggered)"
+dom: "Render & DOM thật"
+
+handler -> memory: "Sửa trực tiếp thuộc tính"
+memory -> console: "Đọc trực tiếp từ RAM"
+handler -> setter: "Gán .value mới / sửa qua Proxy"
+setter -> hook: "Bắn DebuggerEvent (dev)"
+setter -> dom: "Xếp lịch & vá DOM"
+```
+
+Sơ đồ trên minh họa đường đi tín hiệu logic của hệ thống reactivity, không phải biểu đồ đo thời gian thực thi.
+
+**Cách sửa:** bạn có hai lựa chọn rõ ràng tùy bài toán:
+
+- **Lựa chọn mặc định (khuyên dùng cho danh sách nhỏ và vừa):** đổi `shallowRef([...])` sang **`ref([...])`**. Khi đó mỗi phần tử trong mảng đều có deep reactivity, sửa `target.status = 'done'` sẽ lập tức kích hoạt cập nhật.
+- **Nếu thực sự phải giữ `shallowRef` vì danh sách hàng chục nghìn phần tử:** không sửa phần tử tại chỗ mà tạo mảng mới bất biến (`immutable update`):
+
+```js
+// Nếu giữ shallowRef, phải gán lại tickets.value bằng mảng mới
+function markDone(ticketId) {
+  tickets.value = tickets.value.map((item) =>
+    item.id === ticketId ? { ...item, status: 'done' } : item
+  )
+}
+```
+
+Bạn cũng có thể thấy API `triggerRef(tickets)` trong tài liệu nâng cao để ép thông báo sau khi sửa sâu `shallowRef`, nhưng mình **không khuyên dùng `triggerRef` làm giải pháp thường ngày** — nó khiến người đọc code khó biết chỗ nào đã sửa dữ liệu và dễ bỏ sót khi thêm thao tác mới. Đổi sang `ref()` hoặc cập nhật bất biến rõ ràng và ít bẫy hơn nhiều.
+
+### Bước 2 khoanh vùng computed lỗi thời khi đổi ngưỡng SLA
+
+Triệu chứng: sau khi sửa xong Bước 1, bạn đổi **Ngưỡng SLA** từ `30 phút` sang `15 phút`. Phiếu `TK-102` (20 phút, đang mở) lẽ ra phải bị tính là quá hạn để `overdueCount` tăng từ `1` lên `2`, nhưng con số vẫn đứng yên ở `1`.
+
+**Phép kiểm tra:** gắn tạm `onTrack` vào `overdueCount`:
+
+```js
+const overdueCount = computed(
+  () => {
+    const limit = Number(localStorage.getItem(SLA_STORAGE_KEY) || 30)
+    return tickets.value.filter(
+      (item) => item.status === 'open' && item.ageMinutes > limit
+    ).length
+  },
+  {
+    onTrack(event) {
+      console.log('[overdueCount track]', event.type, event.key)
+    },
+  }
+)
+```
+
+Mở console ngay sau lần render đầu, bạn sẽ thấy `overdueCount` chỉ track `value` (của `tickets`), `length`, `status` và `ageMinutes` — **hoàn toàn không có bất kỳ dòng track nào cho ngưỡng SLA**. Lý do rất dứt khoát: `localStorage.getItem()` là API của trình duyệt, không phải `ref` hay `reactive`, nên Vue không thể biết khi nào bạn gọi `localStorage.setItem()`. Vì không có phụ thuộc reactive nào đổi, `computed` cứ trả mãi giá trị cũ trong cache.
+
+**Cách sửa:** đưa ngưỡng SLA vào một `ref` làm **nguồn dữ liệu reactive duy nhất (Single Source of Truth)** trong component. Bạn chỉ đọc `localStorage` một lần lúc khởi tạo (có kiểm tra tính hợp lệ theo danh sách cho phép để tránh dữ liệu hỏng từ trình duyệt) và ghi lại khi người dùng chọn mức mới:
+
+```js
+const ALLOWED_SLA_MINUTES = [15, 30, 60]
+
+function readInitialSlaMinutes() {
+  const raw = Number(localStorage.getItem(SLA_STORAGE_KEY))
+  // Kiểm tra phòng thủ: chỉ chấp nhận giá trị số hợp lệ trong danh sách cho phép
+  return ALLOWED_SLA_MINUTES.includes(raw) ? raw : 30
+}
+
+const slaMinutes = ref(readInitialSlaMinutes())
+
+function updateSlaMinutes(minutes) {
+  if (!ALLOWED_SLA_MINUTES.includes(minutes)) return
+  slaMinutes.value = minutes
+  localStorage.setItem(SLA_STORAGE_KEY, String(minutes))
+}
+
+const overdueCount = computed(() =>
+  tickets.value.filter(
+    (item) => item.status === 'open' && item.ageMinutes > slaMinutes.value
+  ).length
+)
+```
+
+Kiểm chứng lại với `onTrack`: lúc này bạn sẽ thấy thêm một phụ thuộc mới cho `slaMinutes`, và ngay khi đổi ngưỡng sang `15 phút`, `overdueCount` nhảy ngay từ `1` lên `2`.
+
+### Bước 3 khoanh vùng watcher tự kích hoạt ngoài dự kiến
+
+Triệu chứng: khi bạn chọn **Đang mở** ở ô lọc trạng thái, `watcherRuns` lập tức nhảy từ `0` lên `10` trong chớp mắt dù bạn chỉ thao tác đúng một lần.
+
+**Phép kiểm tra:** gắn `onTrigger` vào `watch(board, ...)` để xem chính xác thuộc tính nào đang liên tục đánh thức watcher:
+
+```js
+watch(
+  board,
+  () => {
+    if (watcherRuns.value >= 10) return
+    watcherRuns.value++
+    board.lastCheckedAt = Date.now()
+  },
+  {
+    deep: true,
+    onTrigger(event) {
+      console.log('[board watch trigger]', event.type, event.key, event.oldValue, '->', event.newValue)
+    },
+  }
+)
+```
+
+Console lập tức phơi bày toàn bộ sự việc:
+
+```text
+[board watch trigger] set filterStatus all -> open
+[board watch trigger] set lastCheckedAt 0 -> 1742000000001
+[board watch trigger] set lastCheckedAt 1742000000001 -> 1742000000002
+...
+```
+
+Lượt đầu tiên đúng là do `filterStatus` đổi từ `'all'` sang `'open'`. Nhưng ngay trong thân callback, dòng `board.lastCheckedAt = Date.now()` lại ghi ngược vào một thuộc tính nằm **trong chính object `board` đang được deep watch**. Vì `Date.now()` liên tục tạo ra dấu thời gian mới (hoặc chỉ cần khác giá trị cũ), watcher tự đánh thức chính nó hết vòng này tới vòng khác. Nếu không có chốt chặn `watcherRuns.value >= 10`, bộ lập lịch của Vue sẽ tự ngắt sau giới hạn đệ quy (100 lượt trong cùng chu kỳ xả hàng đợi) và in cảnh báo `Maximum recursive updates exceeded`.
+
+**Cách sửa:** không bao giờ vừa deep watch cả object vừa ghi ngược vào một thuộc tính bên trong chính object đó. Hãy thu hẹp nguồn theo dõi bằng **hàm getter** chỉ bám đúng `board.filterStatus`, và tách `lastCheckedAt` ra một `ref` độc lập nếu nó chỉ là kết quả phụ:
+
+```js
+const lastCheckedAt = ref(0)
+
+watch(
+  () => board.filterStatus,
+  () => {
+    watcherRuns.value++
+    lastCheckedAt.value = Date.now()
+  }
+)
+```
+
+Sau khi sửa, đổi `filterStatus` một lần sẽ khiến `watcherRuns` tăng đúng **1 đơn vị**, và `onTrigger` chỉ ghi nhận duy nhất sự kiện `set filterStatus`.
+
+### Phiên bản đã sửa hoàn chỉnh và kiểm chứng lại
+
+Dưới đây là toàn bộ component `TicketTriageBoard.vue` sau khi gỡ bỏ các hook gỡ lỗi tạm thời và sửa dứt điểm cả ba lỗi. Bạn có thể chuyển qua lại hai tab để đối chiếu bản đã sửa với danh sách điểm kiểm chứng:
+
+<Tabs items={['TicketTriageBoard.vue (Bản đã sửa)', 'Checklist kiểm chứng sau khi sửa']}>
+<Tab value="TicketTriageBoard.vue (Bản đã sửa)">
+
+```vue
+<script setup>
+import { computed, reactive, ref, watch } from 'vue'
+
+const SLA_STORAGE_KEY = 'ticket_sla_minutes'
+const ALLOWED_SLA_MINUTES = [15, 30, 60]
+
+function readInitialSlaMinutes() {
+  try {
+    const raw = Number(localStorage.getItem(SLA_STORAGE_KEY))
+    return ALLOWED_SLA_MINUTES.includes(raw) ? raw : 30
+  } catch {
+    return 30
+  }
+}
+
+// SỬA 1: dùng ref() sâu cho danh sách cần cập nhật từng thuộc tính
+const tickets = ref([
+  { id: 'TK-101', title: 'Lỗi đăng nhập SSO', ageMinutes: 45, status: 'open' },
+  { id: 'TK-102', title: 'Chậm xuất báo cáo CSV', ageMinutes: 20, status: 'open' },
+  { id: 'TK-103', title: 'Sai múi giờ email thông báo', ageMinutes: 12, status: 'done' },
+])
+
+// SỬA 2: giữ ngưỡng SLA trong ref reactive, đồng bộ an toàn với localStorage
+const slaMinutes = ref(readInitialSlaMinutes())
+
+const board = reactive({
+  filterStatus: 'all',
+})
+
+// SỬA 3: tách dữ liệu ghi ra ngoài phạm vi nguồn bị watch
+const lastCheckedAt = ref(0)
+const watcherRuns = ref(0)
+
+function markDone(ticketId) {
+  const target = tickets.value.find((item) => item.id === ticketId)
+  if (!target) return
+  target.status = 'done'
+}
+
+function updateSlaMinutes(minutes) {
+  if (!ALLOWED_SLA_MINUTES.includes(minutes)) return
+  slaMinutes.value = minutes
+  try {
+    localStorage.setItem(SLA_STORAGE_KEY, String(minutes))
+  } catch {
+    // Bỏ qua nếu trình duyệt chặn storage ở chế độ riêng tư
+  }
+}
+
+const overdueCount = computed(() =>
+  tickets.value.filter(
+    (item) => item.status === 'open' && item.ageMinutes > slaMinutes.value
+  ).length
+)
+
+const visibleTickets = computed(() => {
+  if (board.filterStatus === 'all') return tickets.value
+  return tickets.value.filter((item) => item.status === board.filterStatus)
+})
+
+// Chỉ theo dõi đúng thuộc tính filterStatus bằng getter
+watch(
+  () => board.filterStatus,
+  () => {
+    watcherRuns.value++
+    lastCheckedAt.value = Date.now()
+  }
+)
+</script>
+
+<template>
+  <section class="triage-board">
+    <header class="toolbar">
+      <label>
+        Lọc trạng thái:
+        <select v-model="board.filterStatus">
+          <option value="all">Tất cả</option>
+          <option value="open">Đang mở</option>
+          <option value="done">Hoàn tất</option>
+        </select>
+      </label>
+
+      <label>
+        Ngưỡng SLA:
+        <select
+          :value="slaMinutes"
+          @change="updateSlaMinutes(Number($event.target.value))"
+        >
+          <option v-for="minutes in ALLOWED_SLA_MINUTES" :key="minutes" :value="minutes">
+            {{ minutes }} phút
+          </option>
+        </select>
+      </label>
+    </header>
+
+    <p>Phiếu quá hạn: <strong>{{ overdueCount }}</strong></p>
+    <p>Số lần watcher chạy: <strong>{{ watcherRuns }}</strong></p>
+    <p v-if="lastCheckedAt">
+      Kiểm tra bộ lọc lúc: {{ new Date(lastCheckedAt).toLocaleTimeString('vi-VN') }}
+    </p>
+
+    <ul>
+      <li v-for="ticket in visibleTickets" :key="ticket.id">
+        <!-- Nội suy {{ }} tự escape HTML, tránh dùng v-html cho tiêu đề do người dùng nhập -->
+        <strong>{{ ticket.id }}</strong> — {{ ticket.title }}
+        ({{ ticket.ageMinutes }} phút · {{ ticket.status }})
+        <button
+          v-if="ticket.status === 'open'"
+          type="button"
+          @click="markDone(ticket.id)"
+        >
+          Hoàn tất
+        </button>
+      </li>
+    </ul>
+  </section>
+</template>
+```
+
+</Tab>
+<Tab value="Checklist kiểm chứng sau khi sửa">
+
+Kiểm tra lần lượt bốn kịch bản trên giao diện để chắc chắn cả ba lỗi đã hết hẳn:
+
+1. **Bấm Hoàn tất ở `TK-101`:** dòng `TK-101` lập tức đổi từ `open` sang `done`, nút **Hoàn tất** biến mất và **Phiếu quá hạn** giảm từ `1` xuống `0`.
+2. **Đổi Ngưỡng SLA sang `15 phút`:** phiếu `TK-102` (20 phút, đang mở) lập tức làm **Phiếu quá hạn** tăng lên `1`; đổi sang `60 phút` thì giảm về `0`.
+3. **Đổi Lọc trạng thái sang `Đang mở` rồi sang `Hoàn tất`:** **Số lần watcher chạy** tăng đúng từng bước `1` -> `2`, không nhảy vọt và không có cảnh báo đệ quy trong console.
+4. **Kiểm tra gọn sạch trước khi commit:** toàn bộ `onRenderTracked`, `onRenderTriggered`, `onTrack`, `onTrigger` và `console.log` tạm thời đã được gỡ sạch.
+
+</Tab>
+</Tabs>
+
+Lưu ý một chi tiết phòng thủ nhỏ trong bản đã sửa: khi đọc `localStorage` để khởi tạo `slaMinutes`, bạn nên luôn bọc `try/catch` và đối chiếu với danh sách cho phép `ALLOWED_SLA_MINUTES` thay vì tin tuyệt đối dữ liệu lưu trên trình duyệt; đồng thời hiển thị `{{ ticket.title }}` bằng nội suy văn bản mặc định (tự escape ký tự HTML) thay vì `v-html`.
+
+## Các lỗi reactivity hay gặp khác và cách nhận diện nhanh
+
+Ví dụ `TicketTriageBoard.vue` ở trên đại diện cho ba nguyên nhân phổ biến nhất, nhưng trong dự án thực tế bạn sẽ còn gặp vài biến thể tinh vi hơn.
+
+### Bảng tra nhanh từ triệu chứng sang nguyên nhân gốc
+
+| Triệu chứng cụ thể | Tín hiệu khi kiểm tra nhanh | Nguyên nhân thường gặp | Hướng xử lý nhanh |
+| --- | --- | --- | --- |
+| Sửa phần tử mảng/object nhưng UI đứng im | `isShallow(ref) === true` hoặc `isProxy(obj) === false` | Sửa sâu trong `shallowRef`, sửa object `raw`, hoặc object bị `markRaw()` | Dùng `ref()`, thay `.value` bằng bản sao mới, hoặc chỉ thao tác qua Proxy |
+| Đổi state xong đo kích thước/cuộn DOM bị lệch 1 nhịp | `onRenderTriggered` có chạy nhưng lệnh đo chạy trước đó | Đọc DOM đồng bộ ngay sau khi sửa state (Vue gom lô cập nhật vào microtask) | Chờ `await nextTick()` hoặc dùng watcher với `{ flush: 'post' }` |
+| `computed` lúc cập nhật lúc không | `onTrack` lúc có key `B`, lúc mất hẳn key `B` | Nhánh điều kiện `if` / `&&` / `||` bỏ qua phép đọc biến `B` ở lần chạy trước | Kiểm tra lại điều kiện rẽ nhánh; nếu cần đọc cả hai giá trị, tách bước đọc trước nhánh |
+| `computed` không bao giờ tự đổi lại | `onTrack` hoàn toàn rỗng hoặc thiếu nguồn chính | Đọc `Date.now()`, `localStorage`, biến `let` ngoài module hoặc `getter` bất đồng bộ | Đưa nguồn vào `ref`, chuyển thao tác bất đồng bộ sang `watch` |
+| Watcher chạy nhiều hơn 1 lần mỗi thao tác | `onTrigger` hiện key lạ hoặc lặp lại cùng 1 key | Ghi ngược vào nguồn đang deep watch, hai watcher ghi chéo nhau, hoặc dùng `flush: 'sync'` trong vòng lặp | Thu hẹp nguồn bằng getter, bỏ `flush: 'sync'`, tách state ghi ra khỏi nguồn watch |
+| Watcher không chạy khi điều kiện `newVal !== oldVal` | `onTrigger` CÓ chạy nhưng nhánh `if` bên trong bị bỏ qua | Deep watch trên cùng một `reactive` object làm `newVal === oldVal` | Watch đúng thuộc tính nguyên thủy bằng getter `() => obj.prop` |
+| Watcher chạy cả sau khi đã rời trang | Log vẫn xuất hiện sau khi component unmount | Khởi tạo `watch` / `watchEffect` sau `await` hoặc trong `setTimeout` / handler sự kiện | Khai báo watcher đồng bộ ở cấp cao nhất của `<script setup>`, hoặc tự gọi hàm `stop()` trong `onUnmounted` |
+
+### Sửa object gốc hoặc giá trị đã đánh dấu markRaw
+
+`markRaw(obj)` đánh dấu một object để Vue **không bao giờ** bọc `Proxy` lên nó (thường dùng cho instance của thư viện bản đồ hoặc trình soạn thảo nặng). Nếu ai đó đặt một object đã gắn `markRaw()` vào bên trong `ref()` hoặc `reactive()`, sau đó một chỗ khác lại sửa thuộc tính bên trong object đó với kỳ vọng giao diện tự cập nhật, giao diện sẽ đứng im hoàn toàn.
+
+```js
+import { isProxy, markRaw, reactive } from 'vue'
+
+const chartConfig = markRaw({ showLegend: true })
+const panel = reactive({ chartConfig })
+
+console.log(isProxy(panel.chartConfig)) // false
+
+// KHÔNG kích hoạt render lại vì chartConfig đã bị markRaw
+panel.chartConfig.showLegend = false
+```
+
+**Cách tránh:** chỉ dùng `markRaw()` cho thực thể bên ngoài thực sự không cần tham gia reactivity (như instance biểu đồ), tuyệt đối không trộn chung dữ liệu hiển thị UI vào trong cùng object đó.
+
+### Nhánh điều kiện làm computed bỏ sót phụ thuộc
+
+Vue theo dõi phụ thuộc một cách **động tại thời điểm chạy** (runtime dynamic tracking). Với biểu thức ngắn mạch (short-circuit) như `&&` hoặc `||`, nếu vế trái đã đủ quyết định kết quả, vế phải sẽ không được thực thi — đồng nghĩa Vue không đăng ký vế phải làm phụ thuộc trong lượt đó.
+
+```js
+import { computed, ref } from 'vue'
+
+const useCustomLabel = ref(false)
+const customLabel = ref('Ưu tiên cao')
+const fallbackLabel = ref('Bình thường')
+
+const displayLabel = computed(
+  () => (useCustomLabel.value ? customLabel.value : fallbackLabel.value),
+  {
+    onTrack(e) {
+      console.log('track:', e.key)
+    },
+  }
+)
+```
+
+Trong ví dụ trên, điều đó thực ra là tính năng tối ưu có ích (khi `useCustomLabel` là `false`, đổi `customLabel` sẽ không làm `displayLabel` tính lại thừa). Nhưng lỗi xảy ra khi bạn vô tình viết biểu thức phức tạp đọc một biến cần theo dõi nằm *sau* câu lệnh `return` sớm hoặc sau vế ngắn mạch sai logic. Khi thấy một `computed` "lúc đổi lúc không", gắn `onTrack` sẽ cho bạn thấy ngay danh sách phụ thuộc thực tế trong từng trạng thái.
+
+### Destructure store Pinia trực tiếp làm đứt reactivity
+
+Đây là biến thể rất phổ biến của lỗi destructure `reactive` trong các ứng dụng có quản lý trạng thái tập trung (xem chi tiết tại bài [Quản lý trạng thái với Pinia](../routing-va-trang-thai/pinia.mdx)). Store trả về từ Pinia được bọc bằng `reactive`, nên nếu bạn destructure trực tiếp state hoặc getter ra biến cục bộ, biến đó trở thành giá trị tĩnh:
+
+```js
+import { storeToRefs } from 'pinia'
+import { useAuthStore } from '@/stores/auth'
+
+const authStore = useAuthStore()
+
+// SAI: userName chỉ là chuỗi tại thời điểm setup, không cập nhật khi đăng nhập/đăng xuất
+const { userName } = authStore
+
+// ĐÚNG: dùng storeToRefs() cho state và getters; còn actions destructure trực tiếp bình thường
+const { userName: reactiveUserName } = storeToRefs(authStore)
+const { logout } = authStore
+```
+
+Khi gặp triệu chứng "Pinia Devtools thấy state đã đổi nhưng component đứng im", kiểm tra xem có dòng destructure trực tiếp nào thiếu `storeToRefs()` hay không là bước kiểm tra nhanh nhất.
+
+### So sánh newVal và oldVal cùng tham chiếu khiến watcher tưởng như không chạy
+
+Một lỗi đánh lừa rất nhiều người khi debug: bạn đặt một câu `if` trong callback của `watch`, thấy logic bên trong `if` không chạy, rồi kết luận nhầm là "watcher không chạy".
+
+```js
+import { reactive, watch } from 'vue'
+
+const order = reactive({ status: 'draft', note: '' })
+
+// SAI: watch trực tiếp object reactive nên newOrder và oldOrder là CÙNG MỘT Proxy
+watch(order, (newOrder, oldOrder) => {
+  // Luôn là false vì newOrder.status === oldOrder.status!
+  if (newOrder.status !== oldOrder.status) {
+    notifyStatusChanged(newOrder.status)
+  }
+})
+
+// ĐÚNG: watch trực tiếp thuộc tính nguyên thủy qua getter
+watch(
+  () => order.status,
+  (newStatus, oldStatus) => {
+    if (newStatus !== oldStatus) {
+      notifyStatusChanged(newStatus)
+    }
+  }
+)
+```
+
+Mẹo kiểm chứng: luôn đặt một dòng log **trước** câu lệnh `if` (hoặc gắn `onTrigger`) để phân biệt rõ giữa "watcher không hề kích hoạt" và "watcher có chạy nhưng bị chặn bởi điều kiện `newVal === oldVal`".
+
+### Quên gỡ hook gỡ lỗi hoặc in dữ liệu nhạy cảm ra console
+
+Một nguyên tắc vệ sinh code khi gỡ lỗi: các lời gọi `onRenderTracked`, `onRenderTriggered`, `onTrack`, `onTrigger` chỉ nên tồn tại trong phiên debug cục bộ. Tuy Vue tự lược bỏ chúng khi build production, việc để lại hook rải rác trong component sẽ làm console ở môi trường dev của cả nhóm bị nhiễu nặng và dễ vô tình in các trường nhạy cảm (như session token, email khách hàng, dữ liệu thanh toán) nếu bạn log nguyên `event.target`. Nếu cần kiểm tra một trường cụ thể, chỉ in `event.type` và `event.key`, rồi xóa hẳn sau khi đã xác nhận bản sửa chạy đúng.
+
+## Bài tập ngắn
+
+Hãy tự chẩn đoán hai bài tập dưới đây trước khi mở phần lời giải gợi ý. Cả hai bài đều tập trung vào kỹ năng đọc dấu hiệu lỗi và khoanh vùng nhanh.
+
+### Bài 1 chẩn đoán từ log của onTrack và các hàm kiểm tra
+
+Giả sử bạn vừa gắn đoạn kiểm tra tạm vào một component và thu được đúng 3 nhóm log sau trong môi trường development:
+
+```text
+[Case A] isRef(items) = true, isShallow(items) = true, isProxy(items.value) = false
+         -> Bấm nút thêm phần tử: onRenderTriggered không in gì.
+
+[Case B] computed totalVisible -> onTrack chỉ in duy nhất: [track] get value (của ref `items`)
+         -> Đổi biến `let minPrice = 100000` sang `200000`: totalVisible vẫn giữ số cũ.
+
+[Case C] watch(filters, cb, { deep: true }) -> onTrigger in lặp lại liên tục:
+         set page 1 -> 2
+         set syncedAt 1742000001 -> 1742000002
+         set syncedAt 1742000002 -> 1742000003
+```
+
+Với mỗi trường hợp **A**, **B**, **C**, hãy nêu ngắn gọn trong 1–2 câu: nguyên nhân gốc rễ là gì và cách sửa gọn nhất là gì?
+
+<Accordions type="single">
+<Accordion title="Xem đáp án gợi ý cho Bài 1">
+
+- **Case A:** `items` được khai báo bằng `shallowRef`, nên mảng bên trong không có Proxy; thao tác thêm phần tử có thể đang gọi `items.value.push(...)` thay vì thay tham chiếu `.value`. **Cách sửa:** đổi sang `ref([])`, hoặc nếu giữ `shallowRef` thì gán mảng mới `items.value = [...items.value, newItem]`.
+- **Case B:** `minPrice` là biến `let` JavaScript thuần (không reactive), nên `computed` không thể track nó làm phụ thuộc. **Cách sửa:** đổi `const minPrice = ref(100000)` và đọc `minPrice.value` bên trong `computed`.
+- **Case C:** Callback của `watch(filters, ..., { deep: true })` đang ghi ngược vào thuộc tính `filters.syncedAt` nằm trong chính object đang bị theo dõi sâu, gây vòng lặp tự kích hoạt. **Cách sửa:** chỉ watch các trường lọc thực sự cần bằng getter (ví dụ `() => filters.page`), và tách `syncedAt` ra một `ref` riêng bên ngoài `filters`.
+
+</Accordion>
+</Accordions>
+
+### Bài 2 sửa component theo dõi đơn hàng có đủ ba triệu chứng
+
+Component `OrderWatchBug.vue` dưới đây có đúng **3 lỗi reactivity** (1 lỗi state không cập nhật, 1 lỗi `computed` lỗi thời, 1 lỗi watcher chạy sai dự kiến). Hãy chỉ rõ cách khoanh vùng từng lỗi và viết lại phiên bản sạch:
+
+```vue
+<script setup>
+import { computed, reactive, ref, watch } from 'vue'
+
+const rawOrder = { id: 'DH-204', qty: 1, unitPrice: 150000 }
+const order = reactive(rawOrder)
+
+let discountRate = 0.1
+const statusLog = ref([])
+
+function increaseQty() {
+  rawOrder.qty++
+}
+
+function setVipDiscount() {
+  discountRate = 0.2
+}
+
+const payableAmount = computed(
+  () => order.qty * order.unitPrice * (1 - discountRate)
+)
+
+watch(order, (next, prev) => {
+  if (next.qty !== prev.qty) {
+    statusLog.value.push(`Số lượng đổi thành ${next.qty}`)
+  }
+})
+</script>
+```
+
+<Accordions type="single">
+<Accordion title="Xem đáp án gợi ý cho Bài 2">
+
+Ba lỗi và cách khoanh vùng:
+
+1. **State không cập nhật (`rawOrder.qty++`):** `increaseQty()` đang sửa trực tiếp object gốc `rawOrder` thay vì sửa qua Proxy `order`, nên `onRenderTriggered` hoàn toàn im lặng. **Sửa:** bỏ biến `rawOrder` riêng, truyền object literal thẳng vào `reactive(...)` (hoặc dùng `ref(...)`) và sửa `order.qty++`.
+2. **`computed` lỗi thời (`discountRate`):** `let discountRate = 0.1` là biến thường không reactive, nên `onTrack` trên `payableAmount` không ghi nhận phụ thuộc cho `discountRate`. Khi gọi `setVipDiscount()`, `payableAmount` vẫn giữ giá cũ. **Sửa:** đổi sang `const discountRate = ref(0.1)` và đọc `discountRate.value`.
+3. **Watcher không ghi log (`next.qty !== prev.qty`):** `watch(order, ...)` theo dõi trực tiếp object `reactive`, nên `next` và `prev` trỏ vào cùng một Proxy và `next.qty !== prev.qty` luôn là `false` dù `onTrigger` có chạy. **Sửa:** theo dõi riêng thuộc tính `qty` bằng hàm getter `() => order.qty`.
+
+Phiên bản đã sửa:
+
+```vue
+<script setup>
+import { computed, reactive, ref, watch } from 'vue'
+
+const order = reactive({
+  id: 'DH-204',
+  qty: 1,
+  unitPrice: 150000,
+})
+
+const discountRate = ref(0.1)
+const statusLog = ref([])
+
+function increaseQty() {
+  order.qty++
+}
+
+function setVipDiscount() {
+  discountRate.value = 0.2
+}
+
+const payableAmount = computed(
+  () => order.qty * order.unitPrice * (1 - discountRate.value)
+)
+
+watch(
+  () => order.qty,
+  (nextQty, prevQty) => {
+    statusLog.value.push(`Số lượng đổi từ ${prevQty} thành ${nextQty}`)
+  }
+)
+</script>
+```
+
+</Accordion>
+</Accordions>
+
+## Nguồn chính thức
+
+Các hook gỡ lỗi, quy tắc theo dõi phụ thuộc và hàm kiểm tra reactivity trong bài được đối chiếu từ tài liệu chính thức của Vue 3:
+
+- [Reactivity Debugging — Reactivity in Depth (Vue.js Guide)](https://vuejs.org/guide/extras/reactivity-in-depth.html#reactivity-debugging): hướng dẫn chính thức về `onRenderTracked`, `onRenderTriggered`, `onTrack` và `onTrigger` trên `computed` và watcher.
+- [Composition API: Lifecycle Hooks (`onRenderTracked` / `onRenderTriggered`) — Vue.js API](https://vuejs.org/api/composition-api-lifecycle.html#onrendertracked): đặc tả kiểu `DebuggerEvent` và ghi chú chỉ chạy ở môi trường development.
+- [Reactivity API: Core — Vue.js API](https://vuejs.org/api/reactivity-core.html): chữ ký đầy đủ của `ref`, `reactive`, `computed`, `watch` và `watchEffect` kèm tùy chọn gỡ lỗi `onTrack` / `onTrigger`.
+- [Reactivity API: Utilities — Vue.js API](https://vuejs.org/api/reactivity-utilities.html): đặc tả `isRef`, `isReactive`, `isProxy`, `isShallow`, `toRef` và `toRefs`.
+- [Reactivity API: Advanced — Vue.js API](https://vuejs.org/api/reactivity-advanced.html): tài liệu về `shallowRef`, `triggerRef`, `markRaw` và `toRaw`.
+
+## Bước tiếp theo
+
+Sau khi đã khoanh vùng được các lỗi reactivity ở cấp code, bạn có thể kết hợp với công cụ trực quan trên trình duyệt hoặc chuyển sang nhóm lỗi thường gặp tiếp theo ở tầng routing và SSR:
+
+<Cards>
+  <Card
+    title="Gỡ lỗi với Vue Devtools"
+    href="/docs/go-loi/vue-devtools"
+    description="Dùng cây component, bảng state và timeline để quan sát thay đổi trực tiếp trên trình duyệt."
+  />
+  <Card
+    title="Lỗi routing và hydration"
+    href="/docs/go-loi/loi-routing-va-hydration"
+    description="Phân biệt lỗi 404 khi tải lại route với cảnh báo HTML lệch nhau giữa server và client."
+  />
+  <Card
+    title="ref và reactive"
+    href="/docs/reactivity-va-composition-api/ref-va-reactive"
+    description="Ôn lại cơ chế Proxy, quy tắc unwrap và các trường hợp làm mất liên kết reactivity."
+  />
+  <Card
+    title="watch và watchEffect"
+    href="/docs/reactivity-va-composition-api/watch-va-watcheffect"
+    description="Xem kỹ cách chọn nguồn theo dõi, cleanup chống race condition và flush timing."
+  />
+</Cards>

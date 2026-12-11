@@ -3,8 +3,951 @@ title: "Lifecycle và template refs"
 description: "Dùng lifecycle hooks và truy cập phần tử DOM đúng thời điểm, kể cả khi component bị tháo."
 ---
 
-Dùng lifecycle hooks và truy cập phần tử DOM đúng thời điểm, kể cả khi component bị tháo.
+import { Accordion, Accordions } from 'fumadocs-ui/components/accordion';
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
 
 <Callout type="info">
-  Đây là bài khung. Nội dung, ví dụ và bài thực hành sẽ được bổ sung ở lượt biên soạn chi tiết.
+  Bài này giả định bạn đã nắm cách khai báo state bằng `ref()` / `reactive()` trong bài [ref và reactive](./ref-va-reactive.mdx) và cách theo dõi side effect trong bài [watch và watchEffect](./watch-va-watcheffect.mdx). Toàn bộ ví dụ dùng Vue 3 với Composition API (`<script setup>`), đồng thời ghi rõ mốc phiên bản với `useTemplateRef()` từ Vue 3.5+.
 </Callout>
+
+Giả sử bạn dựng một bảng ghi chú nhanh có thể bật/tắt bằng `v-if`. Bạn muốn hễ bảng mở ra là con trỏ tự focus vào ô `<textarea>`, đo chiều rộng bảng bằng `ResizeObserver`, rồi bấm phím `Escape` là đóng lại. Nhưng nếu gọi thẳng `textareaEl.value.focus()` ngay trong `<script setup>`, ứng dụng sẽ báo lỗi đọc thuộc tính trên `null`. Còn khi đã chuyển sang focus được, sau vài lần mở rồi đóng bảng, một lần bấm `Escape` lại kích hoạt listener cũ chồng lên listener mới vì bạn chưa gỡ nó đi.
+
+Cả hai rắc rối này đều xuất phát từ cùng một gốc: thao tác với DOM thật (Document Object Model — cây phần tử HTML mà trình duyệt đang hiển thị) và tài nguyên bên ngoài cần khớp đúng **vòng đời của component**. Vue 3 giải quyết bài toán này bằng cặp công cụ đi liền nhau: **lifecycle hooks** (các hàm móc để chạy code đúng mốc component được gắn, cập nhật hoặc tháo) và **template refs** (tham chiếu trực tiếp tới phần tử DOM hoặc API mà component con chủ động mở ra). Bài này dẫn bạn đi xuyên suốt một ví dụ thực tế — bảng ghi chú nhanh bật/tắt an toàn — để nắm trọn thời điểm dùng từng hook, cách giữ template ref an toàn khi DOM xuất hiện rồi biến mất, và cách dọn sạch tài nguyên lúc unmount.
+
+## Mục lục
+
+- [Vòng đời component trong Composition API](#vòng-đời-component-trong-composition-api)
+  - [Từ script setup đến khi gắn vào DOM và bị tháo](#từ-script-setup-đến-khi-gắn-vào-dom-và-bị-tháo)
+  - [Bảng tra cứu các lifecycle hook thường dùng](#bảng-tra-cứu-các-lifecycle-hook-thường-dùng)
+  - [Quy tắc đăng ký đồng bộ và thứ tự cha con](#quy-tắc-đăng-ký-đồng-bộ-và-thứ-tự-cha-con)
+- [Truy cập phần tử DOM đúng thời điểm với template refs](#truy-cập-phần-tử-dom-đúng-thời-điểm-với-template-refs)
+  - [Khai báo template ref theo phiên bản Vue](#khai-báo-template-ref-theo-phiên-bản-vue)
+  - [Khi nào template ref có giá trị và khi nào thành null](#khi-nào-template-ref-có-giá-trị-và-khi-nào-thành-null)
+  - [Template refs trong vòng lặp v-for và function refs](#template-refs-trong-vòng-lặp-v-for-và-function-refs)
+  - [Gắn ref lên component con và mở API bằng defineExpose](#gắn-ref-lên-component-con-và-mở-api-bằng-defineexpose)
+  - [Giữ an toàn DOM khi thao tác trực tiếp qua ref](#giữ-an-toàn-dom-khi-thao-tác-trực-tiếp-qua-ref)
+- [Dọn tài nguyên khi component bị tháo](#dọn-tài-nguyên-khi-component-bị-tháo)
+  - [Những tài nguyên Vue tự dọn và những gì bạn phải tự gỡ](#những-tài-nguyên-vue-tự-dọn-và-những-gì-bạn-phải-tự-gỡ)
+  - [Phân biệt onBeforeUnmount và onUnmounted](#phân-biệt-onbeforeunmount-và-onunmounted)
+- [Ví dụ chính bảng ghi chú nhanh bật tắt an toàn](#ví-dụ-chính-bảng-ghi-chú-nhanh-bật-tắt-an-toàn)
+  - [Component con QuickNotePanel gắn DOM đo kích thước và dọn tài nguyên](#component-con-quicknotepanel-gắn-dom-đo-kích-thước-và-dọn-tài-nguyên)
+  - [Component cha QuickNoteWorkspace bật tắt panel và gọi phương thức qua defineExpose](#component-cha-quicknoteworkspace-bật-tắt-panel-và-gọi-phương-thức-qua-defineexpose)
+  - [Kiểm chứng luồng chạy từ lúc mở đến lúc tháo](#kiểm-chứng-luồng-chạy-từ-lúc-mở-đến-lúc-tháo)
+- [Lỗi hay gặp và cách sửa](#lỗi-hay-gặp-và-cách-sửa)
+  - [Truy cập template ref trực tiếp trong script setup](#truy-cập-template-ref-trực-tiếp-trong-script-setup)
+  - [Đăng ký lifecycle hook sau await hoặc trong callback bất đồng bộ](#đăng-ký-lifecycle-hook-sau-await-hoặc-trong-callback-bất-đồng-bộ)
+  - [Quên gỡ listener timer hoặc observer khi unmount](#quên-gỡ-listener-timer-hoặc-observer-khi-unmount)
+  - [Sửa state reactive bên trong onUpdated gây vòng lặp vô hạn](#sửa-state-reactive-bên-trong-onupdated-gây-vòng-lặp-vô-hạn)
+  - [Tin rằng mảng template ref của v-for luôn đúng thứ tự dữ liệu](#tin-rằng-mảng-template-ref-của-v-for-luôn-đúng-thứ-tự-dữ-liệu)
+  - [Gọi hàm trên component con quên defineExpose hoặc quên kiểm tra null](#gọi-hàm-trên-component-con-quên-defineexpose-hoặc-quên-kiểm-tra-null)
+- [Bài tập ngắn](#bài-tập-ngắn)
+- [Nguồn chính thức](#nguồn-chính-thức)
+- [Bước tiếp theo](#bước-tiếp-theo)
+
+## Vòng đời component trong Composition API
+
+### Từ script setup đến khi gắn vào DOM và bị tháo
+
+Một component Vue không xuất hiện ngay lập tức thành thẻ HTML trên trang. Nó đi qua một chuỗi giai đoạn cố định: khởi tạo state trong `<script setup>`, biên dịch và gắn cây DOM lần đầu (**mount**), vá lại DOM mỗi khi state reactive thay đổi (**update**), và cuối cùng gỡ khỏi DOM (**unmount**) khi `v-if` đổi sang `false` hoặc người dùng chuyển sang trang khác.
+
+Bạn có thể hình dung vòng đời này giống một quầy sự kiện tạm thời ở hội chợ. Phần code chạy trực tiếp ở cấp cao nhất của `<script setup>` giống lúc bạn chuẩn bị danh sách hàng hóa ở nhà: mọi con số đã sẵn sàng, nhưng gian hàng ngoài bãi đất vẫn chưa dựng lên (chưa có DOM). Chỉ khi bước vào **`onMounted`**, gian hàng mới dựng xong để bạn treo biển đo kích thước hay đón khách. Và khi hết giờ hội chợ (**`onUnmounted`**), bạn phải tự ngắt điện và thu dọn thiết bị thuê ngoài trước khi rời đi. Điểm khác với hội chợ là các state reactive và watcher bạn đăng ký đồng bộ thì "ban tổ chức" Vue tự dọn giúp, còn timer hay sự kiện gắn lên `window` thì bạn phải tự gỡ.
+
+Sơ đồ luồng dưới đây ghép trực tiếp từng mốc lifecycle với giá trị của một template ref. Bạn có thể chuyển qua lại giữa kịch bản **Gắn vào DOM và cập nhật** và **Tháo component và dọn tài nguyên** để thấy rõ khi nào ref là `null` và khi nào trỏ vào phần tử thật:
+
+```d2 mode=flow layout=dagre title="Vòng đời component Vue 3 và trạng thái của template ref"
+# @flow
+# scenarios:
+#   - id: mount-update
+#     label: Gắn vào DOM và cập nhật
+#     steps:
+#       - edge: "(setup -> before_mount)[0]"
+#         description: Chạy code đồng bộ trong <script setup> để tạo state và đăng ký hook. Template ref đang là null.
+#       - edge: "(before_mount -> dom_mount)[0]"
+#         description: Vue đánh giá template và tạo các nút DOM thật lần đầu tiên.
+#       - edge: "(dom_mount -> mounted)[0]"
+#         description: Cây DOM đã gắn vào trang, template ref nhận phần tử thật, rồi onMounted chạy.
+#       - edge: "(mounted -> before_update)[0]"
+#         description: Khi state reactive thay đổi, onBeforeUpdate chạy ngay trước lúc vá DOM.
+#       - edge: "(before_update -> dom_patch)[0]"
+#         description: Vue so sánh VNode và chỉ cập nhật những nút DOM thực sự đổi.
+#       - edge: "(dom_patch -> updated)[0]"
+#         description: DOM đã phản ánh state mới, sau đó onUpdated chạy.
+#   - id: unmount
+#     label: Tháo component và dọn tài nguyên
+#     steps:
+#       - edge: "(mounted -> before_unmount)[0]"
+#         description: Khi v-if thành false hoặc đổi route, onBeforeUnmount chạy trong lúc DOM và ref vẫn còn nguyên.
+#       - edge: "(before_unmount -> dom_remove)[0]"
+#         description: Vue gỡ cây DOM khỏi trang, dừng các watcher đồng bộ và trả template ref về null.
+#       - edge: "(dom_remove -> unmounted)[0]"
+#         description: Component đã tháo xong hoàn toàn; onUnmounted chạy để gỡ listener, timer và observer.
+# @endflow
+direction: right
+
+setup: "<script setup>\n(ref = null)"
+before_mount: "onBeforeMount\n(chưa có DOM)"
+dom_mount: "Vue gắn DOM\n(ref = phần tử thật)"
+mounted: "onMounted\n(focus, observer, listener)"
+before_update: "onBeforeUpdate\n(DOM cũ)"
+dom_patch: "Vue vá DOM mới"
+updated: "onUpdated\n(DOM mới)"
+before_unmount: "onBeforeUnmount\n(DOM & ref còn nguyên)"
+dom_remove: "Vue tháo DOM\n(ref = null, dừng watcher)"
+unmounted: "onUnmounted\n(dọn listener, timer, observer)"
+
+setup -> before_mount: "Khởi tạo xong"
+before_mount -> dom_mount: "Render lần đầu"
+dom_mount -> mounted: "Gắn vào cây DOM"
+mounted -> before_update: "State đổi"
+before_update -> dom_patch: "Vá thay đổi"
+dom_patch -> updated: "Cập nhật xong"
+mounted -> before_unmount: "v-if=false / đổi route"
+before_unmount -> dom_remove: "Bắt đầu tháo"
+dom_remove -> unmounted: "Tháo hoàn tất"
+```
+
+Trong Composition API, bạn không có `onBeforeCreate` hay `onCreated` như Options API cũ. Mọi đoạn code đặt trực tiếp trong `<script setup>` đã chạy đúng tại giai đoạn khởi tạo đó rồi.
+
+### Bảng tra cứu các lifecycle hook thường dùng
+
+Thực tế viết Vue 3 hằng ngày, hai hook bạn đụng nhiều nhất là **`onMounted`** và **`onUnmounted`**. Những hook còn lại giải quyết các tình huống hẹp hơn và chỉ nên dùng khi thật sự đúng mục đích:
+
+| Lifecycle hook | Thời điểm chạy | Trạng thái DOM & template ref | Dùng để làm gì | Chạy khi SSR? |
+| --- | --- | --- | --- | --- |
+| `<script setup>` (cấp cao nhất) | Khi khởi tạo instance | Chưa có DOM (`ref = null`) | Khai báo state, `computed`, `watch`, đăng ký hook | Có |
+| `onBeforeMount` | Ngay trước khi gắn DOM lần đầu | Chưa có DOM (`ref = null`) | Rất ít dùng; chủ yếu ghi nhận mốc trước mount | Không |
+| `onMounted` | Sau khi DOM của component và các con đồng bộ đã gắn | Đã có DOM (trừ phần tử bị ẩn bởi `v-if`) | Focus input, đo kích thước, gắn `ResizeObserver`, sự kiện `window`, thư viện biểu đồ | Không |
+| `onBeforeUpdate` | Ngay trước khi Vue vá DOM do đổi state | DOM **cũ** | Đọc trạng thái DOM cũ (ví dụ vị trí cuộn trước khi chèn dòng mới) | Không |
+| `onUpdated` | Ngay sau khi Vue vá xong DOM | DOM **mới** | Đồng bộ lại trạng thái DOM phụ thuộc nhiều state (tránh sửa state ở đây) | Không |
+| `onBeforeUnmount` | Ngay trước khi tháo component | DOM & ref **vẫn còn nguyên** | Đọc trạng thái DOM lần cuối (ví dụ vị trí con trỏ, vị trí cuộn) trước khi mất | Không |
+| `onUnmounted` | Sau khi DOM đã tháo và effect của Vue đã dừng | DOM đã gỡ (`ref = null`) | `clearInterval`, `removeEventListener`, `observer.disconnect()`, hủy thư viện ngoài | Không |
+| `onErrorCaptured` | Khi có lỗi ném ra từ component con bên dưới | Tùy thời điểm lỗi | Bắt lỗi cục bộ để hiện giao diện dự phòng thay vì sập cả trang | Có |
+
+Ngoài nhóm trên, Vue còn có **`onActivated`** và **`onDeactivated`** dành riêng cho component được giữ sống trong bộ nhớ đệm `<KeepAlive>` (phần này được trình bày ở bài *Component động và bất đồng bộ*), cùng cặp hook chỉ chạy ở chế độ dev là `onRenderTracked` / `onRenderTriggered` để dò nguyên nhân render lại.
+
+Một điểm đáng chú ý khi làm việc với SSR (Server-Side Rendering — dựng HTML sẵn trên máy chủ trước khi gửi xuống trình duyệt, ví dụ với Nuxt): **`onMounted` và `onUnmounted` chỉ chạy ở trình duyệt**, không bao giờ chạy trên server. Vì vậy, đặt các lệnh chạm tới `window`, `document` hay `ResizeObserver` bên trong `onMounted` vừa đúng thời điểm có DOM, vừa tự nhiên an toàn cho SSR.
+
+<Callout type="idea" title="Khi nào không nên dùng onUpdated">
+  `onUpdated` chạy sau **mọi** lần đổi state làm vá DOM, bất kể state nào vừa thay đổi. Nếu bạn chỉ muốn đo kích thước hoặc cuộn trang sau một thao tác cụ thể, hãy dùng `await nextTick()` (đã học ở bài [ref và reactive](./ref-va-reactive.mdx)) hoặc watcher với `{ flush: 'post' }` (ở bài [watch và watchEffect](./watch-va-watcheffect.mdx)) thay vì dồn logic vào `onUpdated`.
+</Callout>
+
+### Quy tắc đăng ký đồng bộ và thứ tự cha con
+
+Mọi lifecycle hook phải được gọi **đồng bộ** trong lúc `<script setup>` đang thực thi. Lý do nằm ở cách Vue hoạt động bên dưới: khi chạy `<script setup>` của một component, Vue đặt con trỏ nội bộ `currentInstance` trỏ vào đúng component đó. Các hàm như `onMounted()` hay `onUnmounted()` chỉ việc đọc con trỏ này để gắn callback vào đúng chủ nhân.
+
+Nếu bạn đặt `onUnmounted()` bên trong `setTimeout()` hoặc sau một hàm `async` chạy rời rạc, lúc dòng code đó chạy thì `<script setup>` đã kết thúc từ lâu và `currentInstance` đã trở về `null`. Vue sẽ cảnh báo trên console và callback đó không bao giờ chạy.
+
+```vue
+<script setup>
+import { onMounted, onUnmounted } from 'vue'
+
+// Đúng: gọi đồng bộ ngay ở cấp cao nhất của <script setup>
+onMounted(() => {
+  console.log('Panel đã gắn vào DOM')
+})
+
+onUnmounted(() => {
+  console.log('Panel đã tháo khỏi DOM')
+})
+
+// Sai: gọi trong callback bất đồng bộ -> Vue không biết gắn vào component nào
+setTimeout(() => {
+  onUnmounted(() => {
+    console.log('Dòng này sẽ không được đăng ký!')
+  })
+}, 100)
+</script>
+```
+
+Lưu ý nhỏ: bạn *hoàn toàn có thể* đưa `onMounted` / `onUnmounted` vào một hàm helper tách riêng (như composable) miễn là hàm đó vẫn được gọi đồng bộ bên trong `<script setup>`. Bạn sẽ khai thác kỹ mẫu này ở bài [Composables](./composables.mdx).
+
+Khi ứng dụng có component cha bọc component con, thứ tự chạy hook tuân theo nguyên tắc **vào từ ngoài vào trong, hoàn tất từ trong ra ngoài** ở cả pha mount lẫn pha unmount:
+
+```d2 layout=dagre title="Thứ tự chạy lifecycle giữa component cha và con khi mount và unmount"
+direction: right
+
+mount_phase: "Pha gắn vào DOM (Mount)" {
+  direction: down
+  p_bm: "1. Cha: onBeforeMount"
+  c_bm: "2. Con: onBeforeMount"
+  c_m: "3. Con: onMounted"
+  p_m: "4. Cha: onMounted\n(DOM con đồng bộ đã sẵn sàng)"
+
+  p_bm -> c_bm
+  c_bm -> c_m
+  c_m -> p_m
+}
+
+unmount_phase: "Pha tháo khỏi DOM (Unmount)" {
+  direction: down
+  p_bu: "1. Cha: onBeforeUnmount"
+  c_bu: "2. Con: onBeforeUnmount"
+  c_u: "3. Con: onUnmounted"
+  p_u: "4. Cha: onUnmounted\n(Con đã tháo và dọn xong)"
+
+  p_bu -> c_bu
+  c_bu -> c_u
+  c_u -> p_u
+}
+```
+
+Nhìn sơ đồ này bạn sẽ hiểu ngay một hệ quả rất thực tế: khi `onMounted` của **cha** chạy, cây DOM của mọi component **con đồng bộ** đã gắn xong, nên cha có thể yên tâm gọi phương thức hoặc đo kích thước con thông qua template ref. Tuy nhiên, quy tắc này không áp dụng cho component bất đồng bộ (`defineAsyncComponent`) hoặc component đang nằm trong nhánh `v-if="false"`.
+
+## Truy cập phần tử DOM đúng thời điểm với template refs
+
+Trong 90% công việc hằng ngày, bạn không cần đụng trực tiếp vào DOM vì Vue đã đồng bộ dữ liệu qua `{{ }}`, `:class` và `v-model`. Nhưng vẫn có những tác vụ thuộc hẳn về trình duyệt mà state reactive không thay thế được: gọi `.focus()` lên ô nhập liệu, cuộn tới một dòng cụ thể, đo kích thước thật bằng `getBoundingClientRect()` hay `ResizeObserver`, hoặc nạp một thẻ `<canvas>` cho thư viện biểu đồ.
+
+Để lấy đúng phần tử HTML đó mà không phải dùng `document.querySelector()` (vốn dễ bắt nhầm phần tử khi cùng một component xuất hiện nhiều lần trên trang), Vue cung cấp thuộc tính đặc biệt **`ref`** trong `<template>` gọi là **template ref**.
+
+### Khai báo template ref theo phiên bản Vue
+
+Từ **Vue 3.5+**, Vue bổ sung helper **`useTemplateRef()`** và khuyến nghị dùng làm cách chuẩn. Nếu dự án của bạn vẫn ở Vue 3.4 trở xuống, bạn khai báo một `ref(null)` có **tên biến trùng khít** với giá trị thuộc tính `ref="..."` trong template.
+
+<Tabs items={['Vue 3.5+ (useTemplateRef)', 'Vue 3.4 trở xuống (ref)']}>
+  <Tab value="Vue 3.5+ (useTemplateRef)">
+```vue
+<script setup>
+import { onMounted, useTemplateRef } from 'vue'
+
+// Chuỗi 'note-textarea' khớp với ref="note-textarea" trong template
+// Tên biến JS (textareaEl) có thể đặt tự do theo ý bạn
+const textareaEl = useTemplateRef('note-textarea')
+
+onMounted(() => {
+  textareaEl.value?.focus()
+})
+</script>
+
+<template>
+  <textarea ref="note-textarea" rows="4" placeholder="Ghi chú nhanh..." />
+</template>
+```
+  </Tab>
+  <Tab value="Vue 3.4 trở xuống (ref)">
+```vue
+<script setup>
+import { onMounted, ref } from 'vue'
+
+// Tên biến BẮT BUỘC phải trùng hệt với ref="textareaEl" trong template
+const textareaEl = ref(null)
+
+onMounted(() => {
+  textareaEl.value?.focus()
+})
+</script>
+
+<template>
+  <textarea ref="textareaEl" rows="4" placeholder="Ghi chú nhanh..." />
+</template>
+```
+  </Tab>
+</Tabs>
+
+Lập trường mặc định rất rõ ràng: **hãy chọn `useTemplateRef()` ngay nếu dự án đang dùng Vue 3.5+**. Nó giải quyết gọn hai nhược điểm của cách cũ: bạn nhìn vào `<script setup>` là phân biệt ngay đâu là biến state dữ liệu (`ref`) và đâu là tham chiếu DOM (`useTemplateRef`), đồng thời đổi tên biến JavaScript thoải mái mà không sợ làm đứt liên kết với template. Cách dùng `ref(null)` trùng tên vẫn tiếp tục hoạt động bình thường trên Vue 3.5+ để đảm bảo tương thích ngược.
+
+Nếu bạn dùng TypeScript trong `<script setup lang="ts">`, tiện ích **Vue - Official** có thể tự suy luận kiểu cho `useTemplateRef('note-textarea')` dựa trên thẻ `<textarea>` trong template; bạn cũng có thể ghi rõ kiểu `useTemplateRef<HTMLTextAreaElement>('note-textarea')` khi muốn tường minh.
+
+### Khi nào template ref có giá trị và khi nào thành null
+
+Template ref không phải lúc nào cũng trỏ vào phần tử DOM. Giá trị của nó đổi theo vòng đời của chính phần tử mang thuộc tính `ref`:
+
+- **Trước khi mount** (trong `<script setup>` và `onBeforeMount`): luôn là **`null`**.
+- **Sau `onMounted`**: trỏ tới phần tử DOM thật — *với điều kiện phần tử đó thực sự đang được render*.
+- **Khi phần tử nằm trong `v-if`**: nếu điều kiện ban đầu là `false`, thì ngay cả trong `onMounted` giá trị ref vẫn là **`null`**. Khi điều kiện chuyển sang `true`, Vue gắn phần tử vào DOM và gán nó vào ref. Khi điều kiện quay lại `false`, Vue tháo phần tử khỏi DOM và **gán ngược ref về `null`**.
+- **Khác biệt với `v-show`**: `v-show="false"` chỉ ẩn thẻ bằng CSS `display: none` chứ không tháo khỏi DOM, nên template ref vẫn giữ nguyên phần tử đó (không biến thành `null`).
+
+Chính vì ref có thể chuyển giữa `null` và phần tử DOM nhiều lần khi dùng `v-if`, bạn nên dùng `watchEffect` (hoặc `watch`) kèm nhánh kiểm tra `if (el)` để tự động phản ứng mỗi khi phần tử xuất hiện lại:
+
+```vue
+<script setup>
+import { ref, useTemplateRef, watchEffect } from 'vue'
+
+const isEditing = ref(false)
+const titleInput = useTemplateRef('title-input')
+
+// Chạy lại mỗi khi titleInput chuyển từ null -> <input> hoặc <input> -> null
+watchEffect(() => {
+  if (titleInput.value) {
+    titleInput.value.focus()
+    titleInput.value.select()
+  }
+})
+</script>
+
+<template>
+  <button type="button" @click="isEditing = !isEditing">
+    {{ isEditing ? 'Đóng ô sửa tiêu đề' : 'Sửa tiêu đề' }}
+  </button>
+
+  <input
+    v-if="isEditing"
+    ref="title-input"
+    type="text"
+    value="Ghi chú họp sáng thứ Hai"
+  />
+</template>
+```
+
+Đoạn code trên hoạt động trơn tru mà không cần `onMounted` vì `watchEffect` tự động theo dõi `titleInput.value`. Lần đầu `isEditing` là `false`, `titleInput.value` là `null` nên nhánh `if` bỏ qua. Ngay khi người dùng bấm nút bật `isEditing = true`, Vue gắn thẻ `<input>` vào DOM, cập nhật `titleInput.value`, rồi kích hoạt `watchEffect` để focus và bôi đen sẵn chữ bên trong.
+
+Nói ngắn gọn: bất cứ khi nào bạn đụng tới `templateRef.value` ngoài phạm vi đảm bảo đã mount cố định, **luôn kiểm tra `if (!el) return` hoặc dùng optional chaining `?.`**.
+
+### Template refs trong vòng lặp v-for và function refs
+
+Khi bạn đặt `ref="item-els"` lên một thẻ có `v-for` (từ Vue 3.2.25 trở lên), template ref sẽ chứa một **mảng** các phần tử DOM sau khi mount.
+
+```vue
+<script setup>
+import { onMounted, ref, useTemplateRef } from 'vue'
+
+const notes = ref([
+  { id: 'n-1', title: 'Gọi nhà cung cấp' },
+  { id: 'n-2', title: 'Kiểm tra lịch giao hàng' },
+  { id: 'n-3', title: 'Cập nhật báo giá' },
+])
+
+const itemRefs = useTemplateRef('item-els')
+
+onMounted(() => {
+  console.log('Số phần tử đã gắn:', itemRefs.value?.length) // 3
+})
+</script>
+
+<template>
+  <ul>
+    <li v-for="note in notes" :key="note.id" ref="item-els">
+      {{ note.title }}
+    </li>
+  </ul>
+</template>
+```
+
+Tuy nhiên, tài liệu chính thức của Vue nêu rất rõ một cảnh báo quan trọng: **mảng template ref trong `v-for` không đảm bảo giữ đúng thứ tự giống mảng dữ liệu nguồn** sau khi danh sách bị lọc, sắp xếp hoặc chèn xóa giữa chừng. Vì vậy, đừng lấy `itemRefs.value[index]` để đoán đó là `notes.value[index]`.
+
+Khi cần trỏ chính xác tới phần tử DOM theo `id` của từng mục, hãy dùng **function ref** (truyền một hàm vào `:ref`). Vue sẽ gọi hàm đó mỗi khi component cập nhật: truyền phần tử DOM thật lúc gắn và truyền **`null`** khi phần tử bị tháo khỏi danh sách.
+
+```vue
+<script setup>
+import { ref } from 'vue'
+
+const notes = ref([
+  { id: 'n-1', title: 'Gọi nhà cung cấp' },
+  { id: 'n-2', title: 'Kiểm tra lịch giao hàng' },
+])
+
+// Lưu chính xác phần tử DOM theo id thay vì dựa vào vị trí mảng
+const noteElements = new Map()
+
+function registerNoteEl(id, el) {
+  if (el) {
+    noteElements.set(id, el)
+  } else {
+    // Khi mục bị xóa khỏi v-for, Vue gọi lại với el = null -> xóa khỏi Map để tránh rò rỉ
+    noteElements.delete(id)
+  }
+}
+
+function scrollToNote(id) {
+  noteElements.get(id)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+}
+</script>
+
+<template>
+  <button type="button" @click="scrollToNote('n-2')">Cuộn tới ghi chú #2</button>
+  <ul>
+    <li
+      v-for="note in notes"
+      :key="note.id"
+      :ref="(el) => registerNoteEl(note.id, el)"
+    >
+      {{ note.title }}
+    </li>
+  </ul>
+</template>
+```
+
+Nhánh `else { noteElements.delete(id) }` là chi tiết dễ bị bỏ quên nhưng rất quan trọng: nhờ nó, khi một mục bị xóa khỏi danh sách, `Map` không giữ tham chiếu "ma" tới nút DOM đã tháo khỏi trang.
+
+### Gắn ref lên component con và mở API bằng defineExpose
+
+Bạn không chỉ gắn `ref` lên thẻ HTML như `<input>` hay `<div>` mà còn có thể gắn lên chính một **component con**. Lúc này, template ref trỏ tới instance của component con thay vì một thẻ DOM đơn lẻ.
+
+Có một điểm khác biệt lớn của `<script setup>` mà người chuyển từ Options API sang hay bị bất ngờ: **component dùng `<script setup>` đóng kín mặc định (private by default)**. Component cha gắn `ref` lên con sẽ không đọc được bất kỳ biến `ref` hay hàm nào bên trong con, trừ khi component con chủ động công bố bằng macro **`defineExpose()`** (không cần `import`).
+
+```vue
+<!-- NoteInput.vue (Component con) -->
+<script setup>
+import { ref, useTemplateRef } from 'vue'
+
+const content = ref('')
+const inputEl = useTemplateRef('input-el')
+
+function focus() {
+  inputEl.value?.focus()
+}
+
+function clear() {
+  content.value = ''
+}
+
+// Chỉ mở đúng hai thao tác cần thiết cho cha; giữ kín inputEl và logic nội bộ
+defineExpose({
+  focus,
+  clear,
+})
+</script>
+
+<template>
+  <input ref="input-el" v-model="content" type="text" placeholder="Nhập tiêu đề..." />
+</template>
+```
+
+Ở component cha, bạn nhận ref bằng `useTemplateRef('note-input')` rồi gọi `noteInputRef.value?.focus()` hoặc `noteInputRef.value?.clear()`.
+
+Một nguyên tắc thiết kế rất nên giữ: **đừng biến `defineExpose` thành đường tắt thay cho `props` và `emits`**. Dữ liệu và trạng thái hiển thị vẫn nên chảy xuống qua `props` và báo ngược lên qua `emits` để luồng dữ liệu dễ lần theo. Chỉ dùng component ref kèm `defineExpose` cho các hành động mệnh lệnh gắn trực tiếp với DOM như `focus()`, `scrollToBottom()`, `play()/pause()` video hoặc `reset()` trạng thái biểu mẫu nội bộ.
+
+### Giữ an toàn DOM khi thao tác trực tiếp qua ref
+
+Khi cầm trực tiếp một phần tử DOM qua template ref, bạn đang bước ra ngoài cơ chế tự động escape (chuyển ký tự HTML đặc biệt thành văn bản an toàn) của cú pháp `{{ }}` trong Vue. Sai lầm bảo mật hay gặp nhất ở đây là gán thẳng nội dung người dùng nhập hoặc chuỗi từ API vào thuộc tính `innerHTML`, khiến trình duyệt phân tích chuỗi đó như mã HTML thật và mở cửa cho lỗi XSS (Cross-Site Scripting — chèn mã script không mong muốn vào trang).
+
+Cách viết phòng thủ đúng rất đơn giản:
+
+- **Ưu tiên mặc định:** để Vue render dữ liệu văn bản trong `<template>` bằng `{{ noteText }}`. Vue tự escape toàn bộ thẻ HTML trước khi đưa ra màn hình.
+- **Nếu bắt buộc phải ghi chữ trực tiếp qua template ref:** hãy gán vào **`textContent`**, tuyệt đối không dùng `innerHTML` cho dữ liệu không đáng tin cậy.
+
+```js
+// An toàn: trình duyệt luôn hiển thị nguyên văn dưới dạng chữ thuần, không phân tích HTML
+if (previewEl.value) {
+  previewEl.value.textContent = userNote.value
+}
+```
+
+## Dọn tài nguyên khi component bị tháo
+
+### Những tài nguyên Vue tự dọn và những gì bạn phải tự gỡ
+
+Rất nhiều lỗi rò rỉ bộ nhớ (memory leak — bộ nhớ phình dần vì các đối tượng cũ không bao giờ được giải phóng) và lỗi chạy trùng sự kiện chỉ lộ ra khi người dùng bật tắt modal, đổi tab hoặc chuyển qua lại giữa các trang nhiều lần. Để không dọn thừa mà cũng không bỏ sót, bạn chỉ cần nhớ ranh giới rõ ràng sau:
+
+| Loại tài nguyên | Ai dọn khi component unmount? | Ghi chú thực tế |
+| --- | --- | --- |
+| `ref`, `reactive`, `computed`, `watch`, `watchEffect` tạo đồng bộ trong `<script setup>` | **Vue tự dọn** | Tự dừng theo dõi và chạy hàm cleanup của watcher |
+| Listener gắn trong template (`@click`, `@input`, `@keydown`) | **Vue tự dọn** | Tự gỡ khi Vue tháo nút DOM tương ứng |
+| Template refs (`useTemplateRef` / `ref(null)`) | **Vue tự gán về `null`** | Không giữ nút DOM cũ sau khi tháo |
+| `window.addEventListener` / `document.addEventListener` | **Bạn tự gỡ trong `onUnmounted`** | Truyền đúng cùng tham chiếu hàm đã đăng ký khi gọi `removeEventListener` |
+| `setInterval` / `setTimeout` đang chờ | **Bạn tự xóa trong `onUnmounted`** | Lưu `timerId` rồi gọi `clearInterval` / `clearTimeout` |
+| `ResizeObserver`, `IntersectionObserver`, `MutationObserver` | **Bạn tự ngắt trong `onUnmounted`** | Gọi `observer.disconnect()` |
+| Kết nối mạng thủ công (`WebSocket`, `EventSource`, `fetch` đang chạy) | **Bạn tự đóng/hủy trong `onUnmounted`** | Gọi `socket.close()` hoặc `controller.abort()` |
+| Thư viện DOM bên thứ ba (biểu đồ, bản đồ, trình soạn thảo) | **Bạn tự hủy trong `onUnmounted`** | Gọi phương thức `.destroy()` hoặc `.dispose()` của thư viện đó |
+
+Một thói quen tốt giúp gần như không bao giờ quên dọn: **hễ viết dòng đăng ký tài nguyên ngoài trong `onMounted`, hãy viết ngay dòng gỡ tương ứng trong `onUnmounted` ngay lúc đó**, trước khi chuyển sang viết logic tiếp theo.
+
+### Phân biệt onBeforeUnmount và onUnmounted
+
+Cả hai hook đều chạy khi component bị tháo, nhưng phục vụ hai mục đích hơi khác nhau:
+
+- Dùng **`onBeforeUnmount`** khi bạn cần **đọc trạng thái cuối cùng từ DOM hoặc từ template ref** trước khi mọi thứ biến mất. Ví dụ: lưu lại vị trí cuộn `panelEl.value.scrollTop`, hoặc lưu vị trí con trỏ `textareaEl.value.selectionStart` của người dùng để lần mở sau khôi phục lại đúng chỗ cũ. Tại mốc này, `textareaEl.value` vẫn trỏ vào thẻ `<textarea>` thật.
+- Dùng **`onUnmounted`** cho **hầu hết thao tác dọn tài nguyên**: `clearInterval`, `removeEventListener`, `observer.disconnect()`, hủy thư viện ngoài. Lúc này cây DOM con đã tháo xong và các reactive effect của component đã dừng hẳn, nên dọn ở đây sạch sẽ và không sợ một watcher nào đó chạy xen vào nữa.
+
+<Callout type="warn" title="Gỡ sự kiện trên window phải truyền đúng hàm đã đăng ký">
+  Nếu bạn viết `window.addEventListener('keydown', (e) => handleKeydown(e))` bằng một arrow function ẩn danh, bạn sẽ **không thể** gỡ nó trong `onUnmounted` vì hai arrow function khác tham chiếu nhau. Hãy luôn khai báo một hàm có tên `function handleKeydown(event) { ... }` rồi truyền cùng hàm đó cho cả `addEventListener` và `removeEventListener`.
+</Callout>
+
+## Ví dụ chính bảng ghi chú nhanh bật tắt an toàn
+
+Bây giờ hãy ghép toàn bộ kiến thức phía trên vào một ví dụ trọn vẹn bạn có thể chép thẳng vào dự án Vue 3.5+ để chạy thử. Ví dụ gồm hai component:
+
+1. **`QuickNotePanel.vue`** (component con): bảng ghi chú nhanh tự focus vào ô `<textarea>` khi mở, đo chiều rộng thật của chính nó bằng `ResizeObserver` để tự chuyển bố cục rộng/hẹp, lắng nghe phím `Escape` trên `window`, đếm số giây phiên làm việc bằng `setInterval`, lưu lại vị trí con trỏ cuối trong `onBeforeUnmount`, dọn sạch mọi tài nguyên trong `onUnmounted`, và chỉ mở hàm `focusEditor()` qua `defineExpose`.
+2. **`QuickNoteWorkspace.vue`** (component cha): bật/tắt `QuickNotePanel` bằng `v-if` để kích hoạt thật sự pha mount và unmount, lưu bản nháp cùng vị trí con trỏ cuối cùng, và thử gọi phương thức `focusEditor()` của con qua `useTemplateRef` kèm kiểm tra `null` an toàn.
+
+### Component con QuickNotePanel gắn DOM đo kích thước và dọn tài nguyên
+
+```vue
+<!-- QuickNotePanel.vue -->
+<script setup>
+import {
+  computed,
+  onBeforeUnmount,
+  onMounted,
+  onUnmounted,
+  ref,
+  useTemplateRef,
+} from 'vue'
+
+const props = defineProps({
+  initialText: {
+    type: String,
+    default: '',
+  },
+  initialCursorPos: {
+    type: Number,
+    default: 0,
+  },
+})
+
+const emit = defineEmits(['close', 'save-draft'])
+
+const content = ref(props.initialText)
+const panelWidth = ref(0)
+const elapsedSeconds = ref(0)
+
+// Vue 3.5+: tách bạch DOM ref khỏi state dữ liệu thường
+const panelEl = useTemplateRef('panel-el')
+const textareaEl = useTemplateRef('textarea-el')
+
+const isCompact = computed(() => panelWidth.value > 0 && panelWidth.value < 420)
+
+// Giữ tham chiếu tới các tài nguyên ngoài để dọn đúng trong onUnmounted
+let resizeObserver = null
+let sessionTimerId = null
+
+function handleKeydown(event) {
+  if (event.key === 'Escape') {
+    emit('close')
+  }
+}
+
+function focusEditor() {
+  const el = textareaEl.value
+  if (!el) return
+  el.focus()
+}
+
+onMounted(() => {
+  // 1. DOM đã gắn -> focus và đặt lại con trỏ về vị trí lần trước
+  const input = textareaEl.value
+  if (input) {
+    input.focus()
+    const safePos = Math.min(props.initialCursorPos, content.value.length)
+    input.setSelectionRange(safePos, safePos)
+  }
+
+  // 2. Đo chiều rộng thực tế của bảng bằng ResizeObserver
+  const container = panelEl.value
+  if (container) {
+    panelWidth.value = Math.round(container.getBoundingClientRect().width)
+
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver((entries) => {
+        const entry = entries[0]
+        if (entry) {
+          panelWidth.value = Math.round(entry.contentRect.width)
+        }
+      })
+      resizeObserver.observe(container)
+    }
+  }
+
+  // 3. Đăng ký phím tắt toàn cục với hàm có tên để gỡ được khi unmount
+  window.addEventListener('keydown', handleKeydown)
+
+  // 4. Bắt đầu đếm thời gian phiên ghi chú
+  sessionTimerId = window.setInterval(() => {
+    elapsedSeconds.value += 1
+  }, 1000)
+})
+
+onBeforeUnmount(() => {
+  // DOM và textareaEl vẫn còn nguyên tại đây -> đọc vị trí con trỏ lần cuối
+  const lastCursorPos = textareaEl.value?.selectionStart ?? content.value.length
+  emit('save-draft', {
+    text: content.value,
+    cursorPos: lastCursorPos,
+  })
+})
+
+onUnmounted(() => {
+  // Dọn sạch 100% tài nguyên ngoài sau khi component đã tháo
+  window.removeEventListener('keydown', handleKeydown)
+
+  if (sessionTimerId !== null) {
+    window.clearInterval(sessionTimerId)
+    sessionTimerId = null
+  }
+
+  if (resizeObserver) {
+    resizeObserver.disconnect()
+    resizeObserver = null
+  }
+})
+
+// Chỉ mở đúng thao tác focus cho component cha, giữ kín nội bộ còn lại
+defineExpose({
+  focusEditor,
+})
+</script>
+
+<template>
+  <section
+    ref="panel-el"
+    class="note-panel"
+    :class="{ 'note-panel--compact': isCompact }"
+  >
+    <header class="note-header">
+      <strong>Ghi chú nhanh</strong>
+      <span>
+        Rộng: {{ panelWidth }}px ({{ isCompact ? 'gọn' : 'rộng' }}) · Mở {{ elapsedSeconds }}s
+      </span>
+      <button type="button" @click="emit('close')">Đóng (Esc)</button>
+    </header>
+
+    <textarea
+      ref="textarea-el"
+      v-model="content"
+      rows="5"
+      placeholder="Nhập ghi chú... Bấm Esc để đóng và tự lưu bản nháp."
+    />
+
+    <!-- Luôn hiển thị văn bản người dùng bằng {{ }} để Vue tự escape an toàn -->
+    <p class="note-preview">
+      Xem trước ({{ content.length }} ký tự): {{ content || 'Chưa có nội dung' }}
+    </p>
+  </section>
+</template>
+```
+
+Hãy để ý ba quyết định thiết kế quan trọng trong `QuickNotePanel.vue`:
+
+- Mọi thao tác đọc kích thước, đặt vị trí con trỏ và đăng ký `ResizeObserver` đều đặt trong **`onMounted`**, sau khi chắc chắn DOM đã tồn tại và luôn đi kèm kiểm tra `if (input)` / `if (container)`.
+- Việc đọc `textareaEl.value?.selectionStart` nằm trong **`onBeforeUnmount`** thay vì `onUnmounted`, bởi tới `onUnmounted` thì thẻ `<textarea>` đã bị tháo khỏi trang và `textareaEl.value` đã quay về `null`.
+- Cả `window.removeEventListener`, `clearInterval` lẫn `resizeObserver.disconnect()` đều được gọi dứt điểm trong **`onUnmounted`**, đồng thời đặt lại biến quản lý về `null`.
+
+### Component cha QuickNoteWorkspace bật tắt panel và gọi phương thức qua defineExpose
+
+```vue
+<!-- QuickNoteWorkspace.vue -->
+<script setup>
+import { nextTick, ref, useTemplateRef } from 'vue'
+import QuickNotePanel from './QuickNotePanel.vue'
+
+const isPanelOpen = ref(false)
+const savedText = ref('Chuẩn bị danh sách đầu việc cho sprint mới')
+const savedCursorPos = ref(0)
+const statusMessage = ref('Bảng ghi chú đang đóng.')
+
+// Template ref trỏ tới instance của component con QuickNotePanel
+const notePanelRef = useTemplateRef('note-panel')
+
+function handleSaveDraft(draft) {
+  savedText.value = draft.text
+  savedCursorPos.value = draft.cursorPos
+  statusMessage.value = `Đã lưu bản nháp (${draft.text.length} ký tự, vị trí con trỏ ${draft.cursorPos}).`
+}
+
+function togglePanel() {
+  isPanelOpen.value = !isPanelOpen.value
+  if (isPanelOpen.value) {
+    statusMessage.value = 'Bảng ghi chú đang mở.'
+  }
+}
+
+async function openAndFocus() {
+  if (!isPanelOpen.value) {
+    isPanelOpen.value = true
+    // Chờ Vue gắn QuickNotePanel vào DOM trước khi gọi phương thức trên ref
+    await nextTick()
+  }
+
+  // Luôn dùng optional chaining phòng trường hợp component chưa gắn hoặc đã bị tháo
+  notePanelRef.value?.focusEditor()
+}
+</script>
+
+<template>
+  <main class="workspace">
+    <div class="toolbar">
+      <button type="button" @click="togglePanel">
+        {{ isPanelOpen ? 'Đóng bảng ghi chú' : 'Mở bảng ghi chú' }}
+      </button>
+      <button type="button" @click="openAndFocus">
+        Đưa con trỏ vào ô ghi chú
+      </button>
+    </div>
+
+    <p>{{ statusMessage }}</p>
+
+    <!-- Dùng v-if để thực sự mount khi mở và unmount khi đóng -->
+    <QuickNotePanel
+      v-if="isPanelOpen"
+      ref="note-panel"
+      :initial-text="savedText"
+      :initial-cursor-pos="savedCursorPos"
+      @save-draft="handleSaveDraft"
+      @close="isPanelOpen = false"
+    />
+  </main>
+</template>
+```
+
+### Kiểm chứng luồng chạy từ lúc mở đến lúc tháo
+
+Khi bạn đưa `QuickNoteWorkspace.vue` vào trang và thao tác thử, trình tự diễn ra đúng theo các mốc vòng đời đã phân tích:
+
+1. **Lúc mới tải trang:** `isPanelOpen` là `false`, nên `QuickNotePanel` chưa được tạo và `notePanelRef.value` đang là `null`.
+2. **Bấm "Mở bảng ghi chú":** `v-if` đổi thành `true`. Vue chạy `<script setup>` của `QuickNotePanel`, gắn DOM, gán `panelEl` và `textareaEl`, rồi chạy `onMounted`. Ô `<textarea>` lập tức nhận focus, số pixel chiều rộng hiện lên và bộ đếm giây bắt đầu nhảy `1s, 2s, 3s...`.
+3. **Kéo co giãn cửa sổ trình duyệt:** `ResizeObserver` cập nhật `panelWidth` theo thời gian thực; khi nhỏ hơn `420px`, nhãn chuyển sang `gọn`.
+4. **Đặt con trỏ ở giữa dòng rồi bấm phím `Escape`:** `handleKeydown` phát sự kiện `close` làm `isPanelOpen` về `false`. Trước khi tháo DOM, `onBeforeUnmount` đọc được đúng `selectionStart` và gửi bản nháp lên cha qua `save-draft`. Sau đó DOM bị gỡ, `notePanelRef.value` ở cha trở về `null`, và `onUnmounted` gỡ phím `Escape`, dừng `setInterval`, ngắt `ResizeObserver`.
+5. **Bấm "Mở bảng ghi chú" lại lần hai:** con trỏ đứng đúng vị trí bạn vừa rời đi, đồng hồ đếm lại từ `0s` sạch sẽ và không hề có timer hay listener cũ chạy chồng lên.
+
+Nếu dự án của bạn đang ở Vue 3.4 trở xuống, bạn chỉ cần đổi 3 dòng `useTemplateRef('...')` sang `ref(null)` trùng tên với thuộc tính `ref="..."` trong template; toàn bộ logic lifecycle và cleanup giữ nguyên 100%.
+
+## Lỗi hay gặp và cách sửa
+
+### Truy cập template ref trực tiếp trong script setup
+
+Đây là lỗi phổ biến nhất khi mới dùng template ref: gọi `.focus()` hoặc đọc `.offsetHeight` ngay tại cấp cao nhất của `<script setup>`.
+
+```vue
+<script setup>
+import { onMounted, useTemplateRef } from 'vue'
+
+const inputEl = useTemplateRef('search-input')
+
+// Sai: lúc <script setup> chạy, DOM chưa được gắn -> inputEl.value là null
+// inputEl.value.focus() // TypeError: Cannot read properties of null
+
+// Đúng: chờ tới onMounted khi DOM đã tồn tại
+onMounted(() => {
+  inputEl.value?.focus()
+})
+</script>
+```
+
+**Cách sửa:** luôn chuyển thao tác đọc/gọi phương thức trên template ref vào `onMounted()`, `watchEffect()` (có kiểm tra `if (el)`), hoặc bên trong hàm xử lý sự kiện (nơi người dùng chỉ bấm được sau khi DOM đã hiện).
+
+### Đăng ký lifecycle hook sau await hoặc trong callback bất đồng bộ
+
+Nếu bạn gọi `onMounted` hay `onUnmounted` bên trong một hàm `async` sau lệnh `await`, hoặc bên trong `setTimeout`, Vue không còn giữ tham chiếu tới component instance hiện tại nên hook bị bỏ qua.
+
+```js
+// Sai: onUnmounted gọi sau await trong một hàm async tách riêng
+async function startStream() {
+  const socket = await connectSocket('/ws/notes')
+  onUnmounted(() => {
+    socket.close() // Không được đăng ký -> rò rỉ kết nối!
+  })
+}
+
+// Đúng: đăng ký onUnmounted đồng bộ ở cấp cao nhất, đồng thời chống race condition nếu unmount trước khi kết nối xong
+let activeSocket = null
+let isUnmounted = false
+
+onUnmounted(() => {
+  isUnmounted = true
+  activeSocket?.close()
+})
+
+async function startStreamSafe() {
+  const socket = await connectSocket('/ws/notes')
+  if (isUnmounted) {
+    // Component đã bị tháo trong lúc đang chờ kết nối -> đóng ngay
+    socket.close()
+    return
+  }
+  activeSocket = socket
+}
+```
+
+**Cách sửa:** luôn đăng ký mọi lifecycle hook đồng bộ ở cấp cao nhất của `<script setup>`, và dùng thêm cờ `isUnmounted` (hoặc `AbortController`) nếu tác vụ bất đồng bộ có thể hoàn tất *sau* khi component đã bị tháo.
+
+### Quên gỡ listener timer hoặc observer khi unmount
+
+Component khi nằm cố định trên trang chính có vẻ chạy ổn, nhưng hễ đặt vào modal `v-if` hoặc một trang con của Vue Router, mỗi lần mở rồi đóng lại cộng thêm một `setInterval` hoặc `window.addEventListener` chạy song song.
+
+```js
+// Sai: mỗi lần mở bảng tạo thêm một listener mới, đóng bảng vẫn chạy ngầm
+onMounted(() => {
+  window.addEventListener('resize', () => {
+    width.value = window.innerWidth
+  })
+})
+
+// Đúng: tách hàm có tên và gỡ khớp trong onUnmounted
+function syncWidth() {
+  width.value = window.innerWidth
+}
+
+onMounted(() => {
+  window.addEventListener('resize', syncWidth)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('resize', syncWidth)
+})
+```
+
+**Cách sửa:** đặt thành quy tắc cứng mỗi khi review code — thấy `addEventListener`, `setInterval`, `setTimeout`, `new ResizeObserver`, `new IntersectionObserver` hay `new WebSocket` trong `onMounted` thì phải thấy ngay lời gọi dọn tương ứng trong `onUnmounted`.
+
+### Sửa state reactive bên trong onUpdated gây vòng lặp vô hạn
+
+Vì `onUpdated` chạy sau mỗi lần state đổi làm cập nhật DOM, việc gán lại một biến reactive bên trong `onUpdated` (mà không có điều kiện dừng chặt chẽ) sẽ kéo theo một đợt cập nhật mới, rồi lại kích hoạt `onUpdated` mãi không dừng.
+
+```js
+const renderCount = ref(0)
+
+// Sai: cập nhật DOM -> chạy onUpdated -> tăng renderCount -> lại cập nhật DOM -> treo trình duyệt
+onUpdated(() => {
+  renderCount.value += 1
+})
+```
+
+**Cách sửa:** không cập nhật state phản chiếu ngược vào giao diện trong `onUpdated`. Nếu cần tính giá trị phụ thuộc từ state hiện có, dùng `computed()`. Nếu cần đồng bộ một side effect DOM sau khi *một* state cụ thể đổi, dùng `watch(..., { flush: 'post' })` hoặc `await nextTick()`.
+
+### Tin rằng mảng template ref của v-for luôn đúng thứ tự dữ liệu
+
+Sau khi bạn thêm, xóa hoặc đảo vị trí các phần tử trong mảng nguồn, mảng ref mà Vue thu thập từ `v-for` có thể không còn khớp chỉ số `index` với mảng dữ liệu.
+
+**Cách sửa:** không truy cập `itemRefs.value[index]` khi danh sách có thể thay đổi thứ tự. Hãy dùng function ref `:ref="(el) => registerEl(item.id, el)"` lưu vào một `Map` theo `item.id` và xóa khóa khi `el` là `null`.
+
+### Gọi hàm trên component con quên defineExpose hoặc quên kiểm tra null
+
+Khi chuyển sang `<script setup>`, nhiều bạn viết hàm `reset()` ở component con rồi gọi `childRef.value.reset()` từ cha và gặp lỗi `childRef.value.reset is not a function` — hoặc gặp lỗi `Cannot read properties of null` khi component con đang bị ẩn bởi `v-if="false"`.
+
+**Cách sửa:** khai báo rõ `defineExpose({ reset })` trong component con, và ở component cha luôn kiểm tra an toàn `childRef.value?.reset()` (kèm `await nextTick()` nếu bạn vừa bật `v-if` sang `true` ngay trước dòng gọi).
+
+## Bài tập ngắn
+
+Đoạn component **hộp đếm thời gian đọc bài** dưới đây được bật/tắt từ component cha bằng `v-if`. Nó đang chứa **4 lỗi** liên quan tới lifecycle hooks, template refs và dọn tài nguyên. Bạn hãy tìm đủ 4 lỗi rồi viết lại phiên bản sửa hoàn chỉnh, đồng thời bổ sung `defineExpose({ focusNote })` để component cha có thể focus vào ô ghi chú bất kỳ lúc nào:
+
+```vue
+<!-- ReadingTimerBox.vue (đang có 4 lỗi) -->
+<script setup>
+import { onMounted, onUpdated, ref, useTemplateRef } from 'vue'
+
+const seconds = ref(0)
+const note = ref('')
+const updateTicks = ref(0)
+const noteInput = useTemplateRef('note-input')
+
+// Lỗi nằm quanh đây...
+noteInput.value.focus()
+
+onMounted(() => {
+  setInterval(() => {
+    seconds.value += 1
+  }, 1000)
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'r') seconds.value = 0
+  })
+})
+
+onUpdated(() => {
+  updateTicks.value += 1
+})
+
+function focusNote() {
+  noteInput.value.focus()
+}
+</script>
+
+<template>
+  <section>
+    <p>Đã đọc: {{ seconds }} giây (lần cập nhật: {{ updateTicks }})</p>
+    <input ref="note-input" v-model="note" type="text" placeholder="Ghi nhanh ý chính..." />
+  </section>
+</template>
+```
+
+<Accordions type="single">
+  <Accordion title="Xem phân tích 4 lỗi và gợi ý lời giải">
+**4 lỗi trong đoạn code gốc:**
+
+1. **Gọi `noteInput.value.focus()` trực tiếp trong `<script setup>`:** lúc này DOM chưa gắn nên `noteInput.value` là `null` và ném lỗi `TypeError`. Phải chuyển vào `onMounted()` kèm `?.`.
+2. **Rò rỉ `setInterval` và `window.addEventListener` khi unmount:** thiếu `onUnmounted()` để gọi `clearInterval()` và `window.removeEventListener()`. Ngoài ra listener đang dùng arrow function ẩn danh nên không thể gỡ nếu không tách thành hàm có tên.
+3. **Sửa state `updateTicks.value += 1` bên trong `onUpdated()`:** mỗi lần DOM cập nhật lại tăng `updateTicks`, kéo theo vòng lặp render vô hạn. Phải bỏ `onUpdated` này.
+4. **Thiếu `defineExpose({ focusNote })` và null guard trong `focusNote()`:** component `<script setup>` đóng kín mặc định nên cha gọi `focusNote` sẽ không thấy; đồng thời bên trong `focusNote()` nên dùng `noteInput.value?.focus()`.
+
+**Phiên bản sửa hoàn chỉnh (Vue 3.5+):**
+
+```vue
+<!-- ReadingTimerBox.vue -->
+<script setup>
+import { onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
+
+const seconds = ref(0)
+const note = ref('')
+const noteInput = useTemplateRef('note-input')
+
+let timerId = null
+
+function handleKeydown(event) {
+  // Không reset khi người dùng đang gõ chữ 'r' trong ô nhập liệu
+  if (event.target === noteInput.value) return
+  if (event.key === 'r') {
+    seconds.value = 0
+  }
+}
+
+function focusNote() {
+  noteInput.value?.focus()
+}
+
+onMounted(() => {
+  noteInput.value?.focus()
+
+  timerId = window.setInterval(() => {
+    seconds.value += 1
+  }, 1000)
+
+  window.addEventListener('keydown', handleKeydown)
+})
+
+onUnmounted(() => {
+  if (timerId !== null) {
+    window.clearInterval(timerId)
+    timerId = null
+  }
+  window.removeEventListener('keydown', handleKeydown)
+})
+
+defineExpose({
+  focusNote,
+})
+</script>
+
+<template>
+  <section>
+    <p>Đã đọc: {{ seconds }} giây</p>
+    <input ref="note-input" v-model="note" type="text" placeholder="Ghi nhanh ý chính..." />
+  </section>
+</template>
+```
+  </Accordion>
+</Accordions>
+
+## Nguồn chính thức
+
+Toàn bộ sơ đồ vòng đời, quy tắc đăng ký đồng bộ, `useTemplateRef()`, function refs, `defineExpose()` và quy ước an toàn DOM trong bài được đối chiếu từ tài liệu chính thức của Vue 3:
+
+- [Lifecycle Hooks — Vue.js Guide](https://vuejs.org/guide/essentials/lifecycle.html): hướng dẫn chính thức về các mốc vòng đời component và sơ đồ lifecycle đầy đủ.
+- [Composition API: Lifecycle Hooks — Vue.js API](https://vuejs.org/api/composition-api-lifecycle.html): đặc tả kỹ thuật cho `onMounted`, `onUpdated`, `onBeforeUnmount`, `onUnmounted`, `onErrorCaptured` và hành vi với SSR.
+- [Template Refs — Vue.js Guide](https://vuejs.org/guide/essentials/template-refs.html): cách dùng `useTemplateRef()` (Vue 3.5+), cách truyền thống bằng `ref()`, refs trong `v-for`, function refs và ref trên component con.
+- [Composition API: Helpers — `useTemplateRef()`](https://vuejs.org/api/composition-api-helpers.html#usetemplateref): đặc tả API và ghi chú phiên bản Vue 3.5+ của `useTemplateRef`.
+- [`<script setup>` — `defineExpose()`](https://vuejs.org/api/sfc-script-setup.html#defineexpose): giải thích tính đóng kín mặc định của `<script setup>` và cách mở API an toàn cho component cha.
+
+## Bước tiếp theo
+
+Khi đã quen cách gắn DOM trong `onMounted` và dọn tài nguyên trong `onUnmounted`, bạn sẽ sớm thấy các đoạn `ResizeObserver` hay `window.addEventListener` lặp lại ở nhiều component khác nhau. Bài tiếp theo giúp bạn tách gọn chúng thành hàm tái sử dụng sạch sẽ:
+
+<Cards>
+  <Card
+    title="Composables"
+    href="/docs/reactivity-va-composition-api/composables"
+    description="Đóng gói state reactive, lifecycle hooks và cleanup thành hàm tái sử dụng gọn gàng giữa nhiều component."
+  />
+  <Card
+    title="watch và watchEffect"
+    href="/docs/reactivity-va-composition-api/watch-va-watcheffect"
+    description="Ôn lại cách dùng flush: 'post' và dọn side effect bất đồng bộ khi phản ứng theo thay đổi của state."
+  />
+  <Card
+    title="Component động và bất đồng bộ"
+    href="/docs/thiet-ke-component/component-dong-va-bat-dong-bo"
+    description="Tìm hiểu KeepAlive cùng hai hook onActivated và onDeactivated khi giữ trạng thái giữa các lần chuyển đổi."
+  />
+  <Card
+    title="Vue và TypeScript"
+    href="/docs/typescript-va-kiem-thu/vue-va-typescript"
+    description="Định kiểu chặt chẽ cho template refs, component refs và defineExpose trong dự án Vue 3 + TypeScript."
+  />
+</Cards>

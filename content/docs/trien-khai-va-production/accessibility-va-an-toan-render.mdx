@@ -3,8 +3,1208 @@ title: "Accessibility và an toàn khi render"
 description: "Giữ tương tác bằng bàn phím, quản lý focus và tránh render HTML không tin cậy."
 ---
 
-Giữ tương tác bằng bàn phím, quản lý focus và tránh render HTML không tin cậy.
+import { Accordion, Accordions } from 'fumadocs-ui/components/accordion';
+import { File, Files, Folder } from 'fumadocs-ui/components/files';
+import { Step, Steps } from 'fumadocs-ui/components/steps';
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
 
-<Callout type="info">
-  Đây là bài khung. Nội dung, ví dụ và bài thực hành sẽ được bổ sung ở lượt biên soạn chi tiết.
+Ứng dụng Vue 3 của bạn trông gọn gàng khi tự bấm thử bằng chuột: nút lọc đổi trạng thái êm, hộp thoại xác nhận bật lên đẹp, còn danh sách góp ý hiển thị đủ tên và nội dung. Nhưng vừa đưa ra môi trường thật, hai rắc rối rất hay lộ ra cùng lúc. Một người dùng chỉ điều khiển bằng bàn phím bấm `Tab` liên tục mà không vào được nút lọc làm từ thẻ `<div>`, rồi khi mở hộp thoại xác nhận xong lại bị trôi focus ra tận lớp nền phía sau. Cùng lúc đó, một dòng góp ý có ký tự góc nhọn hoặc đường dẫn ngoài từ người dùng bị đổ thẳng vào `v-html` hay `:href` chưa kiểm tra, biến lớp hiển thị thành lỗ hổng bảo mật.
+
+Cả hai vấn đề đều nằm ở cùng một tầng: cách template Vue chuyển dữ liệu thành DOM thật trên trình duyệt. **Accessibility** (khả năng tiếp cận, thường viết tắt là **a11y**) đảm bảo mọi người dùng — kể cả người chỉ dùng bàn phím hoặc **screen reader** (trình đọc màn hình) — đều đọc hiểu và điều khiển được giao diện. **An toàn khi render** đảm bảo dữ liệu từ bên ngoài luôn được giữ ở đúng vai trò là dữ liệu, không bao giờ tự biến thành thẻ HTML hay hành vi ngoài ý muốn. Bài này dẫn bạn đi xuyên suốt một ứng dụng nhỏ viết bằng Vue 3 (`<script setup>`) là **FeedbackHub** để dựng nền tảng semantic HTML, quản lý focus bàn phím cho hộp thoại và đặt ranh giới phòng thủ chặt chẽ khi render dữ liệu không tin cậy.
+
+<Callout type="info" title="Phạm vi bài viết và kiến thức nền">
+  Bài này giả định bạn đã quen `<script setup>`, cú pháp `{{ }}`, `:bind` ([Cú pháp template](../template-va-bieu-mau/cu-phap-template.mdx)), sự kiện và `v-model` ([Sự kiện và v-model](../template-va-bieu-mau/su-kien-va-v-model.mdx)), cùng lifecycle hooks và template refs ([Lifecycle và template refs](../reactivity-va-composition-api/lifecycle-va-template-refs.mdx)). Các ví dụ dùng `useId()` và `useTemplateRef()` có sẵn từ **Vue 3.5+** (có ghi rõ cách tương thích với Vue 3.4 trở xuống). Phần kiểm thử tự động bằng locator theo role nằm ở [Kiểm thử end-to-end với Playwright](../typescript-va-kiem-thu/kiem-thu-e2e-voi-playwright.mdx), còn bảo vệ `<component :is>` bằng ánh xạ tĩnh đã trình bày ở [Component động và bất đồng bộ](../thiet-ke-component/component-dong-va-bat-dong-bo.mdx).
+
+  **Lưu ý môi trường thực hành:** Khi chạy thử ví dụ **FeedbackHub**, hãy tạo một dự án Vue 3 riêng bằng `npm create vue@latest` ở thư mục ngoài repository tài liệu `vue-learn` này.
 </Callout>
+
+## Mục lục
+
+- [Vì sao accessibility và an toàn render đi chung ở production](#vì-sao-accessibility-và-an-toàn-render-đi-chung-ở-production)
+  - [Hai rủi ro dễ lọt qua bài kiểm tra bằng chuột](#hai-rủi-ro-dễ-lọt-qua-bài-kiểm-tra-bằng-chuột)
+  - [Ví dụ xuyên suốt trung tâm phản hồi FeedbackHub](#ví-dụ-xuyên-suốt-trung-tâm-phản-hồi-feedbackhub)
+- [HTML ngữ nghĩa và liên kết nhãn trong template Vue 3](#html-ngữ-nghĩa-và-liên-kết-nhãn-trong-template-vue-3)
+  - [Landmarks, skip link và phân cấp tiêu đề](#landmarks-skip-link-và-phân-cấp-tiêu-đề)
+  - [Chọn đúng button và thẻ a thay vì gắn click lên div](#chọn-đúng-button-và-thẻ-a-thay-vì-gắn-click-lên-div)
+  - [Gắn nhãn biểu mẫu bằng useId và thông báo trạng thái bằng aria-live](#gắn-nhãn-biểu-mẫu-bằng-useid-và-thông-báo-trạng-thái-bằng-aria-live)
+- [Tương tác bàn phím và quản lý focus](#tương-tác-bàn-phím-và-quản-lý-focus)
+  - [Thứ tự Tab tự nhiên, tabindex và vòng focus rõ ràng](#thứ-tự-tab-tự-nhiên-tabindex-và-vòng-focus-rõ-ràng)
+  - [Luồng quản lý focus cho hộp thoại bằng Teleport và composable](#luồng-quản-lý-focus-cho-hộp-thoại-bằng-teleport-và-composable)
+  - [Cài đặt useDialogFocus và ConfirmDialog](#cài-đặt-usedialogfocus-và-confirmdialog)
+  - [Khi nào nên chọn thẻ dialog native với showModal](#khi-nào-nên-chọn-thẻ-dialog-native-với-showmodal)
+- [Phòng thủ khi render dữ liệu không tin cậy](#phòng-thủ-khi-render-dữ-liệu-không-tin-cậy)
+  - [Quy tắc mặc định dùng nội suy văn bản thay vì v-html](#quy-tắc-mặc-định-dùng-nội-suy-văn-bản-thay-vì-v-html)
+  - [Tách dữ liệu có cấu trúc thay vì nhúng HTML thô](#tách-dữ-liệu-có-cấu-trúc-thay-vì-nhúng-html-thô)
+  - [Khi nghiệp vụ bắt buộc dùng v-html hãy làm sạch bằng allowlist](#khi-nghiệp-vụ-bắt-buộc-dùng-v-html-hãy-làm-sạch-bằng-allowlist)
+  - [Kiểm tra giao thức URL động và giới hạn thuộc tính bind](#kiểm-tra-giao-thức-url-động-và-giới-hạn-thuộc-tính-bind)
+  - [Lớp phòng thủ bổ sung bằng Content Security Policy](#lớp-phòng-thủ-bổ-sung-bằng-content-security-policy)
+- [Ghép hoàn chỉnh ví dụ FeedbackHub và tự kiểm tra](#ghép-hoàn-chỉnh-ví-dụ-feedbackhub-và-tự-kiểm-tra)
+  - [Ghép các thành phần vào App.vue](#ghép-các-thành-phần-vào-appvue)
+  - [Quy trình kiểm tra nhanh bằng bàn phím và chuỗi dữ liệu đặc biệt](#quy-trình-kiểm-tra-nhanh-bằng-bàn-phím-và-chuỗi-dữ-liệu-đặc-biệt)
+- [Lỗi hay gặp và cách tránh](#lỗi-hay-gặp-và-cách-tránh)
+  - [Gắn click lên div hoặc span rồi bỏ quên thao tác bàn phím](#gắn-click-lên-div-hoặc-span-rồi-bỏ-quên-thao-tác-bàn-phím)
+  - [Xóa outline bằng CSS khiến người dùng bàn phím mất dấu focus](#xóa-outline-bằng-css-khiến-người-dùng-bàn-phím-mất-dấu-focus)
+  - [Mở modal nhưng không chuyển focus vào trong hoặc không trả focus khi đóng](#mở-modal-nhưng-không-chuyển-focus-vào-trong-hoặc-không-trả-focus-khi-đóng)
+  - [Đưa dữ liệu người dùng hoặc API vào v-html vì muốn định dạng nhanh](#đưa-dữ-liệu-người-dùng-hoặc-api-vào-v-html-vì-muốn-định-dạng-nhanh)
+  - [Tự viết regex lọc thẻ HTML hoặc tin vào thuộc tính href chưa kiểm tra giao thức](#tự-viết-regex-lọc-thẻ-html-hoặc-tin-vào-thuộc-tính-href-chưa-kiểm-tra-giao-thức)
+  - [Đặt id tĩnh trong component tái sử dụng làm lệch nhãn label và aria-labelledby](#đặt-id-tĩnh-trong-component-tái-sử-dụng-làm-lệch-nhãn-label-và-aria-labelledby)
+- [Bài tập ngắn](#bài-tập-ngắn)
+- [Nguồn chính thức](#nguồn-chính-thức)
+- [Bước tiếp theo](#bước-tiếp-theo)
+
+## Vì sao accessibility và an toàn render đi chung ở production
+
+### Hai rủi ro dễ lọt qua bài kiểm tra bằng chuột
+
+Khi phát triển trên máy cá nhân, bạn thường mở trình duyệt, bấm chuột qua vài luồng chính và nhập vài chuỗi chữ đẹp như `"Nguyễn Văn A"`. Cách kiểm tra đó rất dễ bỏ sót hai nhóm lỗi nghiêm trọng khi ứng dụng đón người dùng thật:
+
+- **Lệch cây ngữ nghĩa và mất dấu bàn phím:** Trình duyệt không chỉ vẽ pixel; nó còn dựng một **accessibility tree** (cây ngữ nghĩa tiếp cận) để trình đọc màn hình và thiết bị hỗ trợ hiểu đâu là nút bấm, đâu là hộp thoại, ô nhập nào đang bị lỗi. Nếu bạn dựng giao diện toàn bằng `<div>` và `<span>`, cây ngữ nghĩa đó gần như trắng trơn. Tệ hơn, với các thành phần động như modal mở bằng `v-if` và `<Teleport>`, trình duyệt không tự đoán được phải đưa con trỏ bàn phím đi đâu khi mở hay khi đóng.
+- **Trộn lẫn dữ liệu với mã đánh dấu HTML:** Vue 3 bảo vệ bạn khá tốt ở chế độ mặc định nhờ cú pháp `{{ ... }}`. Nhưng chỉ cần một chỗ vì tiện tay mà đổi sang `v-html`, gắn chuỗi URL thô vào `:href` hoặc nối dữ liệu người dùng vào template biên dịch lúc chạy, ranh giới an toàn lập tức bị phá vỡ và mở đường cho lỗ hổng **XSS** (Cross-Site Scripting — chèn mã độc chạy ngay trong ngữ cảnh phiên đăng nhập của người dùng khác).
+
+Một điểm thú vị là hai nhóm kỷ luật này lại hỗ trợ nhau rất tốt. Template viết bằng HTML ngữ nghĩa rõ ràng (tách bạch từng trường dữ liệu vào thẻ `<p>`, `<button>`, `<a :href>`) vừa cho cây tiếp cận mạch lạc, vừa giảm tối đa cám dỗ nhét nguyên cục HTML thô vào `v-html`.
+
+### Ví dụ xuyên suốt trung tâm phản hồi FeedbackHub
+
+Để bạn có thể chạy thử và kiểm chứng mọi nguyên tắc trong bài trên cùng một bộ mã, toàn bộ các phần tiếp theo xoay quanh **FeedbackHub** — một ứng dụng Vue 3 nhỏ quản lý góp ý của người dùng với năm thành phần gọn gàng:
+
+- `FeedbackForm.vue`: biểu mẫu thêm góp ý mới có tên người gửi, nội dung góp ý và liên kết tham khảo tùy chọn. Component dùng `useId()` để gắn nhãn `<label>`, báo lỗi qua `aria-describedby` và `aria-invalid`.
+- `FeedbackCard.vue`: thẻ hiển thị từng góp ý hoàn toàn bằng nội suy văn bản `{{ ... }}` và dữ liệu có cấu trúc, kèm kiểm tra giao thức URL trước khi render thẻ `<a>`.
+- `useDialogFocus.js`: composable quản lý vòng đời focus cho hộp thoại — ghi nhớ nút mở, đưa focus vào hộp thoại, giữ `Tab` / `Shift + Tab` xoay vòng bên trong, đóng bằng `Escape` và trả focus an toàn khi đóng.
+- `ConfirmDialog.vue`: hộp thoại xác nhận xóa góp ý dùng `<Teleport to="body">`, `role="dialog"`, `aria-modal="true"` và nối với `useDialogFocus`.
+- `safeRender.js`: bộ hàm phòng thủ chuẩn hóa văn bản thành các khối hiển thị có cấu trúc và lọc URL theo **allowlist** (danh sách cho phép).
+
+<Files>
+  <Folder name="feedback-hub" defaultOpen>
+    <Folder name="src" defaultOpen>
+      <Folder name="components" defaultOpen>
+        <File name="FeedbackForm.vue" />
+        <File name="FeedbackCard.vue" />
+        <File name="ConfirmDialog.vue" />
+      </Folder>
+      <Folder name="composables" defaultOpen>
+        <File name="useDialogFocus.js" />
+      </Folder>
+      <Folder name="utils" defaultOpen>
+        <File name="safeRender.js" />
+      </Folder>
+      <File name="App.vue" />
+      <File name="main.js" />
+    </Folder>
+    <File name="index.html" />
+    <File name="package.json" />
+  </Folder>
+</Files>
+
+Bạn có thể tạo mới dự án Vue 3 bằng `npm create vue@latest` (chọn bản tối giản, không cần thêm Router hay Pinia) rồi lần lượt thêm các tệp bên dưới để tự tay bấm `Tab`, `Shift + Tab`, `Escape` và kiểm tra cách dữ liệu đặc biệt được render.
+
+## HTML ngữ nghĩa và liên kết nhãn trong template Vue 3
+
+Trước khi đụng tới các thuộc tính **ARIA** (Accessible Rich Internet Applications — bộ thuộc tính mở rộng ngữ nghĩa cho công nghệ hỗ trợ), quy tắc vàng của WAI-ARIA rất ngắn gọn: **nếu HTML chuẩn đã có sẵn thẻ mang đúng ngữ nghĩa, hãy dùng thẻ HTML đó trước**. Trình duyệt đã xây sẵn hành vi bàn phím, vai trò tiếp cận và trạng thái cho các thẻ chuẩn; bạn không phải tự viết lại bằng JavaScript.
+
+### Landmarks, skip link và phân cấp tiêu đề
+
+Một trang web chỉ toàn `<div>` giống như một cuốn sách in liền mạch không có mục lục, không có chương mục hay tiêu đề lớn. Người dùng trình đọc màn hình thường không đọc từng chữ từ đầu trang mà nhảy thẳng qua các **landmark** (vùng mốc chính như `<header>`, `<nav>`, `<main>`, `<footer>`) và danh sách tiêu đề (`<h1>` tới `<h6>`).
+
+Trong ứng dụng Vue SPA, bạn nên giữ ba kỷ luật đơn giản sau ngay ở khung layout chính (`App.vue`):
+
+1. **Một thẻ `<main>` duy nhất** chứa nội dung chính của màn hình, kèm một **skip link** (liên kết bỏ qua) đặt ngay đầu trang để người dùng bàn phím nhảy qua thanh điều hướng chỉ với một lần nhấn `Enter`. Đặt `tabindex="-1"` lên `<main id="main-content">` để phần tử này nhận được focus khi skip link kích hoạt (mà vẫn không xen vào thứ tự `Tab` bình thường).
+2. **Mỗi trang có một `<h1>` rõ ràng** và không nhảy cóc cấp tiêu đề (ví dụ từ `<h1>` nhảy thẳng xuống `<h4>` chỉ vì muốn chữ nhỏ hơn — cỡ chữ là việc của CSS, không phải cấp thẻ heading).
+3. **Đặt `<html lang="vi">` trong `index.html`** để trình đọc màn hình chọn đúng bộ phát âm tiếng Việt thay vì đọc tiếng Việt bằng giọng tiếng Anh.
+
+### Chọn đúng button và thẻ a thay vì gắn click lên div
+
+Trong template Vue, rất dễ tiện tay viết `<div class="chip" @click="setFilter('open')">Đang mở</div>`. Với chuột, thẻ `<div>` đó chạy bình thường. Nhưng với bàn phím và trình đọc màn hình, nó bị thiếu liền ba thứ: không dừng lại được bằng phím `Tab`, không kích hoạt được bằng `Enter` hay `Space`, và không được đọc lên như một nút điều khiển.
+
+Quy tắc chọn thẻ rất dứt khoát:
+
+| Mục đích tương tác | Thẻ HTML chuẩn nên dùng | Hành vi bàn phím có sẵn | Khi nào cần thuộc tính ARIA bổ sung |
+| --- | --- | --- | --- |
+| Kích hoạt hành động tại chỗ (mở modal, lọc, xóa, gửi) | `<button type="button">` (hoặc `type="submit"` trong form) | Nhận focus qua `Tab`, kích hoạt bằng `Enter` và `Space` | Dùng `:aria-pressed` cho nút bật/tắt, `:aria-expanded` cho nút mở bảng gập |
+| Chuyển tới URL khác hoặc nhảy tới mục trên trang | `<a :href="...">` (hoặc `<RouterLink>`) | Nhận focus qua `Tab`, kích hoạt bằng `Enter`, mở tab mới bằng tổ hợp phím trình duyệt | Dùng `aria-current="page"` khi đang ở đúng trang hiện tại |
+| Chọn một trong nhiều giá trị thuộc nhóm | `<input type="radio">` trong `<fieldset>` + `<legend>`, hoặc `<select>` | Hỗ trợ mũi tên di chuyển và nhãn nhóm sẵn từ trình duyệt | Chỉ thêm `aria-describedby` khi có dòng gợi ý hoặc báo lỗi |
+
+Một chi tiết nhỏ nhưng hay gây lỗi: bên trong `<form>`, thẻ `<button>` không ghi `type` sẽ mặc định là `type="submit"`. Vì vậy mọi nút phụ như "Hủy", "Đóng", "Xóa bộ lọc" phải ghi rõ `type="button"` để tránh vô tình nộp form khi người dùng bấm phím `Enter`.
+
+### Gắn nhãn biểu mẫu bằng useId và thông báo trạng thái bằng aria-live
+
+Mọi ô nhập liệu cần một **accessible name** (tên tiếp cận) rõ ràng qua `<label :for="inputId">`. Đừng dùng `placeholder` để thay cho `<label>`: ngay khi người dùng gõ ký tự đầu tiên, `placeholder` biến mất, làm cả người dùng thông thường lẫn người có suy giảm trí nhớ quên mất ô đó yêu cầu nhập gì.
+
+Từ **Vue 3.5**, bạn có hàm `useId()` sinh ra một chuỗi ID duy nhất cho từng lần render component và giữ nhất quán giữa server (SSR) với client (tránh lỗi hydration). Nhờ `useId()`, dù bạn đặt hai `FeedbackForm` trên cùng một trang, cặp `for` – `id` và `aria-describedby` cũng không bao giờ đụng nhau. Nếu dự án vẫn đang dùng Vue 3.4 trở xuống, bạn có thể tạo một biến đếm tăng dần ở cấp module hoặc truyền một prop `idPrefix` từ component cha.
+
+Ngoài nhãn tĩnh, SPA còn có một thách thức khác: khi bạn thêm mới một góp ý hoặc đổi bộ lọc, trang không tải lại, nên người dùng trình đọc màn hình sẽ không biết danh sách phía dưới vừa thay đổi trừ khi có một **live region** (vùng thông báo động dùng `aria-live`).
+
+- Dùng **`aria-live="polite"`** (hoặc `role="status"`) cho thông báo không khẩn cấp như *"Đã thêm góp ý mới"* hay *"Đang hiển thị 3 góp ý"*: trình đọc màn hình sẽ chờ đọc xong câu hiện tại rồi mới đọc thông báo.
+- Dùng **`role="alert"`** (tương đương `aria-live="assertive"`) cho lỗi cản trở thao tác ngay lập tức như lỗi xác thực biểu mẫu khi bấm gửi.
+- Quan trọng: **thẻ container mang `aria-live` nên có mặt sẵn trong DOM trước khi nội dung bên trong thay đổi**, thay vì vừa mới xuất hiện đồng thời với `v-if`. Khi container đã tồn tại sẵn và bạn đổi chuỗi văn bản bên trong nó, trình đọc màn hình nhận diện thay đổi ổn định hơn nhiều trên các trình duyệt khác nhau.
+
+Dưới đây là tệp `src/components/FeedbackForm.vue` của **FeedbackHub**, ghép trọn `useId()`, `aria-invalid`, `aria-describedby`, `role="alert"` và đưa focus về ô đầu tiên bị lỗi khi người dùng gửi biểu mẫu chưa hợp lệ:
+
+```vue
+<!-- src/components/FeedbackForm.vue -->
+<script setup>
+import { nextTick, reactive, useId, useTemplateRef } from 'vue'
+import { toSafeExternalUrl } from '../utils/safeRender'
+
+const emit = defineEmits(['submit-feedback'])
+
+const formId = useId()
+const authorId = `${formId}-author`
+const authorErrorId = `${formId}-author-error`
+const messageId = `${formId}-message`
+const messageHintId = `${formId}-message-hint`
+const messageErrorId = `${formId}-message-error`
+const urlId = `${formId}-url`
+const urlErrorId = `${formId}-url-error`
+
+const authorInput = useTemplateRef('author-input')
+const messageInput = useTemplateRef('message-input')
+const urlInput = useTemplateRef('url-input')
+
+const form = reactive({
+  author: '',
+  message: '',
+  referenceUrl: '',
+})
+
+const errors = reactive({
+  author: '',
+  message: '',
+  referenceUrl: '',
+})
+
+async function handleSubmit() {
+  errors.author = ''
+  errors.message = ''
+  errors.referenceUrl = ''
+
+  const trimmedAuthor = form.author.trim()
+  const trimmedMessage = form.message.trim()
+  const trimmedUrl = form.referenceUrl.trim()
+
+  if (!trimmedAuthor) {
+    errors.author = 'Vui lòng nhập tên người gửi.'
+  }
+
+  if (trimmedMessage.length < 10) {
+    errors.message = 'Nội dung góp ý cần ít nhất 10 ký tự để đội kỹ thuật dễ tái hiện.'
+  }
+
+  let safeUrl = null
+  if (trimmedUrl) {
+    safeUrl = toSafeExternalUrl(trimmedUrl)
+    if (!safeUrl) {
+      errors.referenceUrl = 'Liên kết chỉ chấp nhận địa chỉ https://, http://, mailto: hoặc đường dẫn nội bộ.'
+    }
+  }
+
+  if (errors.author || errors.message || errors.referenceUrl) {
+    await nextTick()
+    if (errors.author) {
+      authorInput.value?.focus()
+    } else if (errors.message) {
+      messageInput.value?.focus()
+    } else if (errors.referenceUrl) {
+      urlInput.value?.focus()
+    }
+    return
+  }
+
+  emit('submit-feedback', {
+    author: trimmedAuthor,
+    message: trimmedMessage,
+    referenceUrl: safeUrl,
+  })
+
+  form.author = ''
+  form.message = ''
+  form.referenceUrl = ''
+}
+</script>
+
+<template>
+  <form class="feedback-form" novalidate @submit.prevent="handleSubmit">
+    <div class="field">
+      <label :for="authorId">Tên người gửi <span aria-hidden="true">*</span></label>
+      <input
+        :id="authorId"
+        ref="author-input"
+        v-model="form.author"
+        type="text"
+        required
+        autocomplete="name"
+        :aria-invalid="errors.author ? 'true' : undefined"
+        :aria-describedby="errors.author ? authorErrorId : undefined"
+      />
+      <p v-if="errors.author" :id="authorErrorId" class="error-text" role="alert">
+        {{ errors.author }}
+      </p>
+    </div>
+
+    <div class="field">
+      <label :for="messageId">Nội dung góp ý <span aria-hidden="true">*</span></label>
+      <textarea
+        :id="messageId"
+        ref="message-input"
+        v-model="form.message"
+        rows="4"
+        required
+        :aria-invalid="errors.message ? 'true' : undefined"
+        :aria-describedby="errors.message ? `${messageHintId} ${messageErrorId}` : messageHintId"
+      />
+      <p :id="messageHintId" class="hint-text">
+        Gõ văn bản thuần; xuống dòng trắng để tách đoạn. Mọi ký tự đặc biệt đều được hiển thị nguyên văn.
+      </p>
+      <p v-if="errors.message" :id="messageErrorId" class="error-text" role="alert">
+        {{ errors.message }}
+      </p>
+    </div>
+
+    <div class="field">
+      <label :for="urlId">Liên kết tài liệu tham khảo (tùy chọn)</label>
+      <input
+        :id="urlId"
+        ref="url-input"
+        v-model="form.referenceUrl"
+        type="url"
+        placeholder="https://example.com/tai-lieu"
+        :aria-invalid="errors.referenceUrl ? 'true' : undefined"
+        :aria-describedby="errors.referenceUrl ? urlErrorId : undefined"
+      />
+      <p v-if="errors.referenceUrl" :id="urlErrorId" class="error-text" role="alert">
+        {{ errors.referenceUrl }}
+      </p>
+    </div>
+
+    <button type="submit" class="primary-btn">Gửi góp ý</button>
+  </form>
+</template>
+```
+
+Để ý ba chi tiết thiết kế nhỏ nhưng rất đáng giá trong component trên:
+
+- Dấu `*` cạnh nhãn được gắn `aria-hidden="true"` để trình đọc màn hình không đọc chữ *"sao"*, trong khi thuộc tính `required` đã thông báo rõ ô bắt buộc.
+- Thuộc tính `:aria-describedby` của `<textarea>` giữ nguyên `messageHintId` và nối thêm `messageErrorId` khi có lỗi, còn với các ô không lỗi thì truyền `undefined` để Vue gỡ hẳn thuộc tính đó khỏi DOM.
+- Khi kiểm tra không đạt, sau `await nextTick()`, focus nhảy thẳng vào ô nhập đầu tiên bị lỗi để người dùng bàn phím sửa ngay mà không phải dò ngược lại toàn bộ biểu mẫu.
+
+## Tương tác bàn phím và quản lý focus
+
+Đặt đúng thẻ `<button>` và `<label>` giải quyết được 80% nhu cầu bàn phím ở các thành phần tĩnh. 20% còn lại — và cũng là nơi hay hỏng nhất trong ứng dụng Vue thực tế — nằm ở các vùng giao diện xuất hiện hoặc biến mất động như hộp thoại xác nhận, ngăn kéo trượt (drawer) hay mục vừa bị xóa khỏi danh sách.
+
+### Thứ tự Tab tự nhiên, tabindex và vòng focus rõ ràng
+
+Trình duyệt đi qua các phần tử tương tác theo đúng thứ tự chúng xuất hiện trong cây DOM. Vì vậy cách tốt nhất để giữ thứ tự `Tab` hợp lý là **sắp xếp thẻ trong `<template>` theo đúng thứ tự đọc từ trên xuống, trái sang phải**, thay vì đặt lộn xộn rồi dùng `order` của CSS Flexbox/Grid đảo vị trí hiển thị.
+
+Với thuộc tính `tabindex`, bạn chỉ cần nhớ đúng ba giá trị và quy tắc đi kèm:
+
+- **`tabindex="0"`**: đưa một phần tử bình thường không nhận focus (như một khung cuộn cần đọc bằng phím mũi tên) vào đúng vị trí tự nhiên của nó trong thứ tự `Tab`. Chỉ dùng khi thực sự không có thẻ HTML tương tác chuẩn thay thế.
+- **`tabindex="-1"`**: phần tử **không** dừng lại khi người dùng bấm `Tab`, nhưng JavaScript vẫn gọi `.focus()` lên nó được. Rất hữu ích cho `<main id="main-content" tabindex="-1">`, tiêu đề trang sau khi đổi route hoặc khung hộp thoại khi chưa có nút tương tác bên trong.
+- **Tránh `tabindex` lớn hơn `0` (như `tabindex="1"`, `tabindex="2"`)**: giá trị dương phá vỡ thứ tự tự nhiên của cả trang và rất nhanh trở thành cơn ác mộng bảo trì mỗi khi component được ghép vào màn hình khác.
+
+Về mặt thị giác, đừng bao giờ viết `*:focus { outline: none; }` trong CSS toàn cục chỉ vì thấy viền mặc định kém thẩm mỹ. Khi tắt vòng focus mà không thay bằng dấu hiệu tương phản rõ, người dùng bàn phím hoàn toàn "đi trong bóng tối". Thay vào đó, hãy dùng bộ chọn **`:focus-visible`**: trình duyệt sẽ tự hiển thị vòng focus rõ nét khi người dùng điều khiển bằng bàn phím, còn khi bấm chuột lên nút thông thường thì không vẽ viền dư thừa.
+
+```css
+/* Giữ viền focus rõ ràng cho bàn phím, không làm rối thao tác chuột */
+:where(a, button, input, textarea, select, [tabindex='-1']):focus-visible {
+  outline: 3px solid #1d4ed8;
+  outline-offset: 2px;
+}
+```
+
+### Luồng quản lý focus cho hộp thoại bằng Teleport và composable
+
+Hình dung người dùng đang đứng ở nút **Xóa** của góp ý thứ 3 trong danh sách rồi nhấn `Enter`. Hộp thoại xác nhận mở lên bằng `<Teleport to="body">`. Nếu bạn không quản lý focus, ba lỗi sẽ xảy ra liên tiếp:
+
+1. Focus vẫn đang nằm ở nút **Xóa** phía sau lớp nền tối; người dùng bấm `Tab` sẽ đi lang thang qua các thẻ ở màn hình nền thay vì nút **Hủy** và **Xác nhận xóa** trong hộp thoại.
+2. Bấm `Escape` không đóng được hộp thoại, buộc người dùng phải mò chuột.
+3. Khi bấm **Xác nhận xóa**, góp ý thứ 3 biến mất khỏi DOM luôn cùng nút **Xóa** ban đầu; nếu bạn cố trả focus về nút đã bị gỡ, trình duyệt sẽ đẩy focus về tận đầu `<body>` khiến người dùng phải bấm `Tab` lại từ đầu trang.
+
+Sơ đồ luồng dưới đây mô tả trọn vòng đời focus của hộp thoại trong hai kịch bản: **Hủy bằng Escape** (trả focus về đúng nút đã mở) và **Xác nhận xóa mục** (nút cũ không còn trong DOM nên trả focus về phần tử dự phòng như tiêu đề danh sách). Bạn có thể chọn từng kịch bản để theo dõi từng bước chuyển focus:
+
+```d2 mode=flow layout=dagre title="Vòng đời quản lý focus cho hộp thoại trong Vue 3"
+# @flow
+# scenarios:
+#   - id: cancel-escape
+#     label: Đóng bằng Hủy hoặc Escape
+#     steps:
+#       - edge: "(trigger -> save_focus)[0]"
+#         description: Người dùng nhấn Enter trên nút Xóa; ứng dụng lưu tham chiếu tới phần tử đang giữ focus (document.activeElement).
+#       - edge: "(save_focus -> dialog_mount)[0]"
+#         description: State mở hộp thoại đổi sang true; Vue render hộp thoại qua Teleport và chờ nextTick() để DOM sẵn sàng.
+#       - edge: "(dialog_mount -> focus_trap)[0]"
+#         description: Composable chuyển focus vào nút đầu tiên trong hộp thoại (nút Hủy để an toàn) và khóa Tab/Shift+Tab xoay vòng bên trong.
+#       - edge: "(focus_trap -> close_dialog)[0]"
+#         description: Người dùng nhấn Escape hoặc bấm Hủy; hộp thoại đóng và listener bàn phím được gỡ sạch.
+#       - edge: "(close_dialog -> restore_trigger)[0]"
+#         description: Vì nút Xóa ban đầu vẫn còn gắn trong DOM (isConnected === true), focus quay về đúng nút đó.
+#   - id: confirm-delete
+#     label: Xác nhận xóa mục
+#     steps:
+#       - edge: "(trigger -> save_focus)[0]"
+#         description: Trước khi mở hộp thoại, composable lưu lại nút Xóa đang giữ focus.
+#       - edge: "(save_focus -> dialog_mount)[0]"
+#         description: Vue gắn hộp thoại vào body qua Teleport; chờ nextTick() rồi mới thao tác DOM.
+#       - edge: "(dialog_mount -> focus_trap)[0]"
+#         description: Focus đi vào nút Hủy bên trong hộp thoại; người dùng bấm Tab sang nút Xác nhận xóa rồi nhấn Enter.
+#       - edge: "(focus_trap -> close_dialog)[0]"
+#         description: Ứng dụng xóa góp ý khỏi danh sách, đóng hộp thoại và thông báo kết quả qua vùng aria-live.
+#       - edge: "(close_dialog -> fallback_target)[0]"
+#         description: Nút Xóa cũ đã bị gỡ khỏi DOM (isConnected === false), nên focus được chuyển có chủ đích sang tiêu đề danh sách (tabindex=-1).
+# @endflow
+direction: right
+
+trigger: "Nút kích hoạt\n(Xóa góp ý #3)"
+save_focus: "Lưu phần tử\nđang có focus"
+dialog_mount: "Mở modal qua Teleport\nvà chờ nextTick()"
+focus_trap: "Focus vào modal\n+ giữ vòng Tab/Shift+Tab"
+close_dialog: "Đóng modal\n(Escape / Hủy / Xác nhận)"
+restore_trigger: "Trả focus về\nnút Xóa #3"
+fallback_target: "Trả focus về đích dự phòng\n(tiêu đề danh sách)"
+
+trigger -> save_focus: "Nhấn Enter / Click"
+save_focus -> dialog_mount: "isOpen = true"
+dialog_mount -> focus_trap: "focus() + keydown"
+focus_trap -> close_dialog: "Yêu cầu đóng"
+close_dialog -> restore_trigger: "Nút cũ còn trong DOM"
+close_dialog -> fallback_target: "Nút cũ đã bị xóa"
+```
+
+Lưu ý một nguyên tắc rất nhỏ ở bước chuyển focus vào hộp thoại xác nhận xóa: **hãy đặt focus ban đầu vào nút "Hủy" (hoặc chính khung hộp thoại), không đặt vào nút "Xác nhận xóa"**. Nhờ vậy, nếu người dùng lỡ tay nhấn `Enter` hai lần liên tiếp, họ sẽ hủy thao tác chứ không xóa nhầm dữ liệu.
+
+### Cài đặt useDialogFocus và ConfirmDialog
+
+Tách phần quản lý focus thành một composable `src/composables/useDialogFocus.js` giúp mọi modal trong dự án tái sử dụng cùng một hành vi nhất quán và không quên dọn sự kiện khi unmount:
+
+```js
+// src/composables/useDialogFocus.js
+import { nextTick, onBeforeUnmount, watch } from 'vue'
+
+const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled]):not([type="hidden"])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(', ')
+
+function getFocusableElements(container) {
+  if (!container) return []
+  return Array.from(container.querySelectorAll(FOCUSABLE_SELECTOR)).filter(
+    (el) => !el.hasAttribute('hidden') && el.getAttribute('aria-hidden') !== 'true',
+  )
+}
+
+export function useDialogFocus({ isOpen, dialogRef, initialFocusRef, fallbackFocusRef, onClose }) {
+  let previouslyFocusedEl = null
+
+  function handleKeydown(event) {
+    if (!isOpen.value) return
+
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      onClose()
+      return
+    }
+
+    if (event.key !== 'Tab') return
+
+    const dialogEl = dialogRef.value
+    const focusables = getFocusableElements(dialogEl)
+
+    if (focusables.length === 0) {
+      event.preventDefault()
+      dialogEl?.focus()
+      return
+    }
+
+    const firstEl = focusables[0]
+    const lastEl = focusables[focusables.length - 1]
+    const activeEl = document.activeElement
+
+    if (event.shiftKey) {
+      if (activeEl === firstEl || !dialogEl?.contains(activeEl)) {
+        event.preventDefault()
+        lastEl.focus()
+      }
+    } else if (activeEl === lastEl || !dialogEl?.contains(activeEl)) {
+      event.preventDefault()
+      firstEl.focus()
+    }
+  }
+
+  function detachListener() {
+    document.removeEventListener('keydown', handleKeydown)
+  }
+
+  watch(isOpen, async (open) => {
+    if (open) {
+      // Ghi nhận phần tử đang có focus trước khi Vue vá :inert="true" lên lớp nền
+      previouslyFocusedEl =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null
+      document.addEventListener('keydown', handleKeydown)
+
+      await nextTick()
+      const target =
+        initialFocusRef?.value ||
+        getFocusableElements(dialogRef.value)[0] ||
+        dialogRef.value
+      target?.focus()
+      return
+    }
+
+    detachListener()
+    await nextTick()
+
+    if (previouslyFocusedEl && previouslyFocusedEl.isConnected) {
+      previouslyFocusedEl.focus()
+    } else {
+      fallbackFocusRef?.value?.focus()
+    }
+    previouslyFocusedEl = null
+  })
+
+  onBeforeUnmount(() => {
+    detachListener()
+  })
+}
+```
+
+Để ý ba chi tiết nhỏ giúp `useDialogFocus` tránh lỗi tinh vi trên trình duyệt thật:
+
+- `watch(isOpen, ...)` giữ chế độ mặc định (`flush: 'pre'`), chạy **trước** khi Vue cập nhật DOM. Nhờ vậy, `document.activeElement` vẫn trỏ đúng nút vừa bấm trước khi thuộc tính `:inert="true"` kịp gắn lên vùng nền và làm trình duyệt bỏ focus cũ. Sau đó `await nextTick()` mới chuyển focus vào nút **Hủy** bên trong hộp thoại.
+- Trong nhánh đóng (`open === false`), composable chờ `await nextTick()` để Vue gỡ `:inert` khỏi vùng nền và tháo xong phần tử vừa bị xóa (nếu có) rồi mới kiểm tra `previouslyFocusedEl.isConnected`. Nếu nút cũ không còn trong DOM, focus được đưa gọn gàng sang `fallbackFocusRef` (ví dụ tiêu đề danh sách) thay vì rơi về `<body>`.
+- `onBeforeUnmount()` luôn gọi `detachListener()` để đảm bảo nếu component cha bị tháo bất ngờ khi modal đang mở (ví dụ đổi route), trình lắng nghe `keydown` trên `document` không bị rò rỉ.
+
+Giờ bạn nối composable đó vào `src/components/ConfirmDialog.vue`:
+
+```vue
+<!-- src/components/ConfirmDialog.vue -->
+<script setup>
+import { toRef, useId, useTemplateRef } from 'vue'
+import { useDialogFocus } from '../composables/useDialogFocus'
+
+const props = defineProps({
+  open: {
+    type: Boolean,
+    required: true,
+  },
+  title: {
+    type: String,
+    required: true,
+  },
+  description: {
+    type: String,
+    required: true,
+  },
+  confirmLabel: {
+    type: String,
+    default: 'Xác nhận',
+  },
+  fallbackFocusEl: {
+    type: Object,
+    default: null,
+  },
+})
+
+const emit = defineEmits(['cancel', 'confirm'])
+
+const baseId = useId()
+const titleId = `${baseId}-title`
+const descId = `${baseId}-desc`
+
+const dialogEl = useTemplateRef('dialog-el')
+const cancelBtn = useTemplateRef('cancel-btn')
+
+useDialogFocus({
+  isOpen: toRef(props, 'open'),
+  dialogRef: dialogEl,
+  initialFocusRef: cancelBtn,
+  fallbackFocusRef: toRef(props, 'fallbackFocusEl'),
+  onClose: () => emit('cancel'),
+})
+</script>
+
+<template>
+  <Teleport to="body">
+    <div v-if="open" class="dialog-backdrop" @click.self="emit('cancel')">
+      <div
+        ref="dialog-el"
+        class="dialog-panel"
+        role="dialog"
+        aria-modal="true"
+        :aria-labelledby="titleId"
+        :aria-describedby="descId"
+        tabindex="-1"
+      >
+        <h2 :id="titleId">{{ title }}</h2>
+        <p :id="descId">{{ description }}</p>
+
+        <div class="dialog-actions">
+          <button
+            ref="cancel-btn"
+            type="button"
+            class="secondary-btn"
+            @click="emit('cancel')"
+          >
+            Hủy
+          </button>
+          <button
+            type="button"
+            class="danger-btn"
+            @click="emit('confirm')"
+          >
+            {{ confirmLabel }}
+          </button>
+        </div>
+      </div>
+    </div>
+  </Teleport>
+</template>
+```
+
+<Callout type="warn" title="Giấu nền ứng dụng khỏi trình đọc màn hình khi mở modal tự dựng">
+  Thuộc tính `aria-modal="true"` báo cho trình đọc màn hình biết nội dung bên ngoài hộp thoại đang bị che, nhưng một số tổ hợp trình duyệt và trình đọc màn hình cũ vẫn cho phép điều hướng bằng phím mũi tên ra ngoài lớp nền. Khi tự dựng modal bằng `<div>` kết hợp `<Teleport to="body">`, bạn nên gắn thêm thuộc tính HTML **`inert`** lên phần vỏ ứng dụng phía sau (`<div :inert="Boolean(pendingDeleteItem)">`) trong lúc modal đang mở. Thuộc tính `inert` vừa khóa click/focus vừa ẩn hẳn vùng nền khỏi cây tiếp cận.
+</Callout>
+
+### Khi nào nên chọn thẻ dialog native với showModal
+
+Đọc xong `useDialogFocus.js`, có thể bạn sẽ đặt câu hỏi hợp lý: **trình duyệt hiện đại đã có sẵn thẻ `<dialog>` với phương thức `showModal()`, sao không dùng luôn cho khỏe?**
+
+Câu trả lời là **nên ưu tiên `<dialog>` + `showModal()` cho dự án mới** nếu bạn không cần hỗ trợ trình duyệt quá cũ hoặc hành vi overlay đặc thù. Khi gọi `dialogEl.showModal()`, trình duyệt tự làm hộ bạn hầu hết phần nặng nhọc: đẩy hộp thoại lên **top layer** (không cần chiến đấu với `z-index` hay `<Teleport>`), tự đánh dấu toàn bộ nội dung nền phía sau là `inert`, tự khóa vòng focus trong modal và tự phát sự kiện `cancel` khi người dùng bấm `Escape`. Bạn chỉ cần lắng nghe `@cancel.prevent="emit('cancel')"` để đồng bộ ngược lại state của Vue, và vẫn tự lo một việc mà `<dialog>` không giải quyết hộ: **trả focus về đích dự phòng nếu nút mở đã bị xóa khỏi DOM**.
+
+Còn khi dự án cần hoạt ảnh đóng/mở phức tạp bằng `<Transition>`, có nhiều lớp popover chồng nhau (ví dụ combobox nằm trong modal) hoặc phải giữ một chuẩn overlay chung cho toàn bộ design system, mô hình `<Teleport>` + `inert` + `useDialogFocus` ở trên (hoặc thư viện headless đã kiểm chứng accessibility như Reka UI / Headless UI) sẽ cho bạn kiểm soát đầy đủ hơn. Nói ngắn gọn: **ưu tiên `<dialog>` native với `showModal()` cho modal đơn giản, và dùng mô hình `useDialogFocus` + `inert` khi cần tự quản lý lớp overlay**.
+
+## Phòng thủ khi render dữ liệu không tin cậy
+
+Chuyển sang nửa thứ hai của bài toán production: **giữ an toàn khi biến dữ liệu thành DOM**. Tài liệu bảo mật chính thức của Vue 3 đặt ra một nguyên tắc tối thượng mà bạn nên thuộc lòng: **không bao giờ dùng nội dung không tin cậy làm template Vue** (ví dụ truyền chuỗi do người dùng nhập vào tùy chọn `template` lúc chạy). Với dự án dùng Vite và Single-File Component (`.vue`), toàn bộ template được biên dịch tĩnh lúc build, nên rủi ro thực tế hằng ngày tập trung vào bốn bề mặt: `v-html`, dữ liệu có định dạng, thuộc tính URL/style động và lớp bảo vệ ở HTTP header.
+
+Sơ đồ dưới đây tóm tắt quyết định phòng thủ theo từng loại dữ liệu trước khi đưa ra template Vue:
+
+```d2 title="Ranh giới phòng thủ khi render dữ liệu trong Vue 3"
+direction: right
+
+data: "Dữ liệu từ người dùng\nhoặc API bên ngoài"
+
+plain: "Văn bản thuần\n(tên, góp ý, tiêu đề)"
+structured: "Nội dung có cấu trúc\n(đoạn văn, nhãn, trích dẫn)"
+rich_html: "HTML bắt buộc từ CMS\nhoặc trình soạn thảo"
+dynamic_url: "Đường dẫn ngoài\ncho thẻ a / img"
+
+safe_text: "Nội suy {{ value }}\n(Vue tự escape)"
+safe_comp: "Mảng object + v-for\nrender bằng component Vue"
+sanitize: "Làm sạch bằng thư viện\nallowlist (ví dụ DOMPurify)"
+safe_vhtml: "Chỉ khi thật sự cần:\nv-html với chuỗi đã lọc"
+url_check: "Kiểm tra new URL()\ntheo allowlist giao thức"
+safe_href: "Gán :href nếu hợp lệ\nhoặc null để gỡ thuộc tính"
+
+data -> plain: "Đa số trường hợp"
+data -> structured: "Cần bố cục / nhấn mạnh"
+data -> rich_html: "Nghiệp vụ bắt buộc"
+data -> dynamic_url: "Liên kết động"
+
+plain -> safe_text: "Mặc định an toàn"
+structured -> safe_comp: "An toàn, dễ áp CSS"
+rich_html -> sanitize: "Bắt buộc lọc trước"
+sanitize -> safe_vhtml: "Giới hạn thẻ & thuộc tính"
+dynamic_url -> url_check: "https:, http:, mailto:"
+url_check -> safe_href: "Chặn giao thức lạ"
+```
+
+### Quy tắc mặc định dùng nội suy văn bản thay vì v-html
+
+Khi bạn viết `{{ item.message }}` hoặc `v-text="item.message"`, Vue gọi cơ chế gán nút văn bản (`textContent`) của DOM thay vì phân tích HTML (`innerHTML`). Mọi ký tự như `<`, `>`, `&`, `"` đều được trình duyệt hiển thị đúng nguyên văn dưới dạng chữ thường, không bao giờ bị biến thành thẻ HTML mới.
+
+Trong ứng dụng thực tế, **hơn 95% trường dữ liệu từ biểu mẫu hoặc API** — tên tài khoản, tiêu đề phiếu hỗ trợ, nội dung bình luận, thông báo lỗi, từ khóa tìm kiếm trên URL — chỉ cần văn bản thuần. Với toàn bộ nhóm dữ liệu này, lựa chọn mặc định và duy nhất bạn nên dùng là `{{ ... }}`.
+
+Một sai lầm rất thường gặp là đổi sang `v-html` chỉ vì muốn giữ ký tự xuống dòng (`\n` thành `<br>`) hoặc tô đậm từ khóa tìm kiếm. Cả hai việc đó đều làm được hoàn toàn an toàn mà **không cần `v-html`**:
+
+- Muốn giữ nguyên xuống dòng của văn bản người dùng nhập: chỉ cần đặt CSS `white-space: pre-line;` lên thẻ `<p>{{ item.message }}</p>`.
+- Muốn tách nhiều đoạn văn hoặc đánh dấu từ khóa khớp tìm kiếm: tách chuỗi thành mảng các phần tử dữ liệu trong JavaScript, rồi render bằng `v-for` và thẻ `<mark>{{ segment.text }}</mark>`.
+
+### Tách dữ liệu có cấu trúc thay vì nhúng HTML thô
+
+Trong **FeedbackHub**, giả sử người dùng nhập góp ý có nhiều đoạn cách nhau bằng một dòng trống, và dòng nào bắt đầu bằng ký tự `> ` sẽ được hiển thị như một khung trích dẫn (`<blockquote>`) cho dễ đọc. Thay vì chuyển chuỗi người dùng nhập thành chuỗi HTML rồi đưa vào `v-html`, ta viết một hàm thuần tách chuỗi thành các **block dữ liệu có cấu trúc** (`{ type: 'paragraph' | 'quote', text }`), rồi để template Vue tự render từng thẻ ngữ nghĩa bằng `{{ block.text }}`.
+
+Dưới đây là tệp `src/utils/safeRender.js` thực hiện cả hai lớp phòng thủ: tách đoạn có cấu trúc và xác thực URL theo allowlist:
+
+```js
+// src/utils/safeRender.js
+const ALLOWED_PROTOCOLS = new Set(['https:', 'http:', 'mailto:'])
+
+/**
+ * Chuẩn hóa URL từ dữ liệu không tin cậy theo allowlist giao thức.
+ * Trả về chuỗi URL an toàn hoặc null nếu không đạt điều kiện.
+ */
+export function toSafeExternalUrl(rawValue) {
+  if (typeof rawValue !== 'string') return null
+  const trimmed = rawValue.trim()
+  if (!trimmed) return null
+
+  // Cho phép đường dẫn nội bộ tương đối dạng "/huong-dan/..."
+  // nhưng từ chối dạng "//domain-khac" (protocol-relative URL).
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
+    return trimmed
+  }
+
+  try {
+    const parsed = new URL(trimmed)
+    if (!ALLOWED_PROTOCOLS.has(parsed.protocol)) {
+      return null
+    }
+    return parsed.href
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Tách văn bản người dùng nhập thành các khối có cấu trúc
+ * để Vue render bằng nội suy văn bản thay vì sinh chuỗi HTML.
+ */
+export function parseMessageBlocks(rawMessage) {
+  if (typeof rawMessage !== 'string') return []
+
+  return rawMessage
+    .split(/\n{2,}/)
+    .map((chunk) => chunk.trim())
+    .filter(Boolean)
+    .map((chunk, index) => {
+      if (chunk.startsWith('> ')) {
+        return {
+          id: `block-${index}`,
+          type: 'quote',
+          text: chunk.slice(2).trim(),
+        }
+      }
+      return {
+        id: `block-${index}`,
+        type: 'paragraph',
+        text: chunk,
+      }
+    })
+}
+```
+
+Và đây là `src/components/FeedbackCard.vue` sử dụng trực tiếp hai hàm trên. Toàn bộ nội dung người dùng nhập đều đi qua `{{ ... }}`, không có một dòng `v-html` nào:
+
+```vue
+<!-- src/components/FeedbackCard.vue -->
+<script setup>
+import { computed } from 'vue'
+import { parseMessageBlocks, toSafeExternalUrl } from '../utils/safeRender'
+
+const props = defineProps({
+  item: {
+    type: Object,
+    required: true,
+  },
+})
+
+const emit = defineEmits(['request-delete'])
+
+const blocks = computed(() => parseMessageBlocks(props.item.message))
+const safeUrl = computed(() => toSafeExternalUrl(props.item.referenceUrl))
+const isExternalUrl = computed(
+  () => Boolean(safeUrl.value && (safeUrl.value.startsWith('https://') || safeUrl.value.startsWith('http://'))),
+)
+</script>
+
+<template>
+  <article class="feedback-card" :aria-labelledby="`feedback-author-${item.id}`">
+    <header class="card-header">
+      <div>
+        <h3 :id="`feedback-author-${item.id}`">{{ item.author }}</h3>
+        <time class="timestamp" :datetime="item.createdAt">{{ item.displayTime }}</time>
+      </div>
+
+      <button
+        type="button"
+        class="danger-outline-btn"
+        :aria-label="`Xóa góp ý của ${item.author}`"
+        @click="emit('request-delete', item)"
+      >
+        Xóa
+      </button>
+    </header>
+
+    <div class="card-body">
+      <template v-for="block in blocks" :key="block.id">
+        <blockquote v-if="block.type === 'quote'" class="quote-block">
+          {{ block.text }}
+        </blockquote>
+        <p v-else class="paragraph-block">
+          {{ block.text }}
+        </p>
+      </template>
+    </div>
+
+    <p v-if="safeUrl" class="card-link">
+      Tài liệu đính kèm:
+      <a
+        :href="safeUrl"
+        :target="isExternalUrl ? '_blank' : undefined"
+        :rel="isExternalUrl ? 'noopener noreferrer' : undefined"
+      >
+        {{ safeUrl }}
+        <span v-if="isExternalUrl" class="sr-only"> (mở ở tab mới)</span>
+      </a>
+    </p>
+  </article>
+</template>
+```
+
+Nhìn kỹ vào nút **Xóa** và thẻ `<a>` trong `FeedbackCard.vue`:
+
+- Nút **Xóa** có ``:aria-label="`Xóa góp ý của ${item.author}`"``: khi có 10 thẻ góp ý trong danh sách, người dùng trình đọc màn hình sẽ nghe rõ đang xóa góp ý của ai, thay vì 10 nút đều đọc giống hệt nhau là *"Xóa"*.
+- Thẻ `<a>` mở tab mới luôn kèm `rel="noopener noreferrer"` (ngăn trang đích can thiệp ngược qua `window.opener` và hạn chế rò rỉ referrer) và thêm đoạn chữ ẩn thị giác `.sr-only` báo rõ `(mở ở tab mới)` cho công nghệ hỗ trợ.
+- Dù `item.referenceUrl` tới từ dữ liệu cũ chưa qua form (ví dụ dữ liệu lấy từ API), `FeedbackCard.vue` vẫn gọi lại `toSafeExternalUrl()` ngay tại ranh giới render. Nguyên tắc phòng thủ tốt là **không giả định dữ liệu đầu vào đã được lọc ở nơi khác**.
+
+### Khi nghiệp vụ bắt buộc dùng v-html hãy làm sạch bằng allowlist
+
+Đôi khi sản phẩm thực sự cần hiển thị bài viết hoặc ghi chú đã định dạng sẵn từ một hệ thống CMS (Content Management System) hoặc trình soạn thảo rich text — lúc này dữ liệu có sẵn các thẻ như `<p>`, `<strong>`, `<em>`, `<ul>`, `<li>`, `<a>`. Nếu bắt buộc phải dùng `v-html`, đừng bao giờ truyền thẳng chuỗi thô và tuyệt đối không tự viết biểu thức chính quy (regex) để "xóa thẻ xấu". Trình phân tích HTML của trình duyệt xử lý rất nhiều trường hợp biên mà regex không thể lường hết.
+
+Thay vào đó, hãy đưa chuỗi qua một thư viện làm sạch HTML chuyên dụng được duy trì lâu dài như **DOMPurify** với **allowlist thẻ và thuộc tính hẹp nhất có thể**, tốt nhất là bọc vào một hàm tiện ích duy nhất để cả đội cùng dùng và dễ kiểm duyệt:
+
+```js
+// src/utils/sanitizeRichHtml.js (chỉ thêm khi ứng dụng thật sự cần hiển thị rich text từ CMS)
+import DOMPurify from 'dompurify'
+
+const RICH_TEXT_CONFIG = {
+  ALLOWED_TAGS: ['p', 'br', 'strong', 'em', 'ul', 'ol', 'li', 'a', 'code'],
+  ALLOWED_ATTR: ['href', 'rel', 'target'],
+  ALLOW_DATA_ATTR: false,
+}
+
+export function sanitizeRichHtml(rawHtml) {
+  if (typeof rawHtml !== 'string') return ''
+  return DOMPurify.sanitize(rawHtml, RICH_TEXT_CONFIG)
+}
+```
+
+Khi dùng trong component, tính qua `computed(() => sanitizeRichHtml(props.cmsBody))` rồi mới gắn vào `v-html`. Nhớ thêm hai điều kiện biên quan trọng:
+
+1. **Làm sạch ở ranh giới đúng:** nếu bạn chạy SSR (như Nuxt), `DOMPurify` bản trình duyệt cần đối tượng `window`; hãy dùng bản tương thích SSR hoặc lọc ngay từ tầng server trước khi trả dữ liệu.
+2. **Không bao giờ lồng dữ liệu người dùng vào mẫu HTML rồi mới sanitize tùy tiện:** nếu vừa có phần tĩnh vừa có tên người dùng, hãy tách hai phần thành thẻ Vue riêng, để tên người dùng đi qua `{{ userName }}`.
+
+### Kiểm tra giao thức URL động và giới hạn thuộc tính bind
+
+Nhiều lập trình viên tránh được `v-html` nhưng vẫn sơ hở ở các thuộc tính liên kết động (`v-bind`) — nơi Vue escape ký tự HTML nhưng **không kiểm tra ngữ nghĩa giao thức URL hay cú pháp CSS**:
+
+- **`:href` và `:src` động:** Trình duyệt hỗ trợ nhiều giao thức URL khác nhau ngoài `https:` và `http:`. Nếu bạn gán thẳng chuỗi từ người dùng vào `:href="item.url"`, một đường dẫn mang giao thức không mong muốn có thể gây hành vi ngoài dự kiến khi người dùng bấm vào. Cách phòng thủ gọn nhất là hàm `toSafeExternalUrl()` ở trên: luôn phân tích bằng `new URL()`, chỉ chấp nhận giao thức nằm trong tập cho phép (`https:`, `http:`, `mailto:`), còn lại trả về `null` để Vue gỡ hẳn thuộc tính `href` khỏi DOM.
+- **`:style` động:** Tránh truyền nguyên chuỗi CSS do người dùng cung cấp vào `:style="userStyle"`. Nếu cần cho phép tùy biến giao diện (như màu nhãn hoặc mật độ hiển thị), hãy cho người dùng chọn từ một **danh sách biến thể định sẵn** (`'info' | 'warning' | 'neutral'`) rồi ánh xạ sang class CSS cố định trong component.
+- **`v-bind="object"` (trải object thuộc tính):** Không bao giờ trải trực tiếp một object JSON lấy từ API hoặc người dùng vào `v-bind="rawProps"` lên thẻ HTML, vì object đó có thể vô tình mang theo thuộc tính sự kiện hoặc thuộc tính ghi đè ngoài dự kiến. Hãy nhặt tường minh từng khóa bạn cần.
+
+### Lớp phòng thủ bổ sung bằng Content Security Policy
+
+Tránh `v-html`, lọc URL theo allowlist và tách dữ liệu có cấu trúc là **tuyến phòng thủ đầu tiên** ở tầng mã Vue. Khi đưa lên production, bạn nên bật thêm **CSP** (Content Security Policy — chính sách bảo mật nội dung gửi qua HTTP response header từ máy chủ web hoặc CDN) làm **tuyến phòng thủ thứ hai** (defense in depth).
+
+Một chính sách CSP chặt quy định rõ trình duyệt chỉ được tải và chạy script từ đúng nguồn tin cậy (như `'self'`), chặn inline script chưa được cấp phép và chặn tải tài nguyên từ tên miền lạ. Điểm cộng lớn của Vue 3 khi build bằng Vite là toàn bộ template `.vue` đã được biên dịch sẵn thành hàm JavaScript lúc build, nên ứng dụng **không cần mở quyền `'unsafe-eval'`** trong CSP (khác với cách dùng bản runtime template compiler trực tiếp trên trình duyệt).
+
+Nói ngắn gọn: **CSP không thay thế cho việc viết template Vue an toàn, nhưng nó thu hẹp mạnh thiệt hại nếu một chỗ nào đó trong ứng dụng lỡ để lọt HTML chưa lọc**.
+
+## Ghép hoàn chỉnh ví dụ FeedbackHub và tự kiểm tra
+
+### Ghép các thành phần vào App.vue
+
+Bây giờ ta ghép `FeedbackForm`, `FeedbackCard` và `ConfirmDialog` vào `src/App.vue`. Để ý cách toàn trang kết hợp cả ba trụ cột trong một luồng liền mạch:
+
+- Đầu trang có **skip link** nhảy thẳng tới `<main id="main-content" tabindex="-1">`.
+- Vùng vỏ ứng dụng phía sau hộp thoại nhận `:inert="Boolean(pendingDeleteItem)"` khi hộp thoại xác nhận đang mở.
+- Thanh lọc dùng `<button type="button" :aria-pressed="...">` nằm trong `role="group"`.
+- Vùng thông báo `<p role="status" aria-live="polite" class="sr-only">` luôn hiện diện trong DOM để đọc kết quả mỗi khi thêm góp ý, đổi bộ lọc hoặc xóa mục.
+- Tiêu đề danh sách `<h2 ref="list-heading" tabindex="-1">` đóng vai trò **đích nhận focus dự phòng** truyền vào `ConfirmDialog` khi một góp ý bị xóa khỏi danh sách.
+
+```vue
+<!-- src/App.vue -->
+<script setup>
+import { computed, ref, useTemplateRef } from 'vue'
+import ConfirmDialog from './components/ConfirmDialog.vue'
+import FeedbackCard from './components/FeedbackCard.vue'
+import FeedbackForm from './components/FeedbackForm.vue'
+
+const items = ref([
+  {
+    id: 1,
+    author: 'Minh Khôi',
+    message:
+      'Thanh bộ lọc trên trang danh sách dùng phím Tab rất thuận tiện.\n\n> Mong bổ sung thêm thông báo số kết quả khi đổi bộ lọc.',
+    referenceUrl: 'https://vuejs.org/guide/best-practices/accessibility.html',
+    hasLink: true,
+    createdAt: '2026-04-10T09:15:00+07:00',
+    displayTime: '10/04/2026 09:15',
+  },
+  {
+    id: 2,
+    author: 'Lan Anh',
+    message: 'Đề xuất <ưu tiên cao> cho mục "Bộ lọc" & giữ focus ổn định khi đóng hộp thoại.',
+    referenceUrl: '',
+    hasLink: false,
+    createdAt: '2026-04-11T14:30:00+07:00',
+    displayTime: '11/04/2026 14:30',
+  },
+])
+
+let nextId = 3
+const filterMode = ref('all')
+const announcement = ref('')
+const pendingDeleteItem = ref(null)
+const listHeading = useTemplateRef('list-heading')
+
+const filteredItems = computed(() => {
+  if (filterMode.value === 'with-link') {
+    return items.value.filter((item) => item.hasLink)
+  }
+  return items.value
+})
+
+function setFilter(mode) {
+  if (filterMode.value === mode) return
+  filterMode.value = mode
+  const count = filteredItems.value.length
+  const label = mode === 'with-link' ? 'có tài liệu đính kèm' : 'tất cả'
+  announcement.value = `Đang hiển thị ${count} góp ý ở chế độ ${label}.`
+}
+
+function handleAddFeedback(payload) {
+  const now = new Date()
+  items.value.unshift({
+    id: nextId++,
+    author: payload.author,
+    message: payload.message,
+    referenceUrl: payload.referenceUrl || '',
+    hasLink: Boolean(payload.referenceUrl),
+    createdAt: now.toISOString(),
+    displayTime: now.toLocaleString('vi-VN'),
+  })
+  announcement.value = `Đã thêm góp ý mới của ${payload.author}. Tổng cộng ${items.value.length} góp ý.`
+}
+
+function openDeleteDialog(item) {
+  pendingDeleteItem.value = item
+}
+
+function cancelDelete() {
+  pendingDeleteItem.value = null
+}
+
+function confirmDelete() {
+  if (!pendingDeleteItem.value) return
+  const deletedAuthor = pendingDeleteItem.value.author
+  items.value = items.value.filter((entry) => entry.id !== pendingDeleteItem.value.id)
+  pendingDeleteItem.value = null
+  announcement.value = `Đã xóa góp ý của ${deletedAuthor}. Còn lại ${items.value.length} góp ý.`
+}
+</script>
+
+<template>
+  <div class="page-shell" :inert="Boolean(pendingDeleteItem)">
+    <a class="skip-link" href="#main-content">Bỏ qua tới nội dung chính</a>
+
+    <header class="site-header">
+      <h1>FeedbackHub</h1>
+      <p>Trung tâm ghi nhận góp ý ưu tiên bàn phím và hiển thị dữ liệu an toàn.</p>
+    </header>
+
+    <main id="main-content" tabindex="-1" class="layout-grid">
+      <section aria-labelledby="form-section-title">
+        <h2 id="form-section-title">Gửi góp ý mới</h2>
+        <FeedbackForm @submit-feedback="handleAddFeedback" />
+      </section>
+
+      <section aria-labelledby="list-section-title">
+        <div class="list-toolbar">
+          <h2 id="list-section-title" ref="list-heading" tabindex="-1">
+            Danh sách góp ý ({{ filteredItems.length }})
+          </h2>
+
+          <div role="group" aria-label="Lọc danh sách góp ý" class="filter-group">
+            <button
+              type="button"
+              :aria-pressed="filterMode === 'all'"
+              @click="setFilter('all')"
+            >
+              Tất cả
+            </button>
+            <button
+              type="button"
+              :aria-pressed="filterMode === 'with-link'"
+              @click="setFilter('with-link')"
+            >
+              Có tài liệu đính kèm
+            </button>
+          </div>
+        </div>
+
+        <p role="status" aria-live="polite" class="sr-only">
+          {{ announcement }}
+        </p>
+
+        <p v-if="filteredItems.length === 0" class="empty-state">
+          Chưa có góp ý nào khớp bộ lọc hiện tại.
+        </p>
+
+        <ul v-else class="feedback-list">
+          <li v-for="item in filteredItems" :key="item.id">
+            <FeedbackCard :item="item" @request-delete="openDeleteDialog" />
+          </li>
+        </ul>
+      </section>
+    </main>
+  </div>
+
+  <ConfirmDialog
+    :open="Boolean(pendingDeleteItem)"
+    title="Xác nhận xóa góp ý"
+    :description="
+      pendingDeleteItem
+        ? `Bạn có chắc muốn xóa góp ý của ${pendingDeleteItem.author}? Thao tác này không thể hoàn tác.`
+        : ''
+    "
+    confirm-label="Xóa góp ý"
+    :fallback-focus-el="listHeading"
+    @cancel="cancelDelete"
+    @confirm="confirmDelete"
+  />
+</template>
+
+<style>
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.skip-link {
+  position: absolute;
+  left: 0.75rem;
+  top: -3rem;
+  padding: 0.5rem 0.75rem;
+  background: #1d4ed8;
+  color: #ffffff;
+  border-radius: 0.375rem;
+  text-decoration: none;
+}
+
+.skip-link:focus {
+  top: 0.75rem;
+}
+
+:where(a, button, input, textarea, [tabindex='-1']):focus-visible {
+  outline: 3px solid #1d4ed8;
+  outline-offset: 2px;
+}
+
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(15, 23, 42, 0.55);
+}
+
+.dialog-panel {
+  width: min(28rem, 92vw);
+  padding: 1.5rem;
+  border-radius: 0.75rem;
+  background: #ffffff;
+  color: #0f172a;
+}
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.75rem;
+  margin-top: 1.25rem;
+}
+</style>
+```
+
+Trong `index.html` của dự án thực hành, hãy kiểm tra thẻ mở `<html lang="vi">` và thẻ `<title>FeedbackHub — Quản lý góp ý</title>` để công nghệ hỗ trợ xác định đúng ngôn ngữ và tiêu đề tài liệu ngay khi mở trang.
+
+### Quy trình kiểm tra nhanh bằng bàn phím và chuỗi dữ liệu đặc biệt
+
+Trước khi đưa một màn hình Vue ra production, bạn nên chạy bài kiểm tra thủ công khoảng hai phút bằng đúng đôi tay trên bàn phím (cất chuột sang một bên) kết hợp kiểm tra ranh giới dữ liệu:
+
+<Steps>
+<Step>
+
+#### Kiểm tra skip link và vòng focus rõ ràng
+
+Tải lại trang rồi nhấn `Tab` đúng một lần. Liên kết **Bỏ qua tới nội dung chính** phải hiện rõ ở góc trên. Nhấn `Enter` để nhảy vào `<main>`, rồi tiếp tục nhấn `Tab` qua từng ô nhập, nút gửi, nút lọc và nút xóa: mọi điểm dừng phải có viền focus dễ thấy và đi đúng thứ tự từ trên xuống.
+
+</Step>
+<Step>
+
+#### Kiểm tra vòng đời focus của hộp thoại
+
+Di chuyển tới nút **Xóa** của một góp ý và nhấn `Enter`. Kiểm tra ba điều: focus đang nằm ở nút **Hủy** trong hộp thoại; nhấn `Tab` và `Shift + Tab` nhiều lần chỉ xoay vòng giữa **Hủy** và **Xóa góp ý** mà không thoát ra nền; nhấn `Escape` đóng hộp thoại và trả focus về đúng nút **Xóa** vừa bấm. Lặp lại lần nữa rồi chọn **Xóa góp ý**: focus phải chuyển gọn sang tiêu đề **Danh sách góp ý**.
+
+</Step>
+<Step>
+
+#### Kiểm tra biểu mẫu lỗi và phản hồi động
+
+Để trống ô tên và bấm `Enter` trên nút **Gửi góp ý**. Focus phải nhảy tự động vào ô **Tên người gửi**, kèm dòng báo lỗi gắn `role="alert"` và thuộc tính `aria-invalid="true"` trên ô nhập. Bạn có thể mở **Accessibility Inspector** trong DevTools trình duyệt để kiểm tra nhanh tên tiếp cận và mối nối `aria-describedby`.
+
+</Step>
+<Step>
+
+#### Kiểm tra phòng thủ dữ liệu đặc biệt
+
+Thử gửi một góp ý có các ký tự góc nhọn và dấu ngoặc như `Đề xuất <ưu tiên cao> cho mục "Bộ lọc" & báo cáo`, đồng thời thử nhập vào ô liên kết một chuỗi giao thức không nằm trong allowlist như `ftp://files.example.invalid/report`. Kết quả đạt yêu cầu khi: nội dung góp ý hiển thị nguyên văn cả dấu `<` và `>`, không tạo thẻ HTML mới trong DOM Inspector, còn ô liên kết báo lỗi hợp lệ và không render thẻ `<a>`.
+
+</Step>
+</Steps>
+
+## Lỗi hay gặp và cách tránh
+
+### Gắn click lên div hoặc span rồi bỏ quên thao tác bàn phím
+
+Thói quen dùng `<div class="tab" @click="select(tab)">` hay `<span class="icon-btn" @click="close">` làm mất sạch khả năng tiếp cận bằng bàn phím. Nhiều người sửa chắp vá bằng cách thêm `tabindex="0"` và `@keydown.enter`, nhưng lại quên phím `Space`, quên `role="button"` và quên ngăn cuộn trang khi nhấn `Space`.
+
+**Cách tránh:** Luôn dùng `<button type="button">` cho hành động và `<a :href>` cho điều hướng, rồi dùng CSS để định dạng thành thẻ, chip hay nút biểu tượng. Với nút chỉ có biểu tượng (không có chữ nhìn thấy), bắt buộc thêm `aria-label` rõ nghĩa (như `aria-label="Đóng hộp thoại"`) và gắn `aria-hidden="true"` lên icon SVG trang trí bên trong.
+
+### Xóa outline bằng CSS khiến người dùng bàn phím mất dấu focus
+
+Một dòng reset CSS như `button:focus { outline: none; }` khiến người bấm `Tab` không thể biết con trỏ đang đứng ở nút nào trên trang. Lỗi này đặc biệt phổ biến khi nhập bộ CSS mẫu cũ mà không kiểm tra lại bằng bàn phím.
+
+**Cách tránh:** Không xóa `outline` khi chưa có kiểu thay thế rõ ràng. Dùng `:focus-visible` với viền tương phản cao (`outline` + `outline-offset`) để vừa giữ giao diện gọn khi bấm chuột, vừa hiển thị rõ rệt khi dùng bàn phím.
+
+### Mở modal nhưng không chuyển focus vào trong hoặc không trả focus khi đóng
+
+Rất nhiều hộp thoại Vue chỉ dừng ở `v-if="isOpen"` kèm `<Teleport to="body">`. Kết quả là người dùng bàn phím mở modal lên nhưng bấm `Tab` vẫn điều khiển các nút phía sau, hoặc bấm xác nhận xóa xong thì focus nhảy về đầu trang.
+
+**Cách tránh:** Mọi modal phải hoàn chỉnh bốn bước: lưu phần tử mở, chuyển focus vào trong sau `nextTick()`, khóa vòng focus (hoặc dùng `<dialog>` + `showModal()`), và trả focus về nút mở (hoặc đích dự phòng khi nút mở đã biến mất). Nhớ gắn `inert` lên phần vỏ nền khi tự dựng modal bằng `<div>`.
+
+### Đưa dữ liệu người dùng hoặc API vào v-html vì muốn định dạng nhanh
+
+Chỉ vì muốn hiện xuống dòng hoặc in đậm một cụm từ trong bình luận, lập trình viên đổi `{{ comment }}` sang `v-html="formattedComment"`. Hành động này tắt luôn lớp tự escape của Vue và mở thẳng lỗ hổng XSS mỗi khi dữ liệu chứa thẻ HTML không mong muốn.
+
+**Cách tránh:** Giữ `{{ ... }}` làm mặc định cho mọi dữ liệu từ người dùng, tham số URL và API bên ngoài. Dùng `white-space: pre-line` cho xuống dòng, hoặc tách văn bản thành mảng dữ liệu có cấu trúc như `parseMessageBlocks()` để render bằng component Vue.
+
+### Tự viết regex lọc thẻ HTML hoặc tin vào thuộc tính href chưa kiểm tra giao thức
+
+Tự viết một dòng `.replace(/<[^>]*>/g, '')` để "làm sạch HTML", hoặc nghĩ rằng chỉ cần tránh `v-html` là đã đủ an toàn khi gán thẳng `:href="userWebsite"`, đều là hai lỗ hổng kinh điển. Regex rất dễ bị qua mặt bởi thẻ lồng nhau hoặc thuộc tính không chuẩn, còn `:href` không tự kiểm tra giao thức URL.
+
+**Cách tránh:** Nếu thật sự cần `v-html` cho nội dung rich text từ CMS, luôn dùng thư viện chuyên dụng theo allowlist như `DOMPurify` với `ALLOWED_TAGS` và `ALLOWED_ATTR` hẹp. Với mọi URL động truyền vào `:href` hoặc `:src`, luôn chuẩn hóa bằng `new URL()` và chỉ chấp nhận giao thức trong allowlist (`https:`, `http:`, `mailto:`).
+
+### Đặt id tĩnh trong component tái sử dụng làm lệch nhãn label và aria-labelledby
+
+Viết cứng `<label for="email">` và `<input id="email">` hoặc `aria-labelledby="modal-title"` chạy ổn khi trên trang chỉ có một instance. Nhưng ngay khi màn hình đặt hai form hoặc hai modal cùng lúc, trình duyệt chỉ liên kết nhãn vào phần tử đầu tiên có `id` trùng tên — bấm vào nhãn ở form thứ hai lại nhảy focus lên form thứ nhất.
+
+**Cách tránh:** Dùng `useId()` (Vue 3.5+) để tạo tiền tố ID duy nhất cho từng instance của component, vừa tránh trùng lặp trên trang vừa khớp hoàn toàn khi SSR.
+
+## Bài tập ngắn
+
+Mở rộng ví dụ **FeedbackHub** với hai yêu cầu thực hành ngắn gọn:
+
+1. **Bổ sung nút "Sửa nhanh" mở hộp thoại chỉnh sửa an toàn cho từng góp ý:**
+   - Thêm nút `type="button"` mang ``:aria-label="`Sửa góp ý của ${item.author}`"`` trên `FeedbackCard.vue`.
+   - Khi mở hộp thoại sửa, chuyển focus thẳng vào `<textarea>` nội dung (nhưng vẫn giữ vòng `Tab` / `Shift + Tab` và đóng bằng `Escape` qua `useDialogFocus`), đồng thời khôi phục focus về đúng nút **Sửa** của thẻ đó sau khi lưu hoặc hủy.
+2. **Đánh dấu từ khóa tìm kiếm mà không dùng `v-html`:**
+   - Thêm một ô tìm kiếm có `<label :for>` (dùng `useId()`) lọc góp ý theo từ khóa.
+   - Viết hàm thuần `splitHighlightSegments(text, keyword)` tách một chuỗi văn bản thành mảng `{ text, matched }` để render phần khớp bằng `<mark>{{ seg.text }}</mark>` thay vì ghép chuỗi HTML đưa vào `v-html`.
+   - Kiểm tra với từ khóa chứa ký tự đặc biệt (ví dụ `<ưu tiên>`) để xác nhận giao diện vẫn tô sáng đúng văn bản và không tạo thêm thẻ HTML nào trong DOM.
+
+<Accordions type="single">
+  <Accordion title="Gợi ý và lời giải đối chiếu">
+    **1. Hàm thuần `splitHighlightSegments(text, keyword)` không dùng `v-html`:**
+
+    ```js
+    // src/utils/safeRender.js
+    export function splitHighlightSegments(text, keyword) {
+      if (typeof text !== 'string') return []
+      const cleanKeyword = typeof keyword === 'string' ? keyword.trim() : ''
+      if (!cleanKeyword) {
+        return [{ text, matched: false }]
+      }
+
+      const lowerText = text.toLowerCase()
+      const lowerKeyword = cleanKeyword.toLowerCase()
+      const segments = []
+      let cursor = 0
+
+      while (cursor < text.length) {
+        const matchIndex = lowerText.indexOf(lowerKeyword, cursor)
+        if (matchIndex === -1) {
+          segments.push({ text: text.slice(cursor), matched: false })
+          break
+        }
+
+        if (matchIndex > cursor) {
+          segments.push({ text: text.slice(cursor, matchIndex), matched: false })
+        }
+
+        const endIndex = matchIndex + cleanKeyword.length
+        segments.push({ text: text.slice(matchIndex, endIndex), matched: true })
+        cursor = endIndex
+      }
+
+      return segments
+    }
+    ```
+
+    Cách cắt chuỗi bằng `indexOf()` (không dùng `new RegExp(keyword)`) vừa tránh hoàn toàn rủi ro ký tự đặc biệt regex (như `[`, `(`, `*`), vừa cho phép render trong `<template>` hoàn toàn qua nội suy văn bản:
+
+    ```vue
+    <template>
+      <p class="paragraph-block">
+        <template v-for="(seg, idx) in splitHighlightSegments(block.text, keyword)" :key="idx">
+          <mark v-if="seg.matched">{{ seg.text }}</mark>
+          <template v-else>{{ seg.text }}</template>
+        </template>
+      </p>
+    </template>
+    ```
+
+    **2. Gợi ý ghép `useDialogFocus` cho hộp thoại chỉnh sửa:**
+
+    - Truyền `initialFocusRef: editTextareaRef` vào `useDialogFocus(...)` để khi mở hộp thoại sửa, con trỏ nhảy thẳng vào ô `<textarea>` cho người dùng gõ ngay.
+    - Vì thao tác lưu hoặc hủy không xóa thẻ gốc khỏi danh sách, `previouslyFocusedEl.isConnected` vẫn là `true`, nên `useDialogFocus` tự trả focus về đúng nút **Sửa** của góp ý vừa chỉnh mà không cần viết thêm logic đặc biệt.
+    - Cập nhật biến `announcement` trong vùng `role="status" aria-live="polite"` sau khi lưu (ví dụ: `"Đã cập nhật góp ý của Lan Anh."`) để trình đọc màn hình báo xác nhận.
+  </Accordion>
+</Accordions>
+
+## Nguồn chính thức
+
+Các nguyên tắc ngữ nghĩa, quản lý focus và phòng thủ khi render trong bài được đối chiếu với tài liệu chính thức của Vue 3, W3C WAI-ARIA, MDN và OWASP:
+
+- [Accessibility — Vue.js Best Practices](https://vuejs.org/guide/best-practices/accessibility.html): hướng dẫn chính thức về skip link, landmarks, cấu trúc tiêu đề, nhãn biểu mẫu, ARIA và công cụ kiểm tra tiếp cận trong ứng dụng Vue 3.
+- [Security — Vue.js Best Practices](https://vuejs.org/guide/best-practices/security.html): nguyên tắc cốt lõi không dùng nội dung không tin cậy làm template, giới hạn của `v-html`, bảo vệ URL/CSS động và lớp phòng thủ với CSP.
+- [useId() — Vue.js Composition API Helpers](https://vuejs.org/api/composition-api-helpers.html#useid): API chính thức từ Vue 3.5 sinh ID duy nhất và an toàn SSR cho `for`, `id` và thuộc tính ARIA.
+- [Dialog (Modal) Pattern — W3C WAI-ARIA Authoring Practices Guide (APG)](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/): đặc tả chuẩn về tương tác bàn phím (`Tab`, `Shift + Tab`, `Escape`), vai trò `role="dialog"`, `aria-modal` và quy tắc chuyển/khôi phục focus.
+- [The Dialog element (`<dialog>`) — MDN Web Docs](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/dialog) và [ARIA live regions — MDN Web Docs](https://developer.mozilla.org/en-US/docs/Web/Accessibility/ARIA/Guides/Live_regions): hành vi của `showModal()`, `inert` và vùng thông báo `aria-live`.
+- [Cross Site Scripting Prevention Cheat Sheet — OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html): nguyên tắc phòng thủ XSS theo ngữ cảnh (văn bản, thuộc tính URL, làm sạch HTML theo allowlist với DOMPurify).
+
+## Bước tiếp theo
+
+Khi giao diện Vue 3 đã vững ngữ nghĩa bàn phím và ranh giới render an toàn, bạn có thể tự động hóa kiểm tra hành trình người dùng trên trình duyệt thật, tối ưu hiệu năng hoặc chuyển sang phần khoanh vùng gỡ lỗi:
+
+<Cards>
+  <Card
+    title="Kiểm thử end-to-end với Playwright"
+    href="/docs/typescript-va-kiem-thu/kiem-thu-e2e-voi-playwright"
+    description="Tận dụng đúng các thẻ ngữ nghĩa và ARIA role vừa thiết kế để viết bộ test E2E ổn định trên trình duyệt thật."
+  />
+  <Card
+    title="Hiệu năng Vue"
+    href="/docs/trien-khai-va-production/hieu-nang"
+    description="Đo trước khi tối ưu, theo dõi kích thước bundle và giảm công việc render ở danh sách lớn."
+  />
+  <Card
+    title="Build và hosting SPA"
+    href="/docs/trien-khai-va-production/build-va-hosting-spa"
+    description="Đóng gói bản production bằng Vite, tách cấu hình build-time với runtime và thiết lập history fallback."
+  />
+  <Card
+    title="Gỡ lỗi"
+    href="/docs/go-loi"
+    description="Khoanh vùng lỗi reactivity, routing và hydration bằng Vue Devtools cùng ca tái hiện nhỏ."
+  />
+</Cards>

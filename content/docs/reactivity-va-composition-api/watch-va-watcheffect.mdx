@@ -3,8 +3,1179 @@ title: "watch và watchEffect"
 description: "Chọn nguồn theo dõi, dọn tác vụ bất đồng bộ cũ và hiểu lúc callback chạy."
 ---
 
-Chọn nguồn theo dõi, dọn tác vụ bất đồng bộ cũ và hiểu lúc callback chạy.
+import { Accordion, Accordions } from 'fumadocs-ui/components/accordion';
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
 
 <Callout type="info">
-  Đây là bài khung. Nội dung, ví dụ và bài thực hành sẽ được bổ sung ở lượt biên soạn chi tiết.
+  Bài này giả định bạn đã nắm cách khai báo state bằng `ref()` / `reactive()` trong bài [ref và reactive](./ref-va-reactive.mdx) và giá trị dẫn xuất trong bài [Giá trị dẫn xuất với computed](./computed.mdx). Toàn bộ ví dụ dùng Vue 3 với Composition API (`<script setup>`), đồng thời ghi rõ mốc phiên bản với các API mới của Vue 3.4+ và Vue 3.5+.
 </Callout>
+
+Giả sử bạn có một ô tìm kiếm sản phẩm gắn `v-model="keyword"`. Mỗi khi người dùng gõ từ khóa mới, bạn cần gọi API lấy danh sách gợi ý, hủy request cũ nếu mạng còn đang chờ, rồi cuộn danh sách kết quả lên đầu sau khi DOM vẽ xong.
+
+Với `computed()`, bạn chỉ nên tính ra một giá trị mới từ state hiện có chứ không gọi mạng hay thao tác DOM. Khi bạn cần chạy **side effect** (tác vụ phụ tương tác với thế giới bên ngoài như gọi `fetch()`, lưu `localStorage`, đặt `setTimeout` hay chỉnh DOM) mỗi khi state reactive thay đổi, Vue 3 cung cấp **`watch()`** và **`watchEffect()`**. Bài này giúp bạn chọn đúng nguồn theo dõi, hiểu cách theo dõi phụ thuộc khi có `async`/`await`, dọn tác vụ cũ đúng cách theo phiên bản Vue và kiểm soát chính xác thời điểm callback chạy.
+
+## Mục lục
+
+- [Vì sao cần watcher thay vì computed](#vì-sao-cần-watcher-thay-vì-computed)
+- [Làm việc với watch và cách chọn nguồn theo dõi](#làm-việc-với-watch-và-cách-chọn-nguồn-theo-dõi)
+  - [Bốn loại nguồn watch hỗ trợ](#bốn-loại-nguồn-watch-hỗ-trợ)
+  - [Theo dõi sâu với deep và giới hạn độ sâu](#theo-dõi-sâu-với-deep-và-giới-hạn-độ-sâu)
+  - [Chạy ngay với immediate và chạy một lần với once](#chạy-ngay-với-immediate-và-chạy-một-lần-với-once)
+- [Làm việc với watchEffect và theo dõi phụ thuộc tự động](#làm-việc-với-watcheffect-và-theo-dõi-phụ-thuộc-tự-động)
+  - [So sánh watch và watchEffect](#so-sánh-watch-và-watcheffect)
+  - [Dependency tracking khi callback có async và await](#dependency-tracking-khi-callback-có-async-và-await)
+- [Dọn tác vụ bất đồng bộ cũ với cleanup](#dọn-tác-vụ-bất-đồng-bộ-cũ-với-cleanup)
+  - [Vì sao thiếu cleanup gây race condition](#vì-sao-thiếu-cleanup-gây-race-condition)
+  - [Dùng onWatcherCleanup và onCleanup đúng phiên bản Vue](#dùng-onwatchercleanup-và-oncleanup-đúng-phiên-bản-vue)
+- [Thời điểm callback chạy với flush và vòng đời watcher](#thời-điểm-callback-chạy-với-flush-và-vòng-đời-watcher)
+  - [Phân biệt pre và post và sync](#phân-biệt-pre-và-post-và-sync)
+  - [Dừng tạm ngưng và bẫy tạo watcher bất đồng bộ](#dừng-tạm-ngưng-và-bẫy-tạo-watcher-bất-đồng-bộ)
+- [Ví dụ thực tế ô tìm kiếm sản phẩm có debounce và hủy request cũ](#ví-dụ-thực-tế-ô-tìm-kiếm-sản-phẩm-có-debounce-và-hủy-request-cũ)
+- [Lỗi hay gặp và cách sửa](#lỗi-hay-gặp-và-cách-sửa)
+  - [Truyền thẳng thuộc tính của object reactive vào watch](#truyền-thẳng-thuộc-tính-của-object-reactive-vào-watch)
+  - [Đọc biến reactive sau await trong watchEffect](#đọc-biến-reactive-sau-await-trong-watcheffect)
+  - [Gọi onWatcherCleanup sau await hoặc sai phiên bản Vue](#gọi-onwatchercleanup-sau-await-hoặc-sai-phiên-bản-vue)
+  - [Lạm dụng watch để tính state dẫn xuất thay vì computed](#lạm-dụng-watch-để-tính-state-dẫn-xuất-thay-vì-computed)
+  - [Quên xử lý AbortError và tắt nhầm trạng thái loading](#quên-xử-lý-aborterror-và-tắt-nhầm-trạng-thái-loading)
+  - [So sánh newValue và oldValue khi deep watch cùng một object](#so-sánh-newvalue-và-oldvalue-khi-deep-watch-cùng-một-object)
+- [Bài tập ngắn](#bài-tập-ngắn)
+  - [Bài 1 tìm và sửa ba lỗi theo dõi và cleanup](#bài-1-tìm-và-sửa-ba-lỗi-theo-dõi-và-cleanup)
+  - [Bài 2 chống race condition khi xem chi tiết đơn hàng](#bài-2-chống-race-condition-khi-xem-chi-tiết-đơn-hàng)
+  - [Bài 3 chọn flush timing cho khung chat tự cuộn](#bài-3-chọn-flush-timing-cho-khung-chat-tự-cuộn)
+- [Nguồn chính thức](#nguồn-chính-thức)
+- [Bước tiếp theo](#bước-tiếp-theo)
+
+## Vì sao cần watcher thay vì computed
+
+Một nhầm lẫn rất phổ biến khi học Composition API là đem `watch()` ra để đồng bộ hai biến state với nhau, ví dụ theo dõi `price` và `quantity` rồi gán lại `total.value = price.value * quantity.value`. Làm vậy vừa dài dòng, vừa tạo thêm một nguồn state dư thừa dễ lệch nhau khi ứng dụng phình to.
+
+Hãy tách bạch hai câu hỏi trước khi viết bất kỳ watcher nào:
+
+- **Bạn chỉ muốn tính một giá trị đồng bộ từ state hiện có** (lọc mảng, ghép họ tên, tính tổng tiền)? Dùng **`computed()`**. Nó tự cache kết quả và không cần bạn tự quản lý thêm biến `ref` phụ.
+- **Bạn cần thực hiện một tác vụ phụ (side effect)** khi dữ liệu đổi (gọi API, ghi `localStorage`, đặt `setTimeout`, cập nhật `document.title`, đồng bộ với thư viện biểu đồ ngoài)? Dùng **`watch()`** hoặc **`watchEffect()`**.
+
+Sơ đồ dưới đây giúp bạn chốt nhanh nên chọn API nào trước khi bắt tay viết code:
+
+```d2 title="Chọn giữa computed, watch và watchEffect trong Vue 3"
+direction: right
+
+start: "Phản ứng khi\nstate thay đổi"
+is_derived: "Chỉ tính ra giá trị\nđồng bộ từ state?" {shape: diamond}
+need_control: "Cần oldValue, chạy lazy,\nhay kiểm soát chặt nguồn?" {shape: diamond}
+
+use_computed: "Dùng computed()\n(Pure, tự cache)"
+use_watch: "Dùng watch()\n(Tường minh, dễ kiểm soát)"
+use_effect: "Dùng watchEffect()\n(Tự track, chạy ngay)"
+
+start -> is_derived
+is_derived -> use_computed: "Có"
+is_derived -> need_control: "Không (Side effect)"
+need_control -> use_watch: "Có"
+need_control -> use_effect: "Không (Nhiều nguồn\nđọc đồng bộ)"
+```
+
+Quy tắc gọn để nhớ: **nếu việc bạn làm có thể viết thành một biểu thức trả về giá trị mà không đụng tới API, timer hay DOM, hãy luôn ưu tiên `computed()` trước khi nghĩ tới watcher.**
+
+## Làm việc với watch và cách chọn nguồn theo dõi
+
+`watch(source, callback, options?)` tách rõ hai phần: **nguồn cần theo dõi** ở tham số thứ nhất và **hàm xử lý khi nguồn thay đổi** ở tham số thứ hai. Nhờ sự tách biệt này, Vue chỉ kích hoạt callback khi đúng nguồn bạn khai báo bị đổi, bỏ qua mọi biến reactive khác mà bạn lỡ đọc bên trong callback.
+
+### Bốn loại nguồn watch hỗ trợ
+
+Tham số thứ nhất của `watch()` chấp nhận đúng **4 dạng nguồn reactive**:
+
+1. **Một `ref`** (bao gồm cả `computed` ref): truyền thẳng biến `ref`, không mở `.value`.
+2. **Một hàm getter**: trả về giá trị cần theo dõi, ví dụ `() => filters.keyword` hoặc `() => price.value * qty.value`.
+3. **Một object `reactive()`**: truyền trực tiếp Proxy để theo dõi mọi thay đổi bên trong nó.
+4. **Một mảng kết hợp các nguồn trên**: khi bất kỳ nguồn nào trong mảng đổi, callback nhận vào hai mảng `[newA, newB]` và `[oldA, oldB]` theo đúng thứ tự.
+
+```vue
+<script setup>
+import { reactive, ref, watch } from 'vue'
+
+const page = ref(1)
+const filters = reactive({
+  keyword: '',
+  status: 'all',
+})
+
+// 1. Theo dõi một ref
+watch(page, (newPage, oldPage) => {
+  console.log(`Chuyển trang từ ${oldPage} sang ${newPage}`)
+})
+
+// 2. Theo dõi một thuộc tính của reactive object bằng getter
+watch(
+  () => filters.keyword,
+  (newKeyword, oldKeyword) => {
+    console.log(`Từ khóa đổi: "${oldKeyword}" -> "${newKeyword}"`)
+  }
+)
+
+// 3. Theo dõi nhiều nguồn cùng lúc bằng mảng
+watch(
+  [page, () => filters.status],
+  ([newPage, newStatus], [oldPage, oldStatus]) => {
+    console.log({ newPage, oldPage, newStatus, oldStatus })
+  }
+)
+</script>
+```
+
+Một câu hỏi hay gặp ngay tại đây: tại sao với `filters.keyword` bạn phải viết `() => filters.keyword` mà không truyền thẳng `filters.keyword`?
+
+Bởi vì `filters.keyword` đánh giá ra một chuỗi thường (`''`) ngay lúc gọi `watch()`. Vue chỉ nhận được một chuỗi tĩnh nên không thể theo dõi thay đổi về sau. Khi bọc vào hàm getter `() => filters.keyword`, Vue chạy hàm đó trong ngữ cảnh theo dõi để ghi nhận thuộc tính `keyword` trên Proxy `filters`.
+
+### Theo dõi sâu với deep và giới hạn độ sâu
+
+Hành vi **deep watch** (theo dõi đệ quy mọi thuộc tính lồng bên trong object hoặc mảng) khác nhau tùy vào cách bạn truyền nguồn cho `watch()`. Hiểu sai điểm này là lý do phổ biến khiến watcher không chạy — hoặc chạy quá nhiều gây chậm.
+
+```js
+import { reactive, ref, watch } from 'vue'
+
+const state = reactive({
+  user: { name: 'An', role: 'viewer' },
+})
+const profileRef = ref({
+  user: { name: 'An', role: 'viewer' },
+})
+
+// 1. Truyền trực tiếp reactive object -> TỰ ĐỘNG deep
+watch(state, (newVal, oldVal) => {
+  // Chạy khi đổi state.user.role
+  // Lưu ý: newVal === oldVal vì cả hai cùng trỏ vào một Proxy!
+})
+
+// 2. Truyền ref bọc object -> mặc định SHALLOW (nông)
+watch(profileRef, () => {
+  // CHỈ chạy khi gán lại profileRef.value = { ... }
+  // KHÔNG chạy khi sửa profileRef.value.user.role = 'admin'
+})
+
+// 3. Truyền getter trả về object -> mặc định SHALLOW
+watch(
+  () => state.user,
+  () => {
+    // CHỈ chạy khi thay cả state.user = { ... }
+  }
+)
+
+// Muốn theo dõi sâu cho trường hợp 2 hoặc 3 -> bật { deep: true }
+watch(
+  () => state.user,
+  (newUser, oldUser) => {
+    // Chạy trên mọi thay đổi lồng sâu trong state.user
+    // newUser === oldUser trừ khi state.user bị thay bằng object mới
+  },
+  { deep: true }
+)
+```
+
+Kể từ **Vue 3.5+**, tùy chọn `deep` còn nhận một **số nguyên dương** chỉ độ sâu duyệt tối đa thay vì quét vô hạn toàn bộ cây dữ liệu:
+
+```js
+// Vue 3.5+: chỉ duyệt tối đa 2 tầng lồng nhau bên trong state
+watch(() => state, handleChange, { deep: 2 })
+```
+
+<Callout type="warn" title="Cẩn thận chi phí hiệu năng của deep watch">
+  `deep: true` buộc Vue duyệt đệ quy qua toàn bộ thuộc tính lồng bên trong object mỗi khi kích hoạt. Với cấu trúc dữ liệu lớn (ví dụ danh sách hàng nghìn phần tử), thao tác này tốn CPU rõ rệt. Thay vì deep watch cả object to, hãy ưu tiên watch bằng getter vào đúng vài trường bạn cần, hoặc giới hạn độ sâu bằng `deep: số` trên Vue 3.5+.
+</Callout>
+
+### Chạy ngay với immediate và chạy một lần với once
+
+Mặc định, `watch()` hoạt động theo kiểu **lazy** (lười): callback không chạy lúc khởi tạo component, mà đợi tới khi nguồn thay đổi ít nhất một lần mới chạy. Trong nhiều màn hình tải dữ liệu (như trang chi tiết bài viết theo `articleId`), bạn muốn chạy luôn callback ở lần đầu để tải dữ liệu ban đầu rồi tự tải lại mỗi khi `articleId` đổi.
+
+Khi đó, truyền tùy chọn **`immediate: true`**:
+
+```js
+watch(
+  articleId,
+  (newId, oldId) => {
+    // Lần chạy đầu tiên ngay lúc tạo watcher: oldId là undefined
+    loadArticle(newId)
+  },
+  { immediate: true }
+)
+```
+
+Còn nếu bạn chỉ muốn phản ứng **đúng một lần duy nhất** khi một giá trị đổi (ví dụ đợi cấu hình từ server tải xong lần đầu để khởi tạo thư viện bên thứ ba rồi ngừng theo dõi), **Vue 3.4+** bổ sung tùy chọn **`once: true`**:
+
+```js
+// Chỉ hỗ trợ từ Vue 3.4+
+watch(
+  remoteConfig,
+  (config) => {
+    if (config) initAnalytics(config)
+  },
+  { once: true }
+)
+```
+
+Sau khi callback chạy xong lần đầu tiên, Vue tự dừng watcher đó. Nếu dự án đang chạy Vue dưới 3.4, bạn có thể lưu hàm dừng trả về từ `watch()` rồi tự gọi `stop()` bên trong callback.
+
+## Làm việc với watchEffect và theo dõi phụ thuộc tự động
+
+Hãy nhìn lại đoạn code tải dữ liệu quen thuộc với `watch()` kèm `{ immediate: true }`:
+
+```js
+const todoId = ref(1)
+const todo = ref(null)
+
+watch(
+  todoId,
+  async () => {
+    const res = await fetch(`https://jsonplaceholder.typicode.com/todos/${todoId.value}`)
+    todo.value = await res.json()
+  },
+  { immediate: true }
+)
+```
+
+Bạn sẽ thấy một điểm hơi lặp: `todoId` vừa phải khai báo ở tham số nguồn, vừa phải đọc lại bên trong callback. Với 1 biến thì không sao, nhưng nếu bộ lọc có 5 trường (`keyword`, `category`, `page`, `sort`, `inStock`), bạn phải giữ danh sách nguồn khớp tuyệt đối với thân hàm.
+
+**`watchEffect()`** giải quyết chính chỗ đó: nó chạy callback **ngay lập tức**, tự động theo dõi mọi thuộc tính reactive được đọc trong lúc chạy đồng bộ, rồi tự chạy lại mỗi khi một trong các phụ thuộc đó thay đổi.
+
+```js
+watchEffect(async () => {
+  const res = await fetch(`https://jsonplaceholder.typicode.com/todos/${todoId.value}`)
+  todo.value = await res.json()
+})
+```
+
+### So sánh watch và watchEffect
+
+| Tiêu chí | `watch()` | `watchEffect()` |
+| --- | --- | --- |
+| Lần chạy đầu tiên | Lazy mặc định (bật `immediate: true` nếu muốn chạy ngay) | Luôn chạy ngay lập tức |
+| Cách xác định phụ thuộc | Khai báo tường minh ở tham số nguồn | Tự động thu thập mọi biến reactive đọc đồng bộ trong thân hàm |
+| Lấy giá trị cũ (`oldValue`) | Có (`(newVal, oldVal) => ...`) | Không |
+| Độ rõ ràng khi đọc code | Cao — nhìn dòng đầu biết ngay biến nào kích hoạt watcher | Thấp hơn — phải đọc hết phần đồng bộ của callback mới thấy đủ phụ thuộc |
+| Theo dõi vài trường trong object sâu | Phải viết mảng getter hoặc `deep: true` | Gọn và nhẹ hơn `deep: true` vì chỉ track đúng các trường thực sự được đọc |
+| Tùy chọn `once: true` (Vue 3.4+) | Có | Không |
+
+**Lập trường mặc định mình khuyên dùng:** hãy bắt đầu với **`watch()`** trong đa số tình huống. Vì nguồn theo dõi được liệt kê rõ ràng ngay dòng đầu tiên, bạn khó gặp cảnh watcher tự chạy ngoài ý muốn chỉ vì ai đó thêm một dòng `console.log(otherRef.value)` vào trong thân hàm. Chỉ chuyển sang **`watchEffect()`** khi tác vụ của bạn vốn cần chạy ngay từ đầu và phụ thuộc vào nhiều biến (hoặc vài thuộc tính nằm rải rác trong object sâu) mà bạn đọc đồng bộ ở ngay đầu hàm.
+
+### Dependency tracking khi callback có async và await
+
+Đây là quy tắc quan trọng nhất khi dùng `watchEffect()` với tác vụ bất đồng bộ:
+
+**`watchEffect()` chỉ theo dõi (track) các biến reactive được đọc đồng bộ trước lệnh `await` đầu tiên.** Mọi biến reactive chỉ được đọc *sau* `await` sẽ **không** được ghi nhận làm phụ thuộc.
+
+Vì sao lại như vậy? Khi Vue bắt đầu chạy hàm callback của `watchEffect()`, Vue đặt watcher đó làm "effect đang hoạt động" trên ngăn xếp gọi hàm đồng bộ (synchronous call stack). Mọi thao tác đọc `.value` hoặc thuộc tính trên `Proxy` trong đoạn đồng bộ sẽ tự động đăng ký vào effect đó. Ngay khi JavaScript chạm lệnh `await` đầu tiên, hàm `async` tạm dừng và trả quyền điều khiển về call stack; Vue liền gỡ "effect đang hoạt động" ra. Lúc Promise hoàn thành và phần code phía sau `await` chạy tiếp trong một microtask mới, ngữ cảnh theo dõi đã không còn, nên Vue không biết gắn các lần đọc sau đó vào watcher nào.
+
+Xem ngay ví dụ dưới đây để thấy lỗi này xảy ra âm thầm thế nào:
+
+<Tabs items={['Sai — đọc biến sau await', 'Đúng — đọc hết trước await', 'An toàn nhất — dùng watch()']}>
+  <Tab value="Sai — đọc biến sau await">
+```js
+import { ref, watchEffect } from 'vue'
+
+const userId = ref(1)
+const currency = ref('VND')
+const summary = ref(null)
+
+// SAI: currency.value nằm SAU await đầu tiên nên KHÔNG được track!
+watchEffect(async () => {
+  const res = await fetch(`/api/users/${userId.value}/orders`)
+  const orders = await res.json()
+
+  // Khi người dùng đổi currency sang 'USD', watchEffect này IM RE không chạy lại
+  summary.value = formatOrders(orders, currency.value)
+})
+```
+  </Tab>
+  <Tab value="Đúng — đọc hết trước await">
+```js
+import { ref, watchEffect } from 'vue'
+
+const userId = ref(1)
+const currency = ref('VND')
+const summary = ref(null)
+
+// ĐÚNG: đọc toàn bộ phụ thuộc reactive đồng bộ TRƯỚC lệnh await đầu tiên
+watchEffect(async () => {
+  const currentUserId = userId.value
+  const currentCurrency = currency.value
+
+  const res = await fetch(`/api/users/${currentUserId}/orders`)
+  const orders = await res.json()
+
+  summary.value = formatOrders(orders, currentCurrency)
+})
+```
+  </Tab>
+  <Tab value="An toàn nhất — dùng watch()">
+```js
+import { ref, watch } from 'vue'
+
+const userId = ref(1)
+const currency = ref('VND')
+const summary = ref(null)
+
+// TƯỜNG MINH: khai báo rõ nguồn, không bao giờ rớt phụ thuộc vì vị trí await
+watch(
+  [userId, currency],
+  async ([currentUserId, currentCurrency]) => {
+    const res = await fetch(`/api/users/${currentUserId}/orders`)
+    const orders = await res.json()
+
+    summary.value = formatOrders(orders, currentCurrency)
+  },
+  { immediate: true }
+)
+```
+  </Tab>
+</Tabs>
+
+Một chi tiết nữa cần nhớ với `watchEffect()`: cơ chế track là **động theo nhánh thực thi**. Giả sử bạn viết:
+
+```js
+watchEffect(() => {
+  if (!isAutoSyncEnabled.value) return
+  saveDraftToStorage(draftText.value)
+})
+```
+
+Khi `isAutoSyncEnabled.value` đang là `false`, câu lệnh `return` dừng hàm sớm trước khi chạm tới `draftText.value`. Lúc này `watchEffect` chỉ track `isAutoSyncEnabled`, nên người dùng gõ vào `draftText` cũng không làm watcher chạy thừa. Ngay khi `isAutoSyncEnabled.value` bật lên `true`, hàm chạy qua dòng `saveDraftToStorage(draftText.value)` và tự động bổ sung `draftText` vào danh sách phụ thuộc.
+
+Nói ngắn gọn: hễ hàm trong `watchEffect()` có `async`/`await`, hãy đọc tất cả biến reactive cần theo dõi ở vài dòng đầu tiên trước lệnh `await` thứ nhất — hoặc chuyển hẳn sang `watch([dep1, dep2], ...)` để loại bỏ hoàn toàn rủi ro này.
+
+## Dọn tác vụ bất đồng bộ cũ với cleanup
+
+Khi state thay đổi liên tục trong lúc tác vụ bất đồng bộ trước đó chưa hoàn tất, bạn cần một cơ chế **cleanup** (dọn dẹp) để hủy tác vụ cũ trước khi bắt đầu lượt mới.
+
+### Vì sao thiếu cleanup gây race condition
+
+**Race condition** (điều kiện tranh chấp thứ tự) xảy ra khi hai tác vụ bất đồng bộ chạy song song nhưng tác vụ gửi đi *trước* lại trả kết quả về *sau* và ghi đè lên dữ liệu mới hơn.
+
+Hình dung người dùng gõ `"vu"` vào ô tìm kiếm rồi 100 ms sau gõ thêm chữ `"e"` thành `"vue"`:
+
+1. Watcher bắn Request 1 cho từ khóa `"vu"`. Vì danh sách khớp rộng, server mất 900 ms để trả về.
+2. Watcher bắn tiếp Request 2 cho từ khóa `"vue"`. Kết quả ít hơn nên server trả về chỉ sau 150 ms. Giao diện hiển thị đúng kết quả `"vue"`.
+3. 750 ms sau, Request 1 mới bò về tới trình duyệt và ghi đè `results.value` bằng danh sách của `"vu"`.
+
+Kết quả là ô tìm kiếm đang ghi `"vue"`, nhưng màn hình lại hiển thị kết quả của `"vu"`. Ngoài `fetch()`, lỗi rò rỉ tương tự cũng xảy ra với `setTimeout`, `setInterval`, sự kiện `window.addEventListener` hay kết nối WebSocket mở trong watcher mà không dọn.
+
+Sơ đồ luồng dưới đây mô phỏng sự khác biệt giữa hai kịch bản **Không có cleanup** và **Có cleanup với AbortController**. Bạn có thể chuyển qua lại hai kịch bản để theo dõi từng bước:
+
+```d2 mode=flow layout=dagre title="So sánh luồng gọi API khi đổi từ khóa nhanh: thiếu cleanup và có cleanup"
+# @flow
+# scenarios:
+#   - id: no-cleanup
+#     label: Không có cleanup (Race condition)
+#     steps:
+#       - edge: "(user -> watcher)[0]"
+#         description: Người dùng gõ "vu", kích hoạt watcher lượt 1.
+#       - edge: "(watcher -> api)[0]"
+#         description: Gửi Request 1 (?q=vu) — giả sử mất 900 ms mới trả về.
+#       - edge: "(user -> watcher)[0]"
+#         description: 100 ms sau, người dùng gõ tiếp thành "vue", kích hoạt watcher lượt 2.
+#       - edge: "(watcher -> api)[0]"
+#         description: Gửi Request 2 (?q=vue) — nhanh hơn, trả về sau 150 ms.
+#       - edge: "(api -> ui)[0]"
+#         description: Request 2 về trước và cập nhật màn hình bằng kết quả "vue".
+#       - edge: "(api -> ui)[1]"
+#         description: Request 1 về trễ sau 900 ms nhưng không bị hủy, ghi đè màn hình bằng dữ liệu cũ "vu".
+#   - id: with-cleanup
+#     label: Có cleanup (Hủy request cũ)
+#     steps:
+#       - edge: "(user -> watcher)[0]"
+#         description: Người dùng gõ "vu", kích hoạt watcher lượt 1 và đăng ký hàm cleanup.
+#       - edge: "(watcher -> api)[0]"
+#         description: Gửi Request 1 kèm AbortController signal.
+#       - edge: "(user -> watcher)[0]"
+#         description: Người dùng đổi từ khóa thành "vue", làm vô hiệu lượt chạy trước.
+#       - edge: "(watcher -> cleanup)[0]"
+#         description: Vue gọi hàm cleanup đã đăng ký ngay trước khi chạy lượt 2.
+#       - edge: "(cleanup -> api)[0]"
+#         description: controller.abort() hủy Request 1 đang chờ trên mạng.
+#       - edge: "(watcher -> api)[0]"
+#         description: Lượt 2 gửi Request 2 (?q=vue) sạch sẽ.
+#       - edge: "(api -> ui)[0]"
+#         description: Chỉ Request 2 hoàn tất và cập nhật UI khớp đúng với "vue".
+# @endflow
+direction: right
+
+user: "Người dùng\n(Đổi keyword)"
+watcher: "Watcher\n(watch / watchEffect)"
+cleanup: "Hàm cleanup\n(AbortController)"
+api: "Máy chủ API"
+ui: "State & Giao diện\n(results)"
+
+user -> watcher: "Thay đổi state"
+watcher -> cleanup: "Chạy cleanup lượt cũ"
+cleanup -> api: "abort() request cũ"
+watcher -> api: "fetch() request mới"
+api -> ui: "Trả kết quả mới"
+api -> ui: "Trả kết quả cũ (ghi đè)"
+```
+
+Sơ đồ trên minh họa thứ tự logic của race condition và thao tác hủy request, với các con số 150 ms / 900 ms chỉ mang tính ví dụ minh họa.
+
+### Dùng onWatcherCleanup và onCleanup đúng phiên bản Vue
+
+Vue chạy hàm cleanup bạn đăng ký ở đúng **hai thời điểm**:
+
+1. Ngay **trước** khi watcher chạy lại cho lượt mới (khi phụ thuộc thay đổi).
+2. Khi watcher bị **dừng** (do component unmount hoặc bạn gọi thủ công hàm `stop()`).
+
+Vue 3 có hai cách đăng ký hàm cleanup: **`onWatcherCleanup()`** và tham số **`onCleanup`**. Bạn cần nắm rõ khác biệt về phiên bản và ràng buộc đồng bộ giữa hai cách này để không bị lỗi khi áp dụng vào dự án thực tế.
+
+<Callout type="warn" title="Lưu ý phiên bản và quy tắc gọi đồng bộ cho onWatcherCleanup">
+  - **`onWatcherCleanup()` chỉ được hỗ trợ từ Vue 3.5 trở lên.** Nếu dự án của bạn đang dùng Vue 3.4 hoặc cũ hơn, import `onWatcherCleanup` từ `'vue'` sẽ lỗi; hãy dùng tham số `onCleanup`.
+  - **`onWatcherCleanup()` bắt buộc phải gọi đồng bộ** trong lúc thân hàm `watch` hoặc `watchEffect` đang chạy — tức là **không được gọi sau lệnh `await`** trong hàm `async`. Nếu đặt sau `await`, ngữ cảnh watcher hiện hành đã biến mất nên Vue không thể đăng ký hàm dọn dẹp và sẽ cảnh báo ở chế độ dev.
+  - Ngược lại, tham số **`onCleanup`** (tham số thứ 3 của callback `watch` và tham số thứ 1 của `watchEffect`) có sẵn từ **Vue 3.0+**, gắn chặt vào chính phiên bản watcher đó nên không bị ràng buộc gọi đồng bộ như `onWatcherCleanup`. Dù vậy, bạn vẫn nên luôn đăng ký cleanup **trước `await`** để có thể hủy ngay tác vụ đang chạy giữa chừng.
+</Callout>
+
+Bảng dưới đây tóm tắt nhanh để bạn chọn đúng cách cho dự án của mình:
+
+| Tiêu chí | `onWatcherCleanup(fn)` | Tham số `onCleanup(fn)` |
+| --- | --- | --- |
+| Phiên bản Vue yêu cầu | **Vue 3.5+** | Mọi bản **Vue 3.0+** |
+| Vị trí gọi hợp lệ | Bắt buộc đồng bộ (**trước `await` đầu tiên**) | Gắn theo closure của watcher (vẫn nên gọi trước `await`) |
+| Tách hàm helper dùng chung | Rất tiện — gọi trực tiếp trong helper mà không cần truyền thêm tham số `onCleanup` | Phải truyền `onCleanup` xuống làm tham số của helper |
+| Tùy chọn tắt cảnh báo | Hỗ trợ tham số thứ 2 `failSilently?: boolean` | Không cần |
+
+Hãy xem cùng một bài toán hủy `fetch()` bằng `AbortController` được viết theo cả hai cách:
+
+<Tabs items={['onWatcherCleanup (Vue 3.5+)', 'Tham số onCleanup (Vue 3.0+)']}>
+  <Tab value="onWatcherCleanup (Vue 3.5+)">
+```vue
+<script setup>
+import { onWatcherCleanup, ref, watch } from 'vue'
+
+const productId = ref('SP-01')
+const product = ref(null)
+const errorMessage = ref('')
+
+watch(
+  productId,
+  async (newId) => {
+    const controller = new AbortController()
+    errorMessage.value = ''
+
+    // ĐÚNG: đăng ký đồng bộ TRƯỚC lệnh await đầu tiên
+    onWatcherCleanup(() => {
+      controller.abort()
+    })
+
+    try {
+      const res = await fetch(`/api/products/${newId}`, {
+        signal: controller.signal,
+      })
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      product.value = await res.json()
+    } catch (err) {
+      // Bỏ qua AbortError vì đây là lỗi do chính cleanup chủ động hủy
+      if (err instanceof Error && err.name === 'AbortError') return
+      errorMessage.value = 'Không thể tải thông tin sản phẩm.'
+    }
+  },
+  { immediate: true }
+)
+</script>
+```
+  </Tab>
+  <Tab value="Tham số onCleanup (Vue 3.0+)">
+```vue
+<script setup>
+import { ref, watch, watchEffect } from 'vue'
+
+const productId = ref('SP-01')
+const product = ref(null)
+const errorMessage = ref('')
+
+// Với watch(): onCleanup là tham số thứ 3
+watch(
+  productId,
+  async (newId, _oldId, onCleanup) => {
+    const controller = new AbortController()
+    errorMessage.value = ''
+
+    onCleanup(() => {
+      controller.abort()
+    })
+
+    try {
+      const res = await fetch(`/api/products/${newId}`, {
+        signal: controller.signal,
+      })
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      product.value = await res.json()
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') return
+      errorMessage.value = 'Không thể tải thông tin sản phẩm.'
+    }
+  },
+  { immediate: true }
+)
+
+// Với watchEffect(): onCleanup là tham số thứ 1
+watchEffect((onCleanup) => {
+  const timer = setInterval(() => {
+    console.log('Đang theo dõi sản phẩm:', productId.value)
+  }, 5000)
+
+  onCleanup(() => clearInterval(timer))
+})
+</script>
+```
+  </Tab>
+</Tabs>
+
+Nếu dự án của bạn đã lên **Vue 3.5+**, `onWatcherCleanup()` rất sạch khi bạn muốn tách các hàm tiện ích (ví dụ `fetchWithCancel(url)`) tự đăng ký cleanup bên trong mà không phải chuyền tay tham số `onCleanup` qua nhiều lớp. Nếu dự án là thư viện dùng chung hoặc chưa nâng lên Vue 3.5, hãy dùng tham số **`onCleanup`** để đảm bảo tương thích trọn vẹn.
+
+## Thời điểm callback chạy với flush và vòng đời watcher
+
+Giống như việc cập nhật DOM, Vue **gom lô (batch)** các callback của watcher để tránh chạy trùng lặp. Nếu trong một hàm đồng bộ bạn `push()` 100 phần tử vào một mảng đang được watch, watcher chỉ chạy **1 lần duy nhất** sau khi khối đồng bộ kết thúc — trừ khi bạn chủ động đổi chế độ `flush`.
+
+### Phân biệt pre và post và sync
+
+Tùy chọn `flush` quyết định callback watcher chạy ở mốc nào so với lượt cập nhật DOM của component:
+
+| Chế độ `flush` | Alias cho `watchEffect` | Thời điểm callback chạy | Trạng thái DOM của component | Khi nào nên dùng |
+| --- | --- | --- | --- | --- |
+| `'pre'` (mặc định) | `watchEffect()` | Sau cập nhật component cha (nếu có) và **trước** khi DOM component hiện tại cập nhật | DOM **cũ** (chưa vá thay đổi mới) | 95% trường hợp: gọi API, cập nhật state khác, lưu storage |
+| `'post'` | `watchPostEffect()` | **Sau** khi Vue cập nhật xong DOM của component hiện tại | DOM **mới** (đã phản ánh state mới) | Đo chiều cao/rộng, cuộn khung chat (`scrollTop`), focus ô nhập mới hiện ra |
+| `'sync'` | `watchSyncEffect()` | Đồng bộ **ngay lập tức** tại dòng code sửa state, **không gom lô** | Chưa cập nhật DOM | Tình huống rất hiếm (ví dụ vô hiệu hóa cache đơn giản cho biến boolean) |
+
+Hãy xem ví dụ thực tế nơi `flush: 'post'` phát huy tác dụng ngay lập tức: tự động cuộn khung tin nhắn xuống dòng cuối cùng mỗi khi mảng `messages` có thêm tin nhắn mới.
+
+```vue
+<script setup>
+import { ref, watch, watchPostEffect } from 'vue'
+
+const messages = ref([
+  { id: 1, text: 'Chào bạn, đơn hàng đã được xác nhận.' },
+])
+const listEl = ref(null)
+
+// Cách 1: watch kèm { flush: 'post' }
+watch(
+  () => messages.value.length,
+  () => {
+    if (!listEl.value) return
+    // Lúc này thẻ <li> mới đã nằm trong DOM nên scrollHeight chính xác
+    listEl.value.scrollTop = listEl.value.scrollHeight
+  },
+  { flush: 'post' }
+)
+
+// Cách 2: viết gọn bằng watchPostEffect nếu muốn tự track và chạy ngay từ đầu
+// watchPostEffect(() => {
+//   if (messages.value.length && listEl.value) {
+//     listEl.value.scrollTop = listEl.value.scrollHeight
+//   }
+// })
+</script>
+
+<template>
+  <ul ref="listEl" class="chat-list">
+    <li v-for="msg in messages" :key="msg.id">{{ msg.text }}</li>
+  </ul>
+</template>
+```
+
+Nếu bạn bỏ `{ flush: 'post' }` đi, callback sẽ chạy ở pha `'pre'` trước khi Vue gắn thẻ `<li>` mới vào DOM. Kết quả là khung chat luôn cuộn hụt đúng 1 tin nhắn mới nhất.
+
+<Callout type="warn" title="Cẩn thận khi dùng flush: 'sync'">
+  Sync watcher bỏ qua hoàn toàn cơ chế gom lô của Vue. Nếu bạn gắn `flush: 'sync'` cho một mảng rồi chạy vòng lặp `for` đẩy 50 phần tử vào mảng đó, callback sẽ chạy đồng bộ đủ 50 lần ngay giữa vòng lặp. Chỉ dùng `'sync'` khi bạn có lý do thật rõ ràng trên state nguyên thủy đơn giản.
+</Callout>
+
+### Dừng tạm ngưng và bẫy tạo watcher bất đồng bộ
+
+Mọi `watch()` và `watchEffect()` được gọi **đồng bộ** trong `<script setup>` (hoặc `setup()`) đều tự động gắn vào vòng đời của component hiện tại. Khi component bị unmount (gỡ khỏi màn hình), Vue tự dừng watcher và chạy hàm cleanup cuối cùng — bạn không cần tự dọn tay.
+
+Tuy nhiên, có một cái bẫy rất dễ gặp: **nếu bạn tạo watcher bên trong một callback bất đồng bộ** (như `setTimeout`, sau một lệnh `await`, hoặc bên trong một hàm click), Vue **không thể** gắn watcher đó vào component hiện tại. Watcher đó sẽ sống mãi cho tới khi trang tải lại và gây rò rỉ bộ nhớ (memory leak), trừ khi bạn tự gọi hàm dừng nó.
+
+```vue
+<script setup>
+import { onUnmounted, ref, watchEffect } from 'vue'
+
+const count = ref(0)
+
+// 1. Tạo đồng bộ -> Vue TỰ DỪNG khi component unmount
+watchEffect(() => {
+  console.log('Đồng bộ:', count.value)
+})
+
+// 2. Tạo bất đồng bộ -> KHÔNG tự dừng, phải lưu handle và tự stop!
+let stopLateWatcher = null
+const timer = setTimeout(() => {
+  stopLateWatcher = watchEffect(() => {
+    console.log('Bất đồng bộ:', count.value)
+  })
+}, 1000)
+
+onUnmounted(() => {
+  clearTimeout(timer)
+  stopLateWatcher?.()
+})
+</script>
+```
+
+Thực tế thì hầu như không bao giờ bạn cần tạo watcher bất đồng bộ cả. Thay vì đợi dữ liệu tải xong mới gọi `watchEffect()`, hãy khai báo watcher **đồng bộ ngay ở cấp cao nhất** rồi đặt câu lệnh `if` kiểm tra bên trong:
+
+```js
+const config = ref(null)
+
+// Tốt hơn: tạo đồng bộ và kiểm tra điều kiện bên trong
+watchEffect(() => {
+  if (!config.value) return
+  applyTheme(config.value.theme)
+})
+```
+
+Ngoài ra, giá trị trả về của `watch()` và `watchEffect()` là một hàm dừng `stop()` (dùng được ở mọi bản Vue 3). Kể từ **Vue 3.5+**, giá trị trả về đó (`WatchHandle`) còn có thêm các phương thức **`pause()`**, **`resume()`** và **`stop()`** để tạm ngưng rồi bật lại watcher mà không phải tạo lại từ đầu:
+
+```js
+import { ref, watch } from 'vue'
+
+const scrollY = ref(0)
+
+// Vue 3.5+: destructure pause, resume, stop
+const { pause, resume, stop } = watch(scrollY, (y) => {
+  console.log('Vị trí cuộn:', y)
+})
+
+// Tạm ngưng khi mở modal để khỏi tốn công xử lý
+pause()
+
+// Bật lại khi đóng modal
+resume()
+
+// Dừng hẳn khi không còn dùng
+stop()
+```
+
+## Ví dụ thực tế ô tìm kiếm sản phẩm có debounce và hủy request cũ
+
+Hãy ghép toàn bộ kiến thức trong bài vào một component thực tế hay gặp trong mọi dự án: **Ô tìm kiếm sản phẩm** có lọc theo danh mục, **debounce** 300 ms (đợi người dùng ngừng gõ 300 ms rồi mới gọi API để khỏi bắn request trên từng phím), **hủy request cũ** bằng `AbortController` để chống race condition, và **tự cuộn kết quả về đầu** bằng `flush: 'post'` sau khi danh sách mới vẽ xong.
+
+Trước khi đọc code, hãy chú ý ba chi tiết nhỏ nhưng rất quan trọng ở ví dụ này:
+
+- **Một hàm cleanup dọn cả hai thứ:** vừa `clearTimeout(debounceTimer)` (hủy timer nếu người dùng gõ tiếp trong vòng 300 ms), vừa `controller.abort()` (hủy request đang bay trên mạng nếu timer đã kịp nổ).
+- **Bảo vệ biến `loading` khi request cũ bị hủy:** trong khối `finally`, chỉ đặt `loading.value = false` khi `!controller.signal.aborted`. Nếu bỏ điều kiện này, lúc Request 1 bị hủy vì Request 2 vừa gửi đi, khối `finally` của Request 1 sẽ tắt mất trạng thái loading dù Request 2 vẫn đang chạy.
+- **Hai phiên bản cleanup đặt cạnh nhau:** tab đầu dùng `onWatcherCleanup` (Vue 3.5+), tab sau dùng tham số `onCleanup` (chạy trên mọi bản Vue 3).
+
+<Tabs items={['Vue 3.5+ (onWatcherCleanup)', 'Vue 3.0+ (tham số onCleanup)']}>
+  <Tab value="Vue 3.5+ (onWatcherCleanup)">
+```vue
+<script setup>
+import { onWatcherCleanup, ref, watch } from 'vue'
+
+const keyword = ref('')
+const category = ref('all')
+const products = ref([])
+const loading = ref(false)
+const errorMessage = ref('')
+const resultsEl = ref(null)
+
+// 1. Theo dõi tường minh cả từ khóa lẫn danh mục
+watch(
+  [keyword, category],
+  ([rawKeyword, currentCategory]) => {
+    const query = rawKeyword.trim()
+    errorMessage.value = ''
+
+    if (!query) {
+      products.value = []
+      loading.value = false
+      return
+    }
+
+    const controller = new AbortController()
+    loading.value = true
+
+    // Đợi 300 ms sau lần gõ cuối mới gọi API
+    const debounceTimer = setTimeout(async () => {
+      try {
+        const params = new URLSearchParams({
+          q: query,
+          category: currentCategory,
+        })
+        const res = await fetch(`/api/products?${params.toString()}`, {
+          signal: controller.signal,
+        })
+        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+
+        const data = await res.json()
+        products.value = data.items
+      } catch (err) {
+        // Không hiển thị lỗi khi chính cleanup chủ động hủy request cũ
+        if (err instanceof Error && err.name === 'AbortError') return
+        errorMessage.value = 'Không thể tải danh sách sản phẩm. Thử lại sau nhé.'
+      } finally {
+        // Chỉ tắt loading nếu đây vẫn là request mới nhất chưa bị abort
+        if (!controller.signal.aborted) {
+          loading.value = false
+        }
+      }
+    }, 300)
+
+    // Đăng ký đồng bộ (Vue 3.5+): dọn cả timer lẫn request cũ
+    onWatcherCleanup(() => {
+      clearTimeout(debounceTimer)
+      controller.abort()
+    })
+  }
+)
+
+// 2. Sau khi DOM cập nhật danh sách kết quả mới, cuộn khung kết quả lên đầu
+watch(
+  products,
+  () => {
+    if (resultsEl.value) {
+      resultsEl.value.scrollTop = 0
+    }
+  },
+  { flush: 'post' }
+)
+</script>
+
+<template>
+  <section class="product-search">
+    <div class="controls">
+      <input
+        v-model="keyword"
+        type="search"
+        placeholder="Nhập tên sản phẩm..."
+      />
+      <select v-model="category">
+        <option value="all">Tất cả danh mục</option>
+        <option value="keyboard">Bàn phím</option>
+        <option value="mouse">Chuột</option>
+        <option value="monitor">Màn hình</option>
+      </select>
+    </div>
+
+    <p v-if="loading">Đang tìm kiếm...</p>
+    <p v-else-if="errorMessage" role="alert">{{ errorMessage }}</p>
+
+    <ul v-else ref="resultsEl" class="results">
+      <li v-for="item in products" :key="item.id">
+        <strong>{{ item.name }}</strong> — {{ item.price.toLocaleString('vi-VN') }} đ
+      </li>
+    </ul>
+  </section>
+</template>
+```
+  </Tab>
+  <Tab value="Vue 3.0+ (tham số onCleanup)">
+```vue
+<script setup>
+import { ref, watch } from 'vue'
+
+const keyword = ref('')
+const category = ref('all')
+const products = ref([])
+const loading = ref(false)
+const errorMessage = ref('')
+const resultsEl = ref(null)
+
+// Tương thích mọi phiên bản Vue 3 (kể cả Vue < 3.5)
+watch(
+  [keyword, category],
+  ([rawKeyword, currentCategory], _oldValues, onCleanup) => {
+    const query = rawKeyword.trim()
+    errorMessage.value = ''
+
+    if (!query) {
+      products.value = []
+      loading.value = false
+      return
+    }
+
+    const controller = new AbortController()
+    loading.value = true
+
+    const debounceTimer = setTimeout(async () => {
+      try {
+        const params = new URLSearchParams({
+          q: query,
+          category: currentCategory,
+        })
+        const res = await fetch(`/api/products?${params.toString()}`, {
+          signal: controller.signal,
+        })
+        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+
+        const data = await res.json()
+        products.value = data.items
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return
+        errorMessage.value = 'Không thể tải danh sách sản phẩm. Thử lại sau nhé.'
+      } finally {
+        if (!controller.signal.aborted) {
+          loading.value = false
+        }
+      }
+    }, 300)
+
+    onCleanup(() => {
+      clearTimeout(debounceTimer)
+      controller.abort()
+    })
+  }
+)
+
+watch(
+  products,
+  () => {
+    if (resultsEl.value) {
+      resultsEl.value.scrollTop = 0
+    }
+  },
+  { flush: 'post' }
+)
+</script>
+```
+  </Tab>
+</Tabs>
+
+Để ý thêm vì sao ở ví dụ trên mình chọn `watch([keyword, category], ...)` thay vì `watchEffect()`: khi mở màn hình lên với ô `keyword` rỗng, bạn không muốn bắn request thừa ngay lập tức, đồng thời việc ghi rõ `[keyword, category]` đảm bảo các biến như `loading` hay `errorMessage` bên trong callback không vô tình trở thành phụ thuộc gây vòng lặp.
+
+## Lỗi hay gặp và cách sửa
+
+### Truyền thẳng thuộc tính của object reactive vào watch
+
+```js
+const filters = reactive({ page: 1, keyword: '' })
+
+// SAI: filters.page là số 1 tĩnh -> watcher không bao giờ chạy khi page đổi
+watch(filters.page, (newPage) => {
+  fetchList(newPage)
+})
+
+// ĐÚNG: bọc bằng hàm getter
+watch(
+  () => filters.page,
+  (newPage) => {
+    fetchList(newPage)
+  }
+)
+```
+
+Trong môi trường phát triển (dev mode), Vue sẽ in cảnh báo `Invalid watch source: 1`. Mỗi khi thấy cảnh báo này, hãy kiểm tra xem bạn có lỡ truyền `ref.value` hoặc `reactiveObj.prop` thay vì `ref` hoặc getter hay không.
+
+### Đọc biến reactive sau await trong watchEffect
+
+```js
+// SAI: locale.value đọc sau await nên đổi ngôn ngữ sẽ không gọi lại API
+watchEffect(async () => {
+  const token = await getAuthToken()
+  const res = await fetch(`/api/menu?lang=${locale.value}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  menu.value = await res.json()
+})
+
+// ĐÚNG: đọc locale.value đồng bộ trước await đầu tiên
+watchEffect(async () => {
+  const currentLocale = locale.value
+  const token = await getAuthToken()
+  const res = await fetch(`/api/menu?lang=${currentLocale}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  menu.value = await res.json()
+})
+```
+
+### Gọi onWatcherCleanup sau await hoặc sai phiên bản Vue
+
+```js
+import { onWatcherCleanup, watch } from 'vue'
+
+// SAI: gọi onWatcherCleanup sau lệnh await -> mất ngữ cảnh watcher hiện hành
+watch(roomId, async (id) => {
+  const token = await getSocketToken()
+  const socket = connectRoom(id, token)
+
+  // Cảnh báo runtime & hàm cleanup sẽ KHÔNG chạy khi đổi roomId!
+  onWatcherCleanup(() => socket.close())
+})
+
+// ĐÚNG: dùng cờ hủy / AbortController đăng ký TRƯỚC await, hoặc dùng tham số onCleanup
+watch(roomId, async (id, _oldId, onCleanup) => {
+  let active = true
+  let socket = null
+
+  onCleanup(() => {
+    active = false
+    socket?.close()
+  })
+
+  const token = await getSocketToken()
+  if (!active) return // roomId đã đổi trong lúc chờ lấy token
+  socket = connectRoom(id, token)
+})
+```
+
+Cách đặt biến cờ `active` kết hợp `onCleanup` ở trên xử lý trọn vẹn cả trường hợp `roomId` đổi ngay trong khoảng thời gian chờ `getSocketToken()` lẫn trường hợp `roomId` đổi sau khi `socket` đã mở. Ngoài ra, hãy kiểm tra phiên bản `vue` trong `package.json`: chỉ dùng `onWatcherCleanup` khi phiên bản là **3.5.0 trở lên**.
+
+### Lạm dụng watch để tính state dẫn xuất thay vì computed
+
+```js
+// KHÔNG NÊN: tạo thêm ref fullName và đồng bộ thủ công bằng watch
+const firstName = ref('Minh')
+const lastName = ref('Anh')
+const fullName = ref('Minh Anh')
+
+watch([firstName, lastName], ([first, last]) => {
+  fullName.value = `${first} ${last}`
+})
+
+// ĐÚNG: gọn hơn, tự cache, luôn đồng bộ
+const fullNameComputed = computed(() => `${firstName.value} ${lastName.value}`)
+```
+
+Dùng `watch` để đồng bộ state dẫn xuất dễ tạo ra trạng thái trung gian không nhất quán (lúc chưa xả hàng đợi microtask) và tăng nguy cơ vòng lặp watch lẫn nhau khi hai watcher cùng sửa state của nhau.
+
+### Quên xử lý AbortError và tắt nhầm trạng thái loading
+
+Khi gọi `controller.abort()`, lời gọi `fetch()` sẽ ném ra ngoại lệ có `err.name === 'AbortError'`. Nếu bạn viết `catch (err) { errorMessage.value = 'Có lỗi xảy ra' }` mà không lọc `AbortError`, người dùng sẽ thấy thông báo lỗi đỏ chói nhấp nháy mỗi khi họ gõ nhanh! Tương tự, nếu viết `finally { loading.value = false }` mà không kiểm tra `if (!controller.signal.aborted)`, request cũ bị hủy sẽ tắt mất spinner trong khi request mới nhất vẫn đang chạy.
+
+### So sánh newValue và oldValue khi deep watch cùng một object
+
+```js
+const form = reactive({ email: 'a@example.com' })
+
+watch(form, (newForm, oldForm) => {
+  // Luôn là true vì cả hai cùng trỏ vào cùng một Proxy form!
+  console.log(newForm === oldForm) // true
+})
+```
+
+Nếu bạn thực sự cần biết giá trị cũ và mới của `email`, đừng watch cả `form` — hãy watch chính xác trường đó bằng getter: `watch(() => form.email, (newEmail, oldEmail) => ...)`.
+
+## Bài tập ngắn
+
+Hãy tự phân tích và viết lời giải cho ba bài tập dưới đây (bạn có thể thử nhanh trên [Vue SFC Playground](https://play.vuejs.org/)) trước khi mở phần gợi ý.
+
+### Bài 1 tìm và sửa ba lỗi theo dõi và cleanup
+
+Đoạn `<script setup>` dưới đây có đúng **3 lỗi** liên quan tới chọn nguồn `watch`, async dependency tracking và `onWatcherCleanup`. Hãy chỉ ra từng lỗi và sửa lại cho đúng (giả sử dự án đang dùng Vue 3.5+):
+
+```vue
+<script setup>
+import { onWatcherCleanup, reactive, ref, watch, watchEffect } from 'vue'
+
+const filters = reactive({ page: 1, tag: 'vue' })
+const sortBy = ref('newest')
+const posts = ref([])
+
+// Lỗi 1
+watch(filters.page, (newPage) => {
+  console.log('Chuyển sang trang', newPage)
+})
+
+// Lỗi 2 và Lỗi 3
+watchEffect(async () => {
+  const currentTag = filters.tag
+  const token = await Promise.resolve('demo-token')
+
+  const controller = new AbortController()
+  onWatcherCleanup(() => controller.abort())
+
+  const res = await fetch(
+    `/api/posts?tag=${currentTag}&sort=${sortBy.value}&token=${token}`,
+    { signal: controller.signal }
+  )
+  posts.value = await res.json()
+})
+</script>
+```
+
+<Accordions type="single">
+  <Accordion title="Xem đáp án gợi ý cho Bài 1">
+Ba lỗi trong đoạn code:
+
+1. **`watch(filters.page, ...)`**: truyền trực tiếp giá trị nguyên thủy `1` thay vì hàm getter `() => filters.page`, nên watcher không bao giờ chạy khi `filters.page` thay đổi.
+2. **`sortBy.value` được đọc sau `await`**: `watchEffect` chỉ track các biến đọc đồng bộ trước lệnh `await` đầu tiên, nên đổi `sortBy` sẽ không kích hoạt `watchEffect` chạy lại.
+3. **`onWatcherCleanup(...)` được gọi sau `await`**: `onWatcherCleanup` bắt buộc gọi đồng bộ trước lệnh `await` đầu tiên, nếu đặt sau `await` sẽ mất ngữ cảnh watcher và không hủy được request cũ.
+
+Cách viết lại đúng:
+
+```vue
+<script setup>
+import { onWatcherCleanup, reactive, ref, watch, watchEffect } from 'vue'
+
+const filters = reactive({ page: 1, tag: 'vue' })
+const sortBy = ref('newest')
+const posts = ref([])
+
+watch(
+  () => filters.page,
+  (newPage) => {
+    console.log('Chuyển sang trang', newPage)
+  }
+)
+
+watchEffect(async () => {
+  // Đọc tất cả phụ thuộc và đăng ký cleanup đồng bộ TRƯỚC await đầu tiên
+  const currentTag = filters.tag
+  const currentSort = sortBy.value
+  const controller = new AbortController()
+  onWatcherCleanup(() => controller.abort())
+
+  try {
+    const token = await Promise.resolve('demo-token')
+    if (controller.signal.aborted) return
+
+    const res = await fetch(
+      `/api/posts?tag=${currentTag}&sort=${currentSort}&token=${token}`,
+      { signal: controller.signal }
+    )
+    posts.value = await res.json()
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') return
+    console.error(err)
+  }
+})
+</script>
+```
+  </Accordion>
+</Accordions>
+
+### Bài 2 chống race condition khi xem chi tiết đơn hàng
+
+Giả sử component nhận `orderId = ref('DH-101')` và người dùng có thể bấm liên tục giữa các nút `DH-101`, `DH-102`, `DH-103`. Hãy viết một `watch()` tải dữ liệu từ `/api/orders/${id}` thỏa mãn 4 yêu cầu:
+
+1. Chạy ngay lần đầu khi component khởi tạo.
+2. Tương thích với cả dự án Vue 3.4 (không phụ thuộc vào API chỉ có ở 3.5+).
+3. Hủy request cũ bằng `AbortController` mỗi khi `orderId` đổi hoặc component unmount.
+4. Không báo lỗi giả khi `AbortError` xảy ra và không tắt nhầm `loading` của request mới.
+
+<Accordions type="single">
+  <Accordion title="Xem gợi ý lời giải cho Bài 2">
+Vì cần tương thích cả Vue 3.4, dùng tham số thứ 3 `onCleanup` thay vì `onWatcherCleanup`:
+
+```vue
+<script setup>
+import { ref, watch } from 'vue'
+
+const orderId = ref('DH-101')
+const order = ref(null)
+const loading = ref(false)
+const error = ref('')
+
+watch(
+  orderId,
+  async (newId, _oldId, onCleanup) => {
+    const controller = new AbortController()
+    loading.value = true
+    error.value = ''
+
+    onCleanup(() => {
+      controller.abort()
+    })
+
+    try {
+      const res = await fetch(`/api/orders/${newId}`, {
+        signal: controller.signal,
+      })
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      order.value = await res.json()
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') return
+      error.value = 'Không thể tải chi tiết đơn hàng.'
+    } finally {
+      if (!controller.signal.aborted) {
+        loading.value = false
+      }
+    }
+  },
+  { immediate: true }
+)
+</script>
+```
+  </Accordion>
+</Accordions>
+
+### Bài 3 chọn flush timing cho khung chat tự cuộn
+
+Cho đoạn code sau:
+
+```vue
+<script setup>
+import { ref, watch } from 'vue'
+
+const logs = ref(['Khởi động hệ thống'])
+const logBox = ref(null)
+
+watch(
+  () => logs.value.length,
+  () => {
+    console.log('Số thẻ <li> trong DOM:', logBox.value?.children.length)
+  }
+)
+
+function addTwoLogs() {
+  logs.value.push('Đang kết nối...')
+  logs.value.push('Kết nối thành công')
+}
+</script>
+
+<template>
+  <ul ref="logBox">
+    <li v-for="(item, index) in logs" :key="index">{{ item }}</li>
+  </ul>
+  <button type="button" @click="addTwoLogs">Thêm 2 dòng log</button>
+</template>
+```
+
+1. Khi người dùng bấm nút **Thêm 2 dòng log** một lần, `console.log` chạy mấy lần và in ra số bao nhiêu? Giải thích ngắn gọn vì sao.
+2. Cần sửa đúng 1 tùy chọn nào để `console.log` in ra đúng số thẻ `<li>` mới (`3`) sau khi DOM đã cập nhật?
+
+<Accordions type="single">
+  <Accordion title="Xem giải thích cho Bài 3">
+1. `console.log` chạy **1 lần** (nhờ cơ chế batching của Vue gộp hai lệnh `push` đồng bộ) và in ra **`1`**, không phải `3`. Lý do là mặc định `watch` dùng `flush: 'pre'`, nên callback chạy *trước* khi Vue vá hai thẻ `<li>` mới vào DOM.
+2. Thêm tùy chọn **`{ flush: 'post' }`** vào `watch()`:
+
+```js
+watch(
+  () => logs.value.length,
+  () => {
+    console.log('Số thẻ <li> trong DOM:', logBox.value?.children.length) // 3
+  },
+  { flush: 'post' }
+)
+```
+  </Accordion>
+</Accordions>
+
+## Nguồn chính thức
+
+Toàn bộ cơ chế nguồn theo dõi, async dependency tracking, cleanup, flush timing và các mốc phiên bản Vue 3.4+/3.5+ trong bài được đối chiếu từ tài liệu chính thức của Vue 3:
+
+- [Watchers — Vue.js Guide](https://vuejs.org/guide/essentials/watchers.html): hướng dẫn chính thức về `watch()`, `watchEffect()`, deep/eager/once watchers, side effect cleanup (`onWatcherCleanup` và `onCleanup`), flush timing và dừng watcher.
+- [Reactivity API: Core — Vue.js API](https://vuejs.org/api/reactivity-core.html): đặc tả đầy đủ kiểu dữ liệu và tùy chọn cho `watch()`, `watchEffect()`, `watchPostEffect()`, `watchSyncEffect()`, `WatchHandle` (`pause`/`resume`/`stop`) và `onWatcherCleanup()`.
+- [Reactivity in Depth — Vue.js Guide](https://vuejs.org/guide/extras/reactivity-in-depth.html): chi tiết cách debug watcher với `onTrack` / `onTrigger` và cách hệ thống reactivity hoạt động bên dưới.
+
+## Bước tiếp theo
+
+Khi đã làm chủ side effect với `watch` và `watchEffect`, bạn có thể đi tiếp vào vòng đời component, truy cập phần tử DOM và cách gom logic reactive tái sử dụng:
+
+<Cards>
+  <Card
+    title="Lifecycle và template refs"
+    href="/docs/reactivity-va-composition-api/lifecycle-va-template-refs"
+    description="Dùng các lifecycle hooks đúng thời điểm và kết hợp template ref an toàn khi component mount hoặc unmount."
+  />
+  <Card
+    title="Composables"
+    href="/docs/reactivity-va-composition-api/composables"
+    description="Đóng gói state, watch và cleanup thành các hàm tái sử dụng gọn gàng giữa nhiều component."
+  />
+  <Card
+    title="Giá trị dẫn xuất với computed"
+    href="/docs/reactivity-va-composition-api/computed"
+    description="Ôn lại ranh giới giữa trạng thái dẫn xuất có cache và side effect trong Vue 3."
+  />
+  <Card
+    title="Tải dữ liệu từ API"
+    href="/docs/routing-va-trang-thai/tai-du-lieu-tu-api"
+    description="Áp dụng watcher, hủy request cũ và xử lý trạng thái loading/error vào luồng gọi API thực tế."
+  />
+</Cards>

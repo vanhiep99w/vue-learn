@@ -3,8 +3,987 @@ title: "Sự kiện và v-model"
 description: "Xử lý sự kiện, dùng modifiers và liên kết các kiểu input với state."
 ---
 
-Xử lý sự kiện, dùng modifiers và liên kết các kiểu input với state.
+import { Accordion, Accordions } from 'fumadocs-ui/components/accordion';
+
+Hình dung bạn đang làm một màn hình giỏ hàng có nút xóa nằm bên trong thẻ sản phẩm, ô nhập số lượng và biểu mẫu xác nhận đơn. Chỉ một chút sơ suất khi gắn sự kiện cũng đủ gây loạt lỗi khó chịu: bấm nút "Xóa" lại mở luôn trang chi tiết sản phẩm, bấm nút gửi làm trình duyệt tải lại cả trang, còn ô số lượng thì khiến phép cộng `1 + 1` ra chuỗi `"11"`.
+
+Vue 3 giải quyết nhóm bài toán tương tác này bằng hai directive (chỉ thị gắn trực tiếp trên thẻ HTML trong template): `v-on` (viết tắt `@`) để lắng nghe sự kiện DOM và `v-model` để đồng bộ dữ liệu hai chiều giữa các thẻ biểu mẫu với state. Bài này giúp bạn dùng đúng cả hai công cụ, chọn đúng modifier cho từng tình huống và tránh những bẫy phổ biến khi làm form thực tế.
 
 <Callout type="info">
-  Đây là bài khung. Nội dung, ví dụ và bài thực hành sẽ được bổ sung ở lượt biên soạn chi tiết.
+  Toàn bộ ví dụ trong bài dùng Vue 3 Composition API với `<script setup>`. Bạn nên nắm trước `ref()`, `computed()` và cú pháp directive từ [Cú pháp template](./cu-phap-template.mdx) và [Điều kiện, danh sách và key](./dieu-kien-danh-sach-key.mdx). Bài này tập trung vào sự kiện DOM và các thẻ input chuẩn HTML; phần thiết kế `v-model` cho component tùy chỉnh bằng `defineModel()` nằm ở bài [Component v-model](../thiet-ke-component/component-v-model.mdx).
 </Callout>
+
+## Mục lục
+
+- [Lắng nghe sự kiện với v-on](#lắng-nghe-sự-kiện-với-v-on)
+  - [Method handler và inline handler](#method-handler-và-inline-handler)
+  - [Truyền tham số kèm đối tượng sự kiện gốc](#truyền-tham-số-kèm-đối-tượng-sự-kiện-gốc)
+- [Event modifiers, phím bấm và chuột](#event-modifiers-phím-bấm-và-chuột)
+  - [Event modifiers kiểm soát luồng sự kiện DOM](#event-modifiers-kiểm-soát-luồng-sự-kiện-dom)
+  - [Thứ tự ghép modifier quan trọng thế nào](#thứ-tự-ghép-modifier-quan-trọng-thế-nào)
+  - [Key modifiers, phím hệ thống và nút chuột](#key-modifiers-phím-hệ-thống-và-nút-chuột)
+- [Liên kết dữ liệu hai chiều với v-model](#liên-kết-dữ-liệu-hai-chiều-với-v-model)
+  - [Cơ chế bên dưới của v-model](#cơ-chế-bên-dưới-của-v-model)
+  - [Ô nhập văn bản, textarea và lưu ý bộ gõ tiếng Việt](#ô-nhập-văn-bản-textarea-và-lưu-ý-bộ-gõ-tiếng-việt)
+  - [Checkbox đơn và nhóm checkbox](#checkbox-đơn-và-nhóm-checkbox)
+  - [Radio button và thẻ select](#radio-button-và-thẻ-select)
+  - [Ràng buộc giá trị động không chỉ là chuỗi](#ràng-buộc-giá-trị-động-không-chỉ-là-chuỗi)
+  - [Các modifier của v-model](#các-modifier-của-v-model)
+- [Ví dụ thực tế với biểu mẫu tạo phiếu hỗ trợ](#ví-dụ-thực-tế-với-biểu-mẫu-tạo-phiếu-hỗ-trợ)
+- [Lỗi hay gặp và cách tránh](#lỗi-hay-gặp-và-cách-tránh)
+  - [Nhầm giữa tham chiếu hàm và lời gọi hàm trong v-on](#nhầm-giữa-tham-chiếu-hàm-và-lời-gọi-hàm-trong-v-on)
+  - [Đặt nhầm thứ tự .prevent.self hoặc ghép .passive với .prevent](#đặt-nhầm-thứ-tự-preventself-hoặc-ghép-passive-với-prevent)
+  - [Dùng nội suy trong textarea hoặc dựa vào thuộc tính value ban đầu](#dùng-nội-suy-trong-textarea-hoặc-dựa-vào-thuộc-tính-value-ban-đầu)
+  - [Hiểu nhầm cách hoạt động của .number và state rỗng trên select](#hiểu-nhầm-cách-hoạt-động-của-number-và-state-rỗng-trên-select)
+- [Bài tập ngắn](#bài-tập-ngắn)
+  - [Bài 1 kiểm soát sự kiện nổi bọt và phím tắt](#bài-1-kiểm-soát-sự-kiện-nổi-bọt-và-phím-tắt)
+  - [Bài 2 thiết kế nhóm input chọn cấu hình gói dịch vụ](#bài-2-thiết-kế-nhóm-input-chọn-cấu-hình-gói-dịch-vụ)
+  - [Bài 3 tìm và sửa lỗi liên kết form với v-model](#bài-3-tìm-và-sửa-lỗi-liên-kết-form-với-v-model)
+- [Nguồn chính thức](#nguồn-chính-thức)
+- [Bước tiếp theo](#bước-tiếp-theo)
+
+## Lắng nghe sự kiện với v-on
+
+Để chạy mã JavaScript khi người dùng bấm nút, gửi form hay gõ phím, bạn dùng directive `v-on:ten-su-kien="handler"`, hoặc dạng viết tắt phổ biến hơn rất nhiều là `@ten-su-kien="handler"`. Trong dự án Vue thực tế, gần như mọi nhóm đều thống nhất dùng ký hiệu `@` cho gọn và dễ đọc.
+
+### Method handler và inline handler
+
+Vue phân biệt hai kiểu giá trị bạn đưa vào `@click`: **method handler** (truyền tên hàm hoặc đường dẫn thuộc tính trỏ tới hàm, như `submitOrder` hay `cart.clear`) và **inline handler** (viết biểu thức JavaScript thực thi trực tiếp, như `quantity++` hoặc `removeItem(item.id)`).
+
+```vue
+<script setup>
+import { ref } from 'vue'
+
+const quantity = ref(1)
+const lastAction = ref('Chưa có thao tác')
+
+function handleReset(event) {
+  quantity.value = 1
+  // Method handler tự nhận đối tượng Event gốc của DOM ở tham số đầu tiên
+  lastAction.value = `Đã đặt lại từ nút: ${event.currentTarget.textContent.trim()}`
+}
+</script>
+
+<template>
+  <div class="counter">
+    <!-- Inline handler: gọn cho biểu thức cập nhật đơn giản -->
+    <button type="button" @click="quantity = Math.max(1, quantity - 1)">-</button>
+    <span>{{ quantity }}</span>
+    <button type="button" @click="quantity++">+</button>
+
+    <!-- Method handler: truyền tên hàm, không có dấu () -->
+    <button type="button" @click="handleReset">Đặt lại</button>
+    <p>{{ lastAction }}</p>
+  </div>
+</template>
+```
+
+Trình biên dịch Vue nhận diện method handler dựa trên việc biểu thức có phải là tên định danh hoặc đường dẫn truy cập thuộc tính hợp lệ hay không (ví dụ `handleReset`, `actions.reset`, `actions['reset']`). Khi là method handler, Vue tự truyền đối tượng `Event` gốc của trình duyệt vào làm tham số thứ nhất. Ngược lại, khi bạn viết `@click="handleReset()"` (có cặp ngoặc tròn), Vue coi đó là một lời gọi inline handler và **không tự truyền** đối tượng `Event` vào hàm nữa.
+
+Mình khuyên mặc định chọn **method handler** cho mọi thao tác có từ hai dòng logic trở lên, có nhánh điều kiện, hoặc có gọi API. Chỉ dùng inline handler khi bạn cần bật tắt một cờ boolean ngắn gọn (`showMenu = !showMenu`), tăng giảm bộ đếm, hoặc truyền thêm tham số vào một hàm đã khai báo trong `<script setup>`.
+
+### Truyền tham số kèm đối tượng sự kiện gốc
+
+Khi lặp danh sách bằng `v-for`, bạn thường cần truyền `item.id` vào hàm xử lý, đồng thời vẫn muốn đọc thông tin từ đối tượng sự kiện DOM (chẳng hạn kiểm tra phím bổ trợ hoặc lấy phần tử vừa bấm). Trong inline handler, Vue cung cấp hai cách sạch như nhau: truyền biến đặc biệt `$event` hoặc bọc bằng một arrow function.
+
+```vue
+<script setup>
+import { ref } from 'vue'
+
+const items = ref([
+  { id: 'sp-1', name: 'Bàn phím cơ' },
+  { id: 'sp-2', name: 'Chuột không dây' },
+])
+
+function selectItem(id, event) {
+  const isMultiSelect = event.ctrlKey || event.metaKey
+  console.log({ id, isMultiSelect, tag: event.currentTarget.tagName })
+}
+</script>
+
+<template>
+  <ul>
+    <li v-for="item in items" :key="item.id">
+      <!-- Cách 1: dùng biến đặc biệt $event -->
+      <button type="button" @click="selectItem(item.id, $event)">
+        Chọn {{ item.name }}
+      </button>
+
+      <!-- Cách 2: dùng arrow function (rõ ràng hơn với TypeScript) -->
+      <button type="button" @click="(event) => selectItem(item.id, event)">
+        Chọn nhanh
+      </button>
+    </li>
+  </ul>
+</template>
+```
+
+Cả hai cách đều tạo ra kết quả giống nhau lúc chạy. Nếu dự án dùng TypeScript và bạn muốn IDE tự suy luận kiểu `MouseEvent` hay `KeyboardEvent` ngay trong template, cách viết arrow function `(event) => ...` thường dễ đọc và ít gây nhầm hơn.
+
+## Event modifiers, phím bấm và chuột
+
+Trong JavaScript thuần, đầu các hàm xử lý sự kiện thường lặp đi lặp lại mấy dòng thủ tục như `event.preventDefault()` hoặc `event.stopPropagation()`. Vue tách hẳn phần điều phối DOM đó ra khỏi logic nghiệp vụ bằng **modifiers** (hậu tố nối bằng dấu chấm sau tên sự kiện). Nhờ vậy, hàm trong `<script setup>` chỉ cần tập trung vào xử lý dữ liệu.
+
+### Event modifiers kiểm soát luồng sự kiện DOM
+
+Khi bạn bấm vào một nút nằm bên trong một thẻ cha, trình duyệt thực thi cơ chế **event bubbling** (sự kiện nổi bọt): sự kiện bắn ở nút con trước, sau đó lan dần lên từng phần tử cha tới tận `document`. Đó là lý do bấm nút "Xóa" nằm trong một thẻ sản phẩm có gắn `@click="openDetail"` sẽ kích hoạt luôn hàm mở chi tiết nếu bạn không chặn lại.
+
+Sơ đồ dưới đây minh họa đường đi của sự kiện `click` trong tình huống đó. Chuyển giữa các tab để thấy cách `.stop` và `.self` can thiệp ở hai vị trí khác nhau.
+
+```d2 mode=tabs title="Sự kiện click nổi bọt trên cây DOM và tác dụng của .stop, .self"
+direction: right
+
+btn: "1. Bấm nút Xóa\n(<button>)"
+row: "2. Dòng sản phẩm\n(<div class='row'>)"
+card: "3. Thẻ sản phẩm\n(<article @click='openDetail'>)"
+result: "Kết quả:\nChạy cả xóa lẫn openDetail()"
+
+btn -> row: "Sự kiện nổi bọt lên cha"
+row -> card: "Tiếp tục nổi bọt"
+card -> result: "Kích hoạt handler trên thẻ"
+
+scenarios: {
+  "Gắn @click.stop ở nút": {
+    btn: "1. Bấm nút Xóa\n(<button @click.stop='remove'>)"
+    row: "2. Dòng sản phẩm\n(Không nhận được sự kiện)"
+    card: "3. Thẻ sản phẩm\n(Không kích hoạt openDetail)"
+    result: "Kết quả:\nChỉ chạy remove(), chặn tại nút"
+
+    (btn -> row)[0]: "stopPropagation() chặn tại đây"
+    (row -> card)[0]: "Bị bỏ qua"
+    (card -> result)[0]: "Không chạy"
+  }
+  "Gắn @click.self ở thẻ": {
+    btn: "1. Bấm nút Xóa\n(event.target = button)"
+    row: "2. Dòng sản phẩm\n(Sự kiện vẫn nổi bọt)"
+    card: "3. Thẻ sản phẩm\n(@click.self: target !== currentTarget)"
+    result: "Kết quả:\nopenDetail() bị bỏ qua khi bấm con"
+
+    (btn -> row)[0]: "Nổi bọt bình thường"
+    (row -> card)[0]: "Tới thẻ cha nhưng lệch target"
+    (card -> result)[0]: "Chỉ chạy khi bấm trực tiếp vùng thẻ"
+  }
+}
+```
+
+Bảng sau tóm tắt sáu event modifier tích hợp sẵn của Vue 3 và đúng tình huống nên dùng:
+
+| Modifier | Tương đương DOM | Khi nào nên dùng |
+| --- | --- | --- |
+| `.stop` | `event.stopPropagation()` | Chặn sự kiện nổi bọt lên phần tử cha (ví dụ nút Xóa nằm trong thẻ có `@click`). |
+| `.prevent` | `event.preventDefault()` | Chặn hành vi mặc định của trình duyệt (phổ biến nhất là `@submit.prevent` trên `<form>` để tránh tải lại trang). |
+| `.self` | Kiểm tra `event.target === event.currentTarget` | Chỉ chạy khi người dùng tương tác trực tiếp lên chính thẻ này (ví dụ bấm nền tối backdrop của modal để đóng, còn bấm vào hộp nội dung bên trong thì không đóng). |
+| `.capture` | `{ capture: true }` | Nghe sự kiện ở **capture phase** (pha đi từ phần tử ngoài vào trong, trước khi tới phần tử đích). |
+| `.once` | `{ once: true }` | Handler chỉ chạy tối đa một lần duy nhất rồi tự gỡ lắng nghe. |
+| `.passive` | `{ passive: true }` | Báo trước cho trình duyệt rằng handler **không gọi** `preventDefault()`, giúp cuộn trang (`scroll`, `touchmove`) mượt hơn trên thiết bị di động. |
+
+Một ví dụ kinh điển cho `.self` là đóng hộp thoại modal khi bấm ra vùng nền mờ bên ngoài:
+
+```vue
+<template>
+  <!-- Bấm đúng lớp backdrop mới đóng; bấm vào hộp .modal-panel bên trong thì không -->
+  <div v-if="isOpen" class="modal-backdrop" @click.self="isOpen = false">
+    <div class="modal-panel">
+      <h3>Xác nhận hủy đơn</h3>
+      <button type="button" @click="confirmCancel">Đồng ý</button>
+    </div>
+  </div>
+</template>
+```
+
+Bạn cũng có thể viết modifier mà **không cần giá trị handler** khi chỉ muốn chặn hành vi mặc định, chẳng hạn `<form @submit.prevent></form>`.
+
+### Thứ tự ghép modifier quan trọng thế nào
+
+Vue sinh mã kiểm tra modifier theo **đúng thứ tự bạn viết từ trái sang phải**. Vì vậy, ghép `.prevent` và `.self` theo hai thứ tự khác nhau sẽ cho ra hai hành vi khác hẳn nhau:
+
+```vue
+<!-- 1. Chặn hành vi mặc định trên chính <div> VÀ mọi phần tử con (ví dụ thẻ <a> bên trong),
+     sau đó mới kiểm tra có phải bấm trực tiếp lên <div> hay không -->
+<div @click.prevent.self="onCardClick">
+  <a href="/chi-tiet">Xem chi tiết</a>
+</div>
+
+<!-- 2. Kiểm tra bấm trực tiếp lên <div> trước; nếu bấm vào thẻ <a> con thì thoát luôn,
+     nên thẻ <a> vẫn điều hướng bình thường -->
+<div @click.self.prevent="onCardClick">
+  <a href="/chi-tiet">Xem chi tiết</a>
+</div>
+```
+
+Nếu bạn thấy một đường link hay ô checkbox nằm bên trong vùng có `@click.prevent.self` đột nhiên "chết đứng" không bấm được, khả năng cao là do đặt `.prevent` đứng trước `.self`. Hãy đảo lại thành `.self.prevent` hoặc tách handler ra đúng thẻ cần xử lý.
+
+### Key modifiers, phím hệ thống và nút chuột
+
+Khi xử lý sự kiện bàn phím (`@keydown`, `@keyup`), bạn có thể lọc đúng phím mong muốn bằng tên chuẩn của thuộc tính `KeyboardEvent.key` viết theo dạng **kebab-case** (chữ thường nối bằng gạch ngang), ví dụ `@keydown.page-down="nextPage"`. Với các phím dùng thường xuyên, Vue có sẵn bí danh ngắn gọn:
+
+- `.enter`, `.tab`, `.esc`, `.space`
+- `.delete` (bắt cả phím **Delete** lẫn **Backspace**)
+- `.up`, `.down`, `.left`, `.right`
+
+Ngoài phím ký tự, Vue hỗ trợ bốn **system modifier keys** (phím bổ trợ hệ thống): `.ctrl`, `.alt`, `.shift` và `.meta` (phím Command `⌘` trên macOS hoặc Windows `⊞` trên Windows). Bạn ghép chúng với phím thường hoặc sự kiện chuột để tạo phím tắt tự nhiên như trong ứng dụng desktop:
+
+```vue
+<template>
+  <!-- Nhấn Enter để thêm thẻ tag -->
+  <input
+    v-model="tagInput"
+    placeholder="Nhập tag rồi nhấn Enter..."
+    @keydown.enter="addTag"
+    @keydown.esc="tagInput = ''"
+  />
+
+  <!-- Nhấn Ctrl + Enter để gửi nhanh bình luận -->
+  <textarea
+    v-model="comment"
+    placeholder="Viết bình luận (Ctrl + Enter để gửi)"
+    @keydown.ctrl.enter="submitComment"
+  ></textarea>
+
+  <!-- Chỉ chạy khi giữ đúng Ctrl + Click, không giữ thêm Shift hay Alt -->
+  <button type="button" @click.ctrl.exact="selectMultiple">
+    Chọn thêm
+  </button>
+
+  <!-- Chỉ chạy khi Click mà KHÔNG giữ bất kỳ phím hệ thống nào -->
+  <button type="button" @click.exact="selectSingle">
+    Chọn một mục
+  </button>
+</template>
+```
+
+Điểm cần để ý là hành vi của phím hệ thống khi gắn lên `@keyup`: sự kiện chỉ kích hoạt nếu phím hệ thống **vẫn đang được giữ** vào thời điểm phím khác được nhả ra. Do đó, `@keyup.ctrl` không chạy khi bạn thả riêng phím Ctrl; với tổ hợp phím tắt như Ctrl + Enter hay Ctrl + S, bạn nên dùng `@keydown.ctrl.enter` thay vì `@keyup`.
+
+Modifier `.exact` đặc biệt hữu ích khi một thành phần có nhiều tổ hợp phím tắt trùng gốc (ví dụ `Click` chọn một dòng, `Ctrl + Click` chọn thêm dòng, `Ctrl + Shift + Click` chọn cả dải). Không có `.exact`, thao tác `Ctrl + Shift + Click` cũng sẽ thỏa mãn luôn `@click.ctrl`.
+
+Cuối cùng, với sự kiện chuột, Vue cung cấp ba modifier `.left` (nút chuột chính), `.right` (nút chuột phụ) và `.middle` (nút cuộn giữa). Chẳng hạn `@click.right.prevent="openContextMenu"` giúp bạn mở menu chuột phải tùy chỉnh mà không hiện menu mặc định của trình duyệt.
+
+## Liên kết dữ liệu hai chiều với v-model
+
+Khi làm việc với biểu mẫu, bạn gần như lúc nào cũng cần làm hai việc lặp lại trên từng ô nhập liệu: hiển thị giá trị hiện tại của state ra DOM, và cập nhật lại state mỗi khi người dùng gõ hoặc chọn giá trị mới. Viết tay hai chiều đó cho một form 10 trường rất dài dòng và dễ lệch tên biến. `v-model` gom gọn cả hai chiều vào một directive duy nhất.
+
+### Cơ chế bên dưới của v-model
+
+`v-model` không phải phép màu bí ẩn. Ở lúc biên dịch, Vue biến `v-model` thành một cặp **thuộc tính DOM + sự kiện lắng nghe** tương ứng với từng loại thẻ HTML:
+
+| Loại thẻ biểu mẫu | Thuộc tính Vue bind xuống DOM | Sự kiện Vue lắng nghe để cập nhật state |
+| --- | --- | --- |
+| `<input type="text">` (và `email`, `search`, `password`, `url`, `number`), `<textarea>` | `value` | `input` (hoặc `change` nếu có `.lazy`) |
+| `<input type="checkbox">`, `<input type="radio">` | `checked` | `change` |
+| `<select>` | `value` | `change` |
+
+Nói cách khác, dòng `<input v-model="keyword" />` tương đương trực tiếp với cách viết thủ công:
+
+```vue
+<input
+  :value="keyword"
+  @input="keyword = $event.target.value"
+/>
+```
+
+Sơ đồ dưới đây tóm tắt vòng đồng bộ hai chiều đó trên ba trường hợp hay gặp nhất. Chuyển tab để so sánh mặc định (`input`), khi thêm `.lazy` (`change`) và trên checkbox đơn (`checked`).
+
+```d2 mode=tabs title="Luồng đồng bộ hai chiều của v-model trên thẻ input"
+direction: right
+
+state: "State reactive\nconst keyword = ref('')"
+dom: "Phần tử DOM\n<input :value='keyword'>"
+user: "Người dùng gõ ký tự\n(trừ lúc đang ghép dấu IME)"
+event: "Sự kiện @input\nkeyword = e.target.value"
+
+state -> dom: "1. Đẩy giá trị xuống thuộc tính value"
+dom -> user: "2. Hiển thị trên màn hình"
+user -> event: "3. Phát ngay từng phím gõ"
+event -> state: "4. Cập nhật lại ref"
+
+scenarios: {
+  "Thêm .lazy": {
+    state: "State reactive\nconst keyword = ref('')"
+    dom: "Phần tử DOM\n<input :value='keyword'>"
+    user: "Người dùng gõ xong\nvà blur hoặc nhấn Enter"
+    event: "Sự kiện @change\nkeyword = e.target.value"
+
+    (user -> event)[0]: "3. Chờ sự kiện change"
+    (event -> state)[0]: "4. Cập nhật sau khi nhập xong"
+  }
+  "Checkbox đơn": {
+    state: "State reactive\nconst agreed = ref(false)"
+    dom: "Phần tử DOM\n<input type='checkbox' :checked='agreed'>"
+    user: "Người dùng tick hoặc bỏ tick"
+    event: "Sự kiện @change\nagreed = e.target.checked"
+
+    (state -> dom)[0]: "1. Đẩy boolean xuống thuộc tính checked"
+    (user -> event)[0]: "3. Phát sự kiện change"
+    (event -> state)[0]: "4. Ghi boolean mới vào ref"
+  }
+}
+```
+
+Một hệ quả quan trọng của cơ chế này: **`v-model` luôn coi state trong JavaScript là nguồn chân lý duy nhất** (single source of truth). Nó bỏ qua hoàn toàn các thuộc tính khởi tạo viết tĩnh trên HTML như `value="abc"`, `checked` hay `selected`. Mọi giá trị mặc định của form phải khai báo trong `ref(...)` ở `<script setup>`.
+
+### Ô nhập văn bản, textarea và lưu ý bộ gõ tiếng Việt
+
+Với `<input type="text">` và `<textarea>`, bạn gắn trực tiếp `v-model` vào một `ref` kiểu chuỗi. Riêng `<textarea>`, luôn dùng `v-model` chứ không đặt `{{ ... }}` ở giữa hai thẻ đóng mở.
+
+```vue
+<script setup>
+import { ref } from 'vue'
+
+const fullName = ref('')
+const deliveryNote = ref('')
+</script>
+
+<template>
+  <label>
+    Họ tên người nhận
+    <input v-model="fullName" type="text" placeholder="Nguyễn Minh Anh" />
+  </label>
+
+  <label>
+    Ghi chú giao hàng
+    <!-- Đúng: dùng v-model, không dùng <textarea>{{ deliveryNote }}</textarea> -->
+    <textarea
+      v-model="deliveryNote"
+      rows="3"
+      placeholder="Giao giờ hành chính, gọi trước 15 phút"
+    ></textarea>
+  </label>
+</template>
+```
+
+<Callout type="info" title="Tại sao v-model có độ trễ nhẹ khi gõ tiếng Việt bằng bộ gõ IME?">
+  Với các ngôn ngữ cần bộ gõ tổ hợp ký tự (**IME** — *Input Method Editor*, chẳng hạn Telex/VNI cho tiếng Việt, hay bộ gõ tiếng Nhật, Trung, Hàn), trình duyệt phát sự kiện `compositionstart` trong lúc bạn đang gõ dở một chữ có dấu (ví dụ gõ `t-i-e-e-n-g` để ra chữ `tiếng`). Theo thiết kế chính thức của Vue, `v-model` **không cập nhật state trong suốt phiên ghép dấu IME** để tránh phá hỏng ký tự đang soạn hoặc gọi tìm kiếm bằng chuỗi dở dang; nó chỉ đồng bộ khi ký tự đã chốt (`compositionend`).
+
+  Trong hầu hết form nhập liệu, hành vi này là đúng và nên giữ nguyên. Chỉ khi bạn thực sự cần phản ứng ở từng phím bấm kể cả lúc đang gõ dở IME (ví dụ một bộ đếm ký tự tức thời đặc thù), mới thay `v-model` bằng `:value` kết hợp `@input`.
+</Callout>
+
+### Checkbox đơn và nhóm checkbox
+
+Checkbox có hai kiểu dùng hoàn toàn khác nhau tùy theo kiểu dữ liệu của biến state bạn đưa vào `v-model`:
+
+1. **Một checkbox đơn** bind vào một giá trị `boolean` (`true` hoặc `false`).
+2. **Nhiều checkbox cùng nhóm** bind chung vào một mảng (`ref([])`) hoặc `Set` (`ref(new Set())`); khi người dùng tick vào ô nào, thuộc tính `value` của ô đó được thêm vào tập hợp, và bỏ tick sẽ xóa nó ra.
+
+```vue
+<script setup>
+import { ref } from 'vue'
+
+// 1. Checkbox đơn -> boolean
+const needInvoice = ref(false)
+
+// 2. Nhiều checkbox -> mảng lưu các value đã chọn
+const selectedServices = ref(['goi-qua'])
+</script>
+
+<template>
+  <label>
+    <input v-model="needInvoice" type="checkbox" />
+    Xuất hóa đơn VAT cho đơn hàng này
+  </label>
+
+  <fieldset>
+    <legend>Dịch vụ cộng thêm ({{ selectedServices.length }} mục)</legend>
+
+    <label>
+      <input v-model="selectedServices" type="checkbox" value="goi-qua" />
+      Gói quà tặng
+    </label>
+    <label>
+      <input v-model="selectedServices" type="checkbox" value="bao-hiem" />
+      Bảo hiểm vận chuyển
+    </label>
+    <label>
+      <input v-model="selectedServices" type="checkbox" value="giao-hen-gio" />
+      Giao hẹn giờ
+    </label>
+  </fieldset>
+</template>
+```
+
+Nếu backend yêu cầu checkbox đơn lưu chuỗi cụ thể như `"yes"` / `"no"` thay vì `true` / `false`, Vue có sẵn hai thuộc tính đặc biệt `true-value` và `false-value` (hoặc dạng động `:true-value` / `:false-value`):
+
+```vue
+<input
+  v-model="subscribeStatus"
+  type="checkbox"
+  true-value="subscribed"
+  false-value="unsubscribed"
+/>
+```
+
+Hai thuộc tính này chỉ có tác dụng với `v-model` của Vue, không phải thuộc tính chuẩn của HTML.
+
+### Radio button và thẻ select
+
+Với **radio button**, tất cả các lựa chọn trong cùng nhóm bind vào cùng một biến `ref` đơn lẻ. Mỗi thẻ `<input type="radio">` khai báo `value` riêng; người dùng chọn ô nào thì biến state nhận đúng giá trị đó.
+
+Với **`<select>` đơn**, `v-model` cũng bind vào một biến đơn lẻ. Nếu giá trị khởi tạo của state là chuỗi rỗng `''` không khớp với bất kỳ `<option>` nào, `<select>` sẽ hiển thị ở trạng thái chưa chọn — và trên **iOS**, người dùng sẽ không thể chọn được mục đầu tiên vì Safari iOS không bắn sự kiện `change` cho mục đó. Vì vậy, tài liệu chính thức của Vue luôn khuyến nghị thêm một `<option disabled value="">` làm dòng gợi ý mặc định:
+
+```vue
+<script setup>
+import { ref } from 'vue'
+
+const shippingMethod = ref('standard')
+const city = ref('')
+const preferredSlots = ref([])
+</script>
+
+<template>
+  <!-- Radio button -->
+  <fieldset>
+    <legend>Phương thức giao hàng</legend>
+    <label>
+      <input v-model="shippingMethod" type="radio" value="standard" />
+      Tiêu chuẩn (2–3 ngày)
+    </label>
+    <label>
+      <input v-model="shippingMethod" type="radio" value="express" />
+      Hỏa tốc trong ngày
+    </label>
+  </fieldset>
+
+  <!-- Select đơn: luôn có option disabled value="" khi state khởi tạo rỗng -->
+  <label>
+    Tỉnh / Thành phố
+    <select v-model="city">
+      <option disabled value="">-- Chọn tỉnh / thành phố --</option>
+      <option value="hcm">TP. Hồ Chí Minh</option>
+      <option value="hn">Hà Nội</option>
+      <option value="dn">Đà Nẵng</option>
+    </select>
+  </label>
+
+  <!-- Select nhiều lựa chọn -> bind vào mảng -->
+  <label>
+    Khung giờ có thể nhận (giữ Ctrl/Cmd để chọn nhiều)
+    <select v-model="preferredSlots" multiple>
+      <option value="morning">Buổi sáng (8h–12h)</option>
+      <option value="afternoon">Buổi chiều (13h–17h)</option>
+      <option value="evening">Buổi tối (18h–21h)</option>
+    </select>
+  </label>
+</template>
+```
+
+### Ràng buộc giá trị động không chỉ là chuỗi
+
+Khi viết `value="100"` theo kiểu thuộc tính HTML tĩnh, giá trị bạn nhận được trong state luôn là chuỗi `"100"`. Nếu muốn lưu trực tiếp **số**, **boolean** hoặc cả một **object** vào state khi chọn radio, checkbox hay `<option>`, hãy dùng `v-bind:value` (viết tắt `:value`):
+
+```vue
+<script setup>
+import { ref } from 'vue'
+
+const packages = [
+  { id: 1, label: 'Gói Cơ bản', fee: 15000 },
+  { id: 2, label: 'Gói Ưu tiên', fee: 35000 },
+]
+
+// Lưu hẳn object gói đang chọn thay vì chỉ lưu chuỗi id
+const selectedPackage = ref(packages[0])
+</script>
+
+<template>
+  <select v-model="selectedPackage">
+    <option v-for="pkg in packages" :key="pkg.id" :value="pkg">
+      {{ pkg.label }} ({{ pkg.fee.toLocaleString('vi-VN') }} đ)
+    </option>
+  </select>
+
+  <p>Phí hiện tại: {{ selectedPackage.fee.toLocaleString('vi-VN') }} đ</p>
+</template>
+```
+
+Mình thường chọn lưu **ID nguyên thủy** (`:value="pkg.id"`) rồi tra object bằng `computed()` khi danh sách có thể được tải lại từ API (vì sau khi fetch lại, tham chiếu object mới sẽ khác object cũ). Ngược lại, với danh sách hằng số ngắn gọn cố định trong component như ví dụ trên, bind thẳng `:value="pkg"` giúp template ngắn và khỏi cần bước tra cứu lại.
+
+### Các modifier của v-model
+
+Vue cung cấp ba modifier giúp xử lý ba nhu cầu dọn dữ liệu đầu vào phổ biến nhất ngay trên template:
+
+- **`.lazy`**: chuyển sự kiện đồng bộ từ `input` sang `change`. State chỉ cập nhật khi người dùng rời khỏi ô nhập (`blur`) hoặc nhấn Enter, thay vì cập nhật sau mỗi ký tự gõ. Rất hợp khi bạn gắn validation nặng hoặc không muốn báo lỗi "Email sai định dạng" lúc người dùng mới gõ được chữ thứ ba.
+- **`.number`**: tự động ép kiểu đầu vào sang số bằng `parseFloat()`. Nếu chuỗi không thể chuyển thành số hợp lệ (như chuỗi rỗng `""` hay `"abc"`), Vue giữ nguyên giá trị gốc thay vì gán `NaN`. Khi thẻ có sẵn `type="number"`, Vue tự bật hành vi `.number` mà bạn không cần viết thêm.
+- **`.trim`**: tự động cắt bỏ khoảng trắng thừa ở đầu và cuối chuỗi trước khi gán vào state.
+
+Bạn có thể ghép nhiều modifier với nhau:
+
+```vue
+<template>
+  <!-- Đợi nhập xong mới đồng bộ và cắt khoảng trắng hai đầu -->
+  <input v-model.lazy.trim="email" type="email" placeholder="ban@congty.vn" />
+
+  <!-- Ép sang kiểu number để tính toán an toàn -->
+  <input v-model.number="seatCount" type="text" inputmode="numeric" />
+</template>
+```
+
+## Ví dụ thực tế với biểu mẫu tạo phiếu hỗ trợ
+
+Để thấy toàn bộ kiến thức ở trên phối hợp với nhau trong một component hoàn chỉnh, dưới đây là biểu mẫu tạo phiếu yêu cầu hỗ trợ kỹ thuật. Bạn hãy chú ý vai trò của từng kỹ thuật:
+
+- `@submit.prevent="submitTicket"` chặn trình duyệt tải lại trang khi bấm nút gửi hoặc nhấn Enter trong ô input.
+- `@keydown.ctrl.enter="submitTicket"` cho phép gửi nhanh khi đang gõ trong `<textarea>`.
+- `v-model.trim` làm sạch tiêu đề và email, `v-model.number` giữ trường số lượng người bị ảnh hưởng ở đúng kiểu `number`, còn `v-model.lazy.trim` trên ô email tránh chớp lỗi sớm lúc đang gõ dở.
+- Đủ các loại điều khiển form: text, email, textarea, select đơn có option rỗng, radio, nhóm checkbox mảng và checkbox đơn.
+- Danh sách phiếu đã gửi bên dưới minh họa `@click.stop` trên nút Xóa đặt trong thẻ có `@click`.
+
+```vue
+<script setup>
+import { computed, ref } from 'vue'
+
+const title = ref('')
+const contactEmail = ref('')
+const affectedUsers = ref(1)
+const category = ref('')
+const priority = ref('normal')
+const channels = ref(['email'])
+const agreeShareLogs = ref(false)
+const description = ref('')
+
+const tickets = ref([])
+const selectedTicketId = ref(null)
+const formError = ref('')
+
+const canSubmit = computed(() => {
+  return (
+    title.value.length >= 5 &&
+    contactEmail.value.includes('@') &&
+    category.value !== '' &&
+    agreeShareLogs.value
+  )
+})
+
+function submitTicket() {
+  if (!canSubmit.value) {
+    formError.value =
+      'Vui lòng nhập tiêu đề tối thiểu 5 ký tự, email hợp lệ, chọn danh mục và đồng ý gửi nhật ký lỗi.'
+    return
+  }
+
+  formError.value = ''
+
+  const newTicket = {
+    id: `TK-${Date.now()}`,
+    title: title.value,
+    contactEmail: contactEmail.value,
+    affectedUsers: typeof affectedUsers.value === 'number' ? affectedUsers.value : 1,
+    category: category.value,
+    priority: priority.value,
+    channels: [...channels.value],
+    description: description.value,
+  }
+
+  tickets.value.unshift(newTicket)
+  resetForm()
+}
+
+function resetForm() {
+  title.value = ''
+  contactEmail.value = ''
+  affectedUsers.value = 1
+  category.value = ''
+  priority.value = 'normal'
+  channels.value = ['email']
+  agreeShareLogs.value = false
+  description.value = ''
+}
+
+function openTicket(id) {
+  selectedTicketId.value = id
+}
+
+function deleteTicket(id) {
+  tickets.value = tickets.value.filter((ticket) => ticket.id !== id)
+  if (selectedTicketId.value === id) {
+    selectedTicketId.value = null
+  }
+}
+</script>
+
+<template>
+  <section class="support-page">
+    <form @submit.prevent="submitTicket">
+      <h2>Tạo phiếu yêu cầu hỗ trợ</h2>
+
+      <label>
+        Tiêu đề sự cố
+        <input
+          v-model.trim="title"
+          type="text"
+          placeholder="VD: Không xuất được báo cáo PDF tháng 4"
+        />
+      </label>
+
+      <label>
+        Email liên hệ
+        <input
+          v-model.lazy.trim="contactEmail"
+          type="email"
+          placeholder="ten@congty.vn"
+        />
+      </label>
+
+      <label>
+        Số người dùng bị ảnh hưởng
+        <input
+          v-model.number="affectedUsers"
+          type="number"
+          min="1"
+        />
+      </label>
+
+      <label>
+        Danh mục
+        <select v-model="category">
+          <option disabled value="">-- Chọn danh mục sự cố --</option>
+          <option value="billing">Thanh toán & hóa đơn</option>
+          <option value="auth">Đăng nhập & phân quyền</option>
+          <option value="report">Báo cáo & xuất dữ liệu</option>
+        </select>
+      </label>
+
+      <fieldset>
+        <legend>Mức ưu tiên</legend>
+        <label>
+          <input v-model="priority" type="radio" value="normal" />
+          Bình thường
+        </label>
+        <label>
+          <input v-model="priority" type="radio" value="urgent" />
+          Khẩn cấp
+        </label>
+      </fieldset>
+
+      <fieldset>
+        <legend>Kênh nhận cập nhật</legend>
+        <label>
+          <input v-model="channels" type="checkbox" value="email" />
+          Email
+        </label>
+        <label>
+          <input v-model="channels" type="checkbox" value="slack" />
+          Slack
+        </label>
+        <label>
+          <input v-model="channels" type="checkbox" value="sms" />
+          SMS
+        </label>
+      </fieldset>
+
+      <label>
+        Mô tả chi tiết (nhấn Ctrl + Enter để gửi nhanh)
+        <textarea
+          v-model.trim="description"
+          rows="4"
+          placeholder="Các bước tái hiện lỗi..."
+          @keydown.ctrl.enter="submitTicket"
+        ></textarea>
+      </label>
+
+      <label>
+        <input v-model="agreeShareLogs" type="checkbox" />
+        Đồng ý đính kèm nhật ký phiên làm việc gần nhất
+      </label>
+
+      <p v-if="formError" role="alert">{{ formError }}</p>
+
+      <div>
+        <button type="submit">Gửi phiếu hỗ trợ</button>
+        <button type="button" @click="resetForm">Làm mới form</button>
+      </div>
+    </form>
+
+    <section v-if="tickets.length > 0">
+      <h3>Phiếu vừa tạo ({{ tickets.length }})</h3>
+      <ul>
+        <li
+          v-for="ticket in tickets"
+          :key="ticket.id"
+          @click="openTicket(ticket.id)"
+        >
+          <strong>{{ ticket.title }}</strong>
+          <span> — {{ ticket.priority }} ({{ ticket.affectedUsers }} người)</span>
+
+          <!-- .stop ngăn click ở nút Xóa nổi bọt lên <li> làm kích hoạt openTicket -->
+          <button type="button" @click.stop="deleteTicket(ticket.id)">
+            Xóa
+          </button>
+        </li>
+      </ul>
+      <p v-if="selectedTicketId">Đang xem chi tiết mã: {{ selectedTicketId }}</p>
+    </section>
+  </section>
+</template>
+```
+
+Chú ý một chi tiết nhỏ nhưng rất quan trọng ở nút "Làm mới form": nó có thuộc tính `type="button"`. Theo chuẩn HTML, nút `<button>` nằm trong `<form>` nếu không ghi rõ `type` sẽ mặc định là `type="submit"`, nên bấm vào nút phụ lại vô tình gửi luôn cả biểu mẫu. Hãy luôn ghi rõ `type="button"` cho mọi nút không dùng để submit form.
+
+## Lỗi hay gặp và cách tránh
+
+### Nhầm giữa tham chiếu hàm và lời gọi hàm trong v-on
+
+Khi bạn muốn nhận đối tượng sự kiện DOM `event`, đừng thêm cặp ngoặc tròn `()` sau tên hàm:
+
+```vue
+<script setup>
+function logTarget(event) {
+  // Nếu gọi bằng @click="logTarget()", event sẽ là undefined -> lỗi runtime!
+  console.log(event.currentTarget)
+}
+</script>
+
+<template>
+  <!-- Sai: event là undefined -->
+  <button type="button" @click="logTarget()">Bấm thử</button>
+
+  <!-- Đúng: method handler tự nhận event -->
+  <button type="button" @click="logTarget">Bấm thử</button>
+</template>
+```
+
+Nếu hàm cần nhận cả tham số riêng lẫn `event`, hãy truyền tường minh `$event` (ví dụ `@click="logTarget(item.id, $event)"`).
+
+### Đặt nhầm thứ tự .prevent.self hoặc ghép .passive với .prevent
+
+Như đã phân tích ở phần modifier, `.prevent.self` chặn hành vi mặc định trên mọi thẻ con bên trong, còn `.self.prevent` chỉ chặn khi người dùng bấm đúng thẻ mang directive.
+
+Ngoài ra, **đừng bao giờ ghép `.passive` chung với `.prevent`**:
+
+```vue
+<!-- Sai: hai modifier mâu thuẫn nhau -->
+<div @scroll.passive.prevent="onScroll">...</div>
+```
+
+`.passive` là lời cam kết với trình duyệt rằng handler sẽ không gọi `preventDefault()`, nên trình duyệt bỏ qua `.prevent` và in cảnh báo trong Console. Chỉ dùng `.passive` cho các listener không bao giờ cần chặn cuộn trang.
+
+### Dùng nội suy trong textarea hoặc dựa vào thuộc tính value ban đầu
+
+Hai thói quen từ HTML tĩnh thường khiến người mới học Vue bối rối khi làm form:
+
+```vue
+<!-- Sai 1: nội suy trong textarea không hoạt động trong Vue -->
+<textarea>{{ message }}</textarea>
+
+<!-- Sai 2: thuộc tính value và checked bị v-model bỏ qua -->
+<input v-model="username" value="khach-moi" />
+<input v-model="isEnabled" type="checkbox" checked />
+```
+
+Hãy sửa gọn bằng cách dùng `v-model` cho `<textarea>` và đưa toàn bộ giá trị mặc định vào `ref()` trong `<script setup>`:
+
+```vue
+<script setup>
+import { ref } from 'vue'
+
+const message = ref('')
+const username = ref('khach-moi')
+const isEnabled = ref(true)
+</script>
+
+<template>
+  <textarea v-model="message"></textarea>
+  <input v-model="username" />
+  <input v-model="isEnabled" type="checkbox" />
+</template>
+```
+
+### Hiểu nhầm cách hoạt động của .number và state rỗng trên select
+
+Nhiều bạn tưởng gắn `v-model.number="age"` sẽ bảo đảm `age` luôn là kiểu `number` trong mọi hoàn cảnh. Thực tế không hẳn vậy: nếu người dùng xóa sạch nội dung ô nhập, `parseFloat("")` ra `NaN`, nên Vue giữ nguyên chuỗi rỗng `""` cho `age.value`. Tương tự, nếu người dùng gõ `"abc"` vào `<input v-model.number="age" type="text">`, `age.value` vẫn là chuỗi `"abc"`.
+
+Nói ngắn gọn: `.number` giúp bạn tránh lỗi cộng chuỗi cho đầu vào hợp lệ, nhưng trước khi gửi lên API hoặc tính toán quan trọng, bạn vẫn cần kiểm tra kiểu dữ liệu (như `typeof affectedUsers.value === 'number'` trong ví dụ phiếu hỗ trợ ở trên).
+
+Lỗi thứ hai nằm ở `<select>` khi state khởi tạo là chuỗi rỗng `''` mà không có `<option disabled value="">`. Trên máy tính bàn bạn có thể thấy ô chọn chỉ trống trắng, nhưng trên iPhone/iPad người dùng bấm vào mục đầu tiên sẽ không chọn được. Luôn thêm một `<option disabled value="">` làm mục giữ chỗ khi giá trị ban đầu chưa nằm trong danh sách.
+
+## Bài tập ngắn
+
+Hãy thử tự giải ba bài tập nhỏ sau trong một project Vue 3 (hoặc trên Vue SFC Playground) trước khi mở phần gợi ý đối chiếu.
+
+### Bài 1 kiểm soát sự kiện nổi bọt và phím tắt
+
+Bạn có một danh sách thông báo. Bấm vào cả dòng `<li>` sẽ đánh dấu thông báo đó là đang mở (`openNotification(item.id)`). Bên trong mỗi `<li>` có một nút "Lưu trữ" (`archiveNotification(item.id)`). Ngoài ra, trang có một thanh tìm kiếm: nhấn Enter sẽ chạy `search()`, còn nhấn Esc sẽ xóa trắng từ khóa `query`.
+
+Hãy viết phần `<template>` chuẩn Vue 3 đáp ứng đủ hai yêu cầu:
+1. Bấm nút "Lưu trữ" không làm kích hoạt `openNotification`.
+2. Thanh tìm kiếm phản hồi đúng với Enter và Esc mà không cần viết `if (e.key === ...)` trong JavaScript.
+
+<Accordions type="single">
+  <Accordion title="Xem đáp án gợi ý cho Bài 1">
+
+```vue
+<template>
+  <input
+    v-model.trim="query"
+    type="search"
+    placeholder="Tìm thông báo..."
+    @keydown.enter="search"
+    @keydown.esc="query = ''"
+  />
+
+  <ul>
+    <li
+      v-for="item in notifications"
+      :key="item.id"
+      @click="openNotification(item.id)"
+    >
+      <span>{{ item.title }}</span>
+      <button type="button" @click.stop="archiveNotification(item.id)">
+        Lưu trữ
+      </button>
+    </li>
+  </ul>
+</template>
+```
+
+  </Accordion>
+</Accordions>
+
+### Bài 2 thiết kế nhóm input chọn cấu hình gói dịch vụ
+
+Viết một component `<script setup>` cho phép người dùng chọn cấu hình gói lưu trữ đám mây gồm:
+- Chọn chu kỳ thanh toán bằng **radio button**: `monthly` (mặc định) hoặc `yearly`.
+- Chọn nhiều tiện ích mở rộng bằng **checkbox** lưu vào mảng `addons` (`backup`, `cdn`, `ssl`).
+- Nhập số thành viên (`memberCount`, mặc định `3`) ở kiểu `number`.
+- Hiển thị tổng chi phí ước tính bằng `computed()`: mỗi thành viên 50.000 đ/tháng, mỗi tiện ích cộng thêm 30.000 đ/tháng; nếu chọn `yearly` thì nhân 10 tháng thay vì 12 tháng.
+
+<Accordions type="single">
+  <Accordion title="Xem đáp án gợi ý cho Bài 2">
+
+```vue
+<script setup>
+import { computed, ref } from 'vue'
+
+const billingCycle = ref('monthly')
+const addons = ref([])
+const memberCount = ref(3)
+
+const totalCost = computed(() => {
+  const safeMembers = typeof memberCount.value === 'number' && memberCount.value > 0
+    ? memberCount.value
+    : 1
+  const monthlyBase = safeMembers * 50000 + addons.value.length * 30000
+  return billingCycle.value === 'yearly' ? monthlyBase * 10 : monthlyBase
+})
+</script>
+
+<template>
+  <form @submit.prevent>
+    <fieldset>
+      <legend>Chu kỳ thanh toán</legend>
+      <label>
+        <input v-model="billingCycle" type="radio" value="monthly" />
+        Theo tháng
+      </label>
+      <label>
+        <input v-model="billingCycle" type="radio" value="yearly" />
+        Theo năm (tặng 2 tháng)
+      </label>
+    </fieldset>
+
+    <fieldset>
+      <legend>Tiện ích mở rộng</legend>
+      <label>
+        <input v-model="addons" type="checkbox" value="backup" />
+        Sao lưu tự động
+      </label>
+      <label>
+        <input v-model="addons" type="checkbox" value="cdn" />
+        Tăng tốc CDN
+      </label>
+      <label>
+        <input v-model="addons" type="checkbox" value="ssl" />
+        Chứng chỉ SSL riêng
+      </label>
+    </fieldset>
+
+    <label>
+      Số thành viên
+      <input v-model.number="memberCount" type="number" min="1" />
+    </label>
+
+    <p>Tổng chi phí: {{ totalCost.toLocaleString('vi-VN') }} đ</p>
+  </form>
+</template>
+```
+
+  </Accordion>
+</Accordions>
+
+### Bài 3 tìm và sửa lỗi liên kết form với v-model
+
+Đoạn component sau có 4 lỗi hoặc thiếu sót liên quan đến sự kiện và `v-model`. Hãy chỉ ra từng điểm và sửa lại cho đúng:
+
+```vue
+<script setup>
+import { ref } from 'vue'
+
+const email = ref('')
+const department = ref('')
+const note = ref('')
+
+function saveProfile(event) {
+  console.log('Form target:', event.currentTarget)
+}
+</script>
+
+<template>
+  <form @submit="saveProfile()">
+    <input v-model="email" value="mac-dinh@congty.vn" />
+
+    <select v-model="department">
+      <option value="eng">Kỹ thuật</option>
+      <option value="design">Thiết kế</option>
+    </select>
+
+    <textarea>{{ note }}</textarea>
+
+    <button @click="email = ''">Xóa email</button>
+    <button type="submit">Lưu</button>
+  </form>
+</template>
+```
+
+<Accordions type="single">
+  <Accordion title="Xem phân tích và đáp án cho Bài 3">
+
+Các lỗi cần sửa:
+
+1. `@submit="saveProfile()"` vừa không chặn tải lại trang mặc định của `<form>`, vừa gọi hàm bằng cặp ngoặc `()` nên `event` truyền vào `saveProfile` bị `undefined`. Sửa thành `@submit.prevent="saveProfile"`.
+2. `value="mac-dinh@congty.vn"` trên `<input v-model="email">` bị Vue bỏ qua; muốn đặt giá trị mặc định phải khởi tạo `const email = ref('mac-dinh@congty.vn')` trong `<script setup>`.
+3. `<select v-model="department">` đang có state ban đầu là `''` nhưng thiếu `<option disabled value="">-- Chọn phòng ban --</option>`, dễ gây lỗi không chọn được mục đầu tiên trên iOS.
+4. `<textarea>{{ note }}</textarea>` không liên kết dữ liệu trong Vue; đổi thành `<textarea v-model="note"></textarea>`. Ngoài ra, nút "Xóa email" nằm trong `<form>` cần thêm `type="button"` để không vô tình submit form khi bấm.
+
+  </Accordion>
+</Accordions>
+
+## Nguồn chính thức
+
+Các quy tắc cú pháp, hành vi modifier và cơ chế đồng bộ form trong bài đối chiếu trực tiếp từ tài liệu chính thức của Vue 3:
+
+- [Event Handling — Vue.js Guide](https://vuejs.org/guide/essentials/event-handling.html): method handler, inline handler, `$event`, event modifiers, key modifiers, system modifiers và mouse button modifiers.
+- [Form Input Bindings — Vue.js Guide](https://vuejs.org/guide/essentials/forms.html): `v-model` cho text, textarea, checkbox, radio, select, value bindings, IME composition và các modifier `.lazy`, `.number`, `.trim`.
+- [Built-in Directives (`v-on`, `v-model`) — Vue.js API](https://vuejs.org/api/built-in-directives.html#v-on): bảng tham chiếu chi tiết các modifier và hành vi biên dịch của `v-on` và `v-model`.
+- [Component `v-model` — Vue.js Guide](https://vuejs.org/guide/components/v-model.html): bước tiếp theo khi bạn muốn mở rộng `v-model` lên component tự viết bằng `defineModel()`.
+
+## Bước tiếp theo
+
+<Cards>
+  <Card
+    title="Class và style"
+    href="/docs/template-va-bieu-mau/class-va-style"
+    description="Liên kết class và inline style động theo trạng thái hợp lệ hoặc lỗi của biểu mẫu."
+  />
+  <Card
+    title="ref và reactive"
+    href="/docs/reactivity-va-composition-api/ref-va-reactive"
+    description="Hiểu sâu hơn cách tổ chức state form bằng ref hay reactive trong Composition API."
+  />
+  <Card
+    title="Props và emits"
+    href="/docs/thiet-ke-component/props-va-emits"
+    description="Tách các trường biểu mẫu thành component con và phát sự kiện tùy chỉnh lên component cha."
+  />
+  <Card
+    title="Component v-model"
+    href="/docs/thiet-ke-component/component-v-model"
+    description="Thiết kế liên kết hai chiều cho component tự viết bằng defineModel() trong Vue 3.4+."
+  />
+</Cards>

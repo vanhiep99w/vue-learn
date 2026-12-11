@@ -3,8 +3,1121 @@ title: "Navigation guards và lazy routes"
 description: "Kiểm soát điều hướng và chia gói mã theo màn hình."
 ---
 
-Kiểm soát điều hướng và chia gói mã theo màn hình.
+import { Accordion, Accordions } from 'fumadocs-ui/components/accordion';
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
+import { TypeTable } from 'fumadocs-ui/components/type-table';
+
+Hình dung bạn đang phát triển **OpsDesk** — một cổng quản trị nội bộ bằng Vue 3 và Vue Router 4. Ứng dụng có trang tổng quan công khai (`/`), màn hình đăng nhập (`/login`), bảng điều khiển (`/dashboard`), trang báo cáo hệ thống nặng biểu đồ chỉ dành cho `admin` (`/reports`), và trình soạn thảo bài viết (`/articles/:id/edit`).
+
+Ngay khi người dùng bắt đầu sử dụng thật, ba vấn đề xuất hiện cùng lúc. Thứ nhất, bất kỳ ai cũng có thể gõ thẳng `/reports` lên thanh địa chỉ dù chưa đăng nhập hoặc không đủ quyền. Thứ hai, biên tập viên đang sửa dở bài viết tại `/articles/101/edit`, lỡ tay bấm nhầm sang mục khác và mất trắng đoạn nội dung chưa lưu. Thứ ba, nếu mọi màn hình đều được `import` tĩnh trong file router, ngay cả người mới ghé trang chủ `/` cũng phải tải toàn bộ mã JavaScript của trang báo cáo và trình soạn thảo mà có thể họ không bao giờ mở.
+
+Vue Router 4 giải quyết trọn vẹn ba vấn đề này bằng hai cơ chế đi cặp rất ăn ý với nhau: **navigation guards** (các hàm chặn và kiểm soát quá trình chuyển route) và **lazy routes** (chia gói mã theo từng màn hình để chỉ tải khi thực sự điều hướng tới). Bài này đi theo ví dụ xuyên suốt OpsDesk để bạn nắm thứ tự thực thi của guards, cách viết gọn bằng giá trị trả về trong Composition API (`<script setup>`), ranh giới bảo mật phòng thủ và cách xử lý trạng thái tải lẫn lỗi chunk ở môi trường thật.
 
 <Callout type="info">
-  Đây là bài khung. Nội dung, ví dụ và bài thực hành sẽ được bổ sung ở lượt biên soạn chi tiết.
+  Bài này giả định bạn đã biết khai báo route, đọc `params`/`query`, route lồng nhau và trang 404 trong [Điều hướng với Vue Router](./vue-router.mdx). Toàn bộ ví dụ dùng Vue 3 (`<script setup>`) và Vue Router 4. Quản lý state ứng dụng lớn được tách riêng ở [Quản lý trạng thái với Pinia](./pinia.mdx), gọi API và hủy request cũ nằm ở [Tải dữ liệu từ API](./tai-du-lieu-tu-api.mdx), còn trì hoãn tải component không thuộc route (`defineAsyncComponent`) nằm ở [Component động và bất đồng bộ](../thiet-ke-component/component-dong-va-bat-dong-bo.mdx).
 </Callout>
+
+## Mục lục
+
+- [Vòng đời điều hướng và ví dụ chính OpsDesk](#vòng-đời-điều-hướng-và-ví-dụ-chính-opsdesk)
+  - [Ba nhóm navigation guards và thứ tự thực thi](#ba-nhóm-navigation-guards-và-thứ-tự-thực-thi)
+  - [Bản đồ ví dụ chính cổng nội bộ OpsDesk](#bản-đồ-ví-dụ-chính-cổng-nội-bộ-opsdesk)
+- [Kiểm soát điều hướng với navigation guards](#kiểm-soát-điều-hướng-với-navigation-guards)
+  - [Giá trị trả về chuẩn trong Vue Router 4 thay cho next](#giá-trị-trả-về-chuẩn-trong-vue-router-4-thay-cho-next)
+  - [Global guards beforeEach beforeResolve và afterEach](#global-guards-beforeeach-beforeresolve-và-aftereach)
+  - [Guard theo từng route với beforeEnter](#guard-theo-từng-route-với-beforeenter)
+  - [Guard trong component với onBeforeRouteLeave và onBeforeRouteUpdate](#guard-trong-component-với-onbeforerouteleave-và-onbeforerouteupdate)
+  - [Dùng route meta và ranh giới bảo mật phòng thủ](#dùng-route-meta-và-ranh-giới-bảo-mật-phòng-thủ)
+- [Chia gói mã theo màn hình với lazy routes](#chia-gói-mã-theo-màn-hình-với-lazy-routes)
+  - [Từ import tĩnh sang dynamic import trong cấu hình route](#từ-import-tĩnh-sang-dynamic-import-trong-cấu-hình-route)
+  - [Phối hợp trạng thái đang tải và xử lý lỗi tải chunk](#phối-hợp-trạng-thái-đang-tải-và-xử-lý-lỗi-tải-chunk)
+- [Ví dụ hoàn chỉnh cổng nội bộ OpsDesk](#ví-dụ-hoàn-chỉnh-cổng-nội-bộ-opsdesk)
+- [Lỗi hay gặp và cách tránh](#lỗi-hay-gặp-và-cách-tránh)
+  - [Tạo vòng lặp chuyển hướng vô hạn trong beforeEach](#tạo-vòng-lặp-chuyển-hướng-vô-hạn-trong-beforeeach)
+  - [Gọi next nhiều lần hoặc quên gọi next khi trộn cú pháp cũ](#gọi-next-nhiều-lần-hoặc-quên-gọi-next-khi-trộn-cú-pháp-cũ)
+  - [Quên rằng beforeEnter không chạy lại khi chỉ đổi params cùng route](#quên-rằng-beforeenter-không-chạy-lại-khi-chỉ-đổi-params-cùng-route)
+  - [Bọc lazy route bằng defineAsyncComponent](#bọc-lazy-route-bằng-defineasynccomponent)
+  - [Gọi Pinia store ở cấp module của router thay vì bên trong beforeEach](#gọi-pinia-store-ở-cấp-module-của-router-thay-vì-bên-trong-beforeeach)
+  - [Tin tưởng tuyệt đối vào query redirect hoặc coi guard là lớp bảo mật duy nhất](#tin-tưởng-tuyệt-đối-vào-query-redirect-hoặc-coi-guard-là-lớp-bảo-mật-duy-nhất)
+- [Bài tập ngắn](#bài-tập-ngắn)
+- [Nguồn chính thức](#nguồn-chính-thức)
+- [Bước tiếp theo](#bước-tiếp-theo)
+
+## Vòng đời điều hướng và ví dụ chính OpsDesk
+
+### Ba nhóm navigation guards và thứ tự thực thi
+
+Bạn có thể hình dung một lần chuyển trang trong Vue Router giống như đi qua cổng kiểm soát an ninh ở tòa nhà văn phòng. Trước khi bạn bước vào phòng mới, có ba lớp chốt chặn chạy theo đúng thứ tự:
+
+1. **Guard trong component (in-component guards):** chạy trên chính component đang rời đi (`onBeforeRouteLeave`) hoặc đang được tái sử dụng khi đổi params (`onBeforeRouteUpdate`). Đây là lớp phù hợp để hỏi "bạn có chắc muốn bỏ bản nháp chưa lưu không?".
+2. **Global guards:** đăng ký một lần trên đối tượng `router` (`router.beforeEach`, `router.beforeResolve`, `router.afterEach`) và áp dụng cho mọi lần điều hướng trong ứng dụng. Đây là nơi đặt kiểm tra đăng nhập, phân quyền giao diện và cập nhật tiêu đề trang.
+3. **Per-route guards:** khai báo trực tiếp bằng thuộc tính `beforeEnter` trên từng bản ghi route cụ thể. Lớp này phù hợp cho điều kiện chỉ riêng màn hình đó mới cần, chẳng hạn kiểm tra định dạng tham số `:id` trước khi mở trình soạn thảo.
+
+Điểm ăn tiền nhất khi kết hợp navigation guards với lazy routes nằm ở **vị trí bước tải chunk trong đường ống điều hướng** (navigation resolution flow). Trong Vue Router 4, trình tự chính diễn ra như sau: `onBeforeRouteLeave` → `beforeEach` → `onBeforeRouteUpdate` (nếu tái sử dụng component) → `beforeEnter` → **tải component bất đồng bộ của lazy route** → `beforeResolve` → xác nhận điều hướng và gọi `afterEach`.
+
+Hãy chuyển qua lại ba kịch bản trong sơ đồ luồng dưới đây để thấy rõ điều gì bị bỏ qua ở từng tình huống:
+
+```d2 mode=flow layout=dagre title="Luồng xử lý điều hướng của Vue Router kết hợp lazy routes"
+# @flow
+# scenarios:
+#   - id: allowed-lazy
+#     label: Admin mở /reports (qua guard và tải lazy chunk)
+#     steps:
+#       - edge: "(trigger -> leave)[0]"
+#         description: Người dùng bấm link sang /reports; Vue Router khởi tạo điều hướng mới.
+#       - edge: "(leave -> beforeEach)[0]"
+#         description: Component hiện tại không chặn rời trang, luồng đi vào global beforeEach.
+#       - edge: "(beforeEach -> beforeEnter)[0]"
+#         description: beforeEach kiểm tra meta.requiresAuth và meta.requiredRoles thấy hợp lệ.
+#       - edge: "(beforeEnter -> lazyChunk)[0]"
+#         description: Không có trở ngại ở per-route guard; Vue Router bắt đầu tải lazy chunk ReportsView.
+#       - edge: "(lazyChunk -> resolve)[0]"
+#         description: Chunk tải xong, Vue Router chạy global beforeResolve để chốt lần cuối.
+#       - edge: "(resolve -> confirm)[0]"
+#         description: Điều hướng được xác nhận, URL đổi sang /reports, afterEach chạy và giao diện render.
+#   - id: blocked-auth
+#     label: Khách chưa đăng nhập mở /reports (chặn sớm)
+#     steps:
+#       - edge: "(trigger -> leave)[0]"
+#         description: Khách chưa đăng nhập truy cập /reports.
+#       - edge: "(leave -> beforeEach)[0]"
+#         description: Luồng đi vào global beforeEach trước khi chạm tới bước tải chunk.
+#       - edge: "(beforeEach -> stop)[0]"
+#         description: beforeEach phát hiện chưa đăng nhập và trả về chuyển hướng sang /login; trình duyệt không hề tải chunk ReportsView.
+#   - id: canceled-leave
+#     label: Đang sửa bài chưa lưu và bấm hủy rời trang
+#     steps:
+#       - edge: "(trigger -> leave)[0]"
+#         description: Biên tập viên đang sửa /articles/101/edit nhưng lỡ bấm sang trang khác.
+#       - edge: "(leave -> stop)[0]"
+#         description: onBeforeRouteLeave trả về false sau khi người dùng chọn ở lại; điều hướng bị hủy ngay lập tức.
+# @endflow
+direction: right
+
+trigger: "Kích hoạt điều hướng\n(RouterLink / router.push)"
+leave: "onBeforeRouteLeave\n(Component đang rời đi)"
+beforeEach: "Global beforeEach\n(Kiểm tra auth & meta)"
+beforeEnter: "Per-route beforeEnter\n(Kiểm tra riêng route)"
+lazyChunk: "Tải lazy route chunk\n(() => import(...))"
+resolve: "Global beforeResolve\n(Chốt sau khi tải xong)"
+confirm: "Xác nhận & afterEach\n(Đổi URL, render view)"
+stop: "Hủy hoặc chuyển hướng\n(Ở lại / sang /login)"
+
+trigger -> leave: "1. Bắt đầu chuyển trang"
+leave -> beforeEach: "2. Cho phép rời đi"
+leave -> stop: "Hủy (return false)"
+beforeEach -> beforeEnter: "3. Hợp lệ auth & role"
+beforeEach -> stop: "Chặn -> sang /login"
+beforeEnter -> lazyChunk: "4. Hợp lệ điều kiện route"
+lazyChunk -> resolve: "5. Tải chunk thành công"
+resolve -> confirm: "6. Xác nhận & gọi afterEach"
+```
+
+Nhìn vào kịch bản thứ hai (`Khách chưa đăng nhập mở /reports`), bạn thấy toàn bộ nhánh `beforeEnter`, `Tải lazy route chunk`, `beforeResolve` và `Xác nhận & afterEach` đều đứng ngoài cuộc. Vì `beforeEach` chạy **trước** bước tải lazy route, người dùng chưa đăng nhập hoặc không đủ quyền sẽ bị chuyển hướng ngay mà trình duyệt không lãng phí băng thông tải gói mã của `ReportsView.vue`.
+
+### Bản đồ ví dụ chính cổng nội bộ OpsDesk
+
+Xuyên suốt bài này, bạn sẽ xây dựng dần bộ định tuyến cho **OpsDesk** với 6 file tách bạch trách nhiệm:
+
+- **`src/auth/session.js`:** giữ trạng thái phiên đăng nhập gọn nhẹ (`user`, `isAuthenticated`, `loginAs`, `logout`) phục vụ ví dụ độc lập không cần cài thêm thư viện.
+- **`src/router/redirect.js`:** hàm phòng thủ `sanitizeRedirectPath()` lọc đường dẫn quay lại sau đăng nhập để tránh chuyển hướng ra ngoài ứng dụng.
+- **`src/router/index.js`:** khai báo route kết hợp import tĩnh (trang chủ) và lazy routes (`login`, `dashboard`, `reports`, `article-edit`, `forbidden`), cùng `beforeEach`, `beforeEnter`, `afterEach`, `onError` và cờ `isRouteLoading`.
+- **`src/views/LoginView.vue`:** màn hình đăng nhập thử vai trò `editor` hoặc `admin`, sau đó điều hướng an toàn về đích đã lọc.
+- **`src/views/ArticleEditorView.vue`:** trình soạn thảo dùng `onBeforeRouteLeave` và `onBeforeRouteUpdate` để bảo vệ bản nháp chưa lưu.
+- **`src/App.vue`:** thanh điều hướng, thanh báo đang tải chunk và thông báo thử lại khi lỗi mạng.
+
+## Kiểm soát điều hướng với navigation guards
+
+### Giá trị trả về chuẩn trong Vue Router 4 thay cho next
+
+Nếu bạn từng đọc các bài hướng dẫn Vue Router 3 cũ, hẳn bạn còn nhớ tham số thứ ba `next` bắt buộc phải gọi ở cuối mọi guard (`next()`, `next('/login')`, `next(false)`). Cách viết đó cực kỳ dễ sinh lỗi: chỉ cần quên gọi `next()` trong một nhánh `if` là trang đứng im không báo lỗi, còn gọi `next()` hai lần thì sinh cảnh báo và hành vi khó đoán.
+
+Trong Vue Router 4, **mình khuyên bạn bỏ hẳn `next` và dùng giá trị trả về trực tiếp** (cùng `async`/`await` khi cần chờ tác vụ bất đồng bộ). Tài liệu chính thức của Vue Router 4 cũng khuyến nghị cách này vì luồng điều khiển tuân theo chuẩn hàm JavaScript bình thường: chạm `return` là kết thúc ngay, không bao giờ lỡ chạy nhầm nhánh thứ hai.
+
+<TypeTable
+  type={{
+    'true hoặc undefined': {
+      description: 'Cho phép điều hướng hiện tại đi tiếp sang guard tiếp theo hoặc xác nhận chuyển trang.',
+      type: 'true | void',
+    },
+    'false': {
+      description: 'Hủy điều hướng hiện tại. Nếu URL trình duyệt đã đổi (vd bấm nút Back), Vue Router khôi phục lại route from.',
+      type: 'false',
+    },
+    'string | RouteLocationRaw': {
+      description: 'Hủy điều hướng hiện tại và chuyển hướng sang đích mới, ví dụ { name: "login", query: { redirect: to.fullPath } }.',
+      type: 'string | RouteLocationRaw',
+    },
+    'throw new Error(...)': {
+      description: 'Hủy điều hướng và chuyển lỗi sang các handler đã đăng ký bằng router.onError().',
+      type: 'never (throws)',
+    },
+  }}
+/>
+
+Mọi guard đều có thể khai báo `async`: nếu bạn cần đợi một hàm kiểm tra phiên trả về `Promise`, chỉ việc `await` bên trong `beforeEach` rồi `return` một trong bốn kết quả ở bảng trên. Tuy nhiên, hãy giữ tác vụ trong `beforeEach` thật gọn — mọi thao tác chậm ở đây đều làm người dùng phải chờ trước khi thấy màn hình mới.
+
+### Global guards beforeEach beforeResolve và afterEach
+
+Ba global hook có vai trò bổ trợ nhau chứ không thay thế nhau:
+
+- **`router.beforeEach((to, from) => ...)`** là cổng gác chính, chạy sớm nhất ở cấp toàn cục trước khi tải lazy route. Đây là nơi kiểm tra đăng nhập, đối chiếu vai trò từ `to.meta`, hoặc chặn người đã đăng nhập quay lại `/login`.
+- **`router.beforeResolve((to, from) => ...)`** chạy **sau** khi tất cả in-component guard, `beforeEnter` đã qua và **sau khi các lazy route component đã tải xong**, ngay trước khoảnh khắc xác nhận điều hướng. Dùng hook này khi bạn cần thực hiện một bước kiểm tra cuối cùng chỉ có ý nghĩa khi route đích chắc chắn sẽ được kích hoạt (chẳng hạn kiểm tra quyền trình duyệt hoặc dữ liệu gắn theo cấu hình route đã phân giải đầy đủ).
+- **`router.afterEach((to, from, failure) => ...)`** chạy **sau** khi điều hướng đã hoàn tất (hoặc bị hủy/chuyển hướng). Hook này **không thể chặn hay đổi đường đi**, nên nó là chỗ chuẩn để tắt thanh loading, cập nhật `document.title` và ghi nhận log điều hướng.
+
+Hãy xem cách OpsDesk dùng `beforeEach` và `afterEach` phối hợp cùng nhau:
+
+```js
+// Trích từ src/router/index.js
+import { ref } from 'vue'
+import { isAuthenticated, currentUser } from '../auth/session'
+
+export const isRouteLoading = ref(false)
+export const routeLoadError = ref(null)
+
+router.beforeEach((to) => {
+  routeLoadError.value = null
+  isRouteLoading.value = true
+
+  // 1. Route yêu cầu đăng nhập nhưng người dùng chưa có phiên
+  const needsAuth = to.matched.some((record) => record.meta.requiresAuth)
+  if (needsAuth && !isAuthenticated.value) {
+    return {
+      name: 'login',
+      query: { redirect: to.fullPath },
+    }
+  }
+
+  // 2. Route chỉ dành cho khách (như /login) nhưng người dùng đã đăng nhập
+  if (to.meta.guestOnly && isAuthenticated.value) {
+    return { name: 'dashboard' }
+  }
+
+  // 3. Kiểm tra vai trò hiển thị trên giao diện từ meta.requiredRoles
+  const requiredRoles = to.meta.requiredRoles
+  if (Array.isArray(requiredRoles) && requiredRoles.length > 0) {
+    const userRole = currentUser.value?.role
+    if (!userRole || !requiredRoles.includes(userRole)) {
+      return { name: 'forbidden' }
+    }
+  }
+
+  return true
+})
+
+router.afterEach((to, _from, failure) => {
+  isRouteLoading.value = false
+
+  // Chỉ đổi tiêu đề tab khi điều hướng thực sự thành công (không bị hủy)
+  if (!failure && typeof document !== 'undefined') {
+    const pageTitle = to.meta.title ? `${to.meta.title} — OpsDesk` : 'OpsDesk'
+    document.title = pageTitle
+  }
+})
+```
+
+Để ý tham số thứ ba `failure` trong `afterEach`: nếu biên tập viên bấm sang `/reports` nhưng lại bấm "Hủy" ở hộp thoại xác nhận rời trang, `afterEach` vẫn chạy để tắt `isRouteLoading`, nhưng nhờ điều kiện `if (!failure)` mà `document.title` vẫn giữ nguyên là tiêu đề trang soạn thảo chứ không bị đổi nhầm sang `"Báo cáo hệ thống — OpsDesk"`.
+
+### Guard theo từng route với beforeEnter
+
+Không phải điều kiện kiểm tra nào cũng đáng đưa vào `beforeEach` toàn cục. Với OpsDesk, màn hình `/articles/:id/edit` đòi hỏi `:id` phải là chuỗi số nguyên dương hợp lệ (`/^\d+$/`). Đưa điều kiện đó vào `beforeEach` sẽ buộc mọi lần chuyển sang `/dashboard` hay `/reports` đều phải chạy thêm một nhánh `if` dư thừa.
+
+Thay vào đó, bạn gắn **`beforeEnter`** ngay trên định nghĩa route `/articles/:id/edit`:
+
+```js
+// Helper kiểm tra định dạng ID dùng lại được ở cả beforeEnter và onBeforeRouteUpdate
+export function isValidArticleId(rawId) {
+  return typeof rawId === 'string' && /^\d+$/.test(rawId)
+}
+
+const articleEditRoute = {
+  path: '/articles/:id/edit',
+  name: 'article-edit',
+  component: () => import('../views/ArticleEditorView.vue'),
+  meta: {
+    requiresAuth: true,
+    title: 'Chỉnh sửa bài viết',
+  },
+  beforeEnter(to) {
+    if (!isValidArticleId(to.params.id)) {
+      return { name: 'dashboard' }
+    }
+    return true
+  },
+}
+```
+
+Bạn cũng có thể truyền **một mảng các hàm guard** vào `beforeEnter: [requireValidId, normalizeFilterQuery]` để tái sử dụng từng kiểm tra nhỏ trên nhiều route khác nhau.
+
+Một hành vi rất quan trọng cần nhớ ngay từ đây: **`beforeEnter` chỉ chạy khi bạn bước vào route đó từ một route khác** (ví dụ từ `/dashboard` sang `/articles/101/edit`). Nếu bạn đang ở `/articles/101/edit` rồi điều hướng sang `/articles/102/edit`, Vue Router tái sử dụng chính route và component đó nên `beforeEnter` sẽ **không** chạy lại. Tình huống thay đổi `params` trên cùng route thuộc trách nhiệm của `onBeforeRouteUpdate` ở mục ngay sau.
+
+### Guard trong component với onBeforeRouteLeave và onBeforeRouteUpdate
+
+Khi bạn cần truy cập trực tiếp state nội bộ của một component cụ thể (chẳng hạn cờ `isDirty` cho biết người dùng đã gõ thêm chữ nhưng chưa bấm Lưu), global guard hay `beforeEnter` không nhìn thấy state đó. Vue Router 4 cung cấp hai hàm Composition API dùng trực tiếp trong `<script setup>`:
+
+- **`onBeforeRouteLeave((to, from) => ...)`:** chạy ngay khi người dùng chuẩn bị rời khỏi component hiện tại sang route khác. Nếu trả về `false`, điều hướng bị hủy và người dùng ở nguyên trang cũ.
+- **`onBeforeRouteUpdate((to, from) => ...)`:** chạy khi URL đổi `params`, `query` hoặc `hash` nhưng vẫn khớp cùng route và Vue tái sử dụng lại đúng component instance hiện tại (ví dụ chuyển từ `/articles/101/edit` sang `/articles/102/edit`).
+
+```vue
+<!-- Trích từ src/views/ArticleEditorView.vue -->
+<script setup>
+import { ref } from 'vue'
+import {
+  onBeforeRouteLeave,
+  onBeforeRouteUpdate,
+  useRoute,
+} from 'vue-router'
+import { isValidArticleId } from '../router'
+
+const route = useRoute()
+const articleId = ref(String(route.params.id))
+const draftText = ref(`Nội dung ban đầu của bài viết #${articleId.value}`)
+const isDirty = ref(false)
+
+function confirmDiscardIfDirty() {
+  if (!isDirty.value) return true
+  return window.confirm('Bạn còn thay đổi chưa lưu. Bạn có chắc muốn rời đi không?')
+}
+
+// Chặn rời sang màn hình khác nếu còn bản nháp chưa lưu
+onBeforeRouteLeave(() => {
+  return confirmDiscardIfDirty()
+})
+
+// Xử lý khi đổi từ /articles/101/edit sang /articles/102/edit (component được tái sử dụng)
+onBeforeRouteUpdate((to) => {
+  if (!isValidArticleId(to.params.id)) {
+    return { name: 'dashboard' }
+  }
+  if (!confirmDiscardIfDirty()) {
+    return false
+  }
+
+  articleId.value = String(to.params.id)
+  draftText.value = `Nội dung ban đầu của bài viết #${articleId.value}`
+  isDirty.value = false
+  return true
+})
+</script>
+```
+
+Có hai câu hỏi người học Vue 3 gần như luôn đặt ra ở đoạn này:
+
+- **Tại sao không có `onBeforeRouteEnter` trong `<script setup>`?** Vì `<script setup>` chỉ thực thi *sau* khi component được phép khởi tạo và tạo instance, còn `beforeRouteEnter` theo thiết kế cũ lại chạy *trước* khi component tồn tại. Trong ứng dụng Vue 3 hiện đại, mọi logic cần chạy trước khi vào màn hình đều đặt gọn ở `beforeEnter` hoặc `beforeEach` kết hợp `route.meta`, không cần quay về Options API.
+- **`onBeforeRouteLeave` có chặn được lúc người dùng bấm nút đóng tab hoặc bấm F5 tải lại trình duyệt không?** Không. `onBeforeRouteLeave` chỉ hoạt động với điều hướng nội bộ của Vue Router. Nếu muốn cảnh báo khi đóng tab hoặc F5, bạn cần gắn thêm sự kiện `beforeunload` của trình duyệt (và nhớ gỡ sạch khi component unmount).
+
+### Dùng route meta và ranh giới bảo mật phòng thủ
+
+Thuộc tính **`meta`** trên mỗi route là nơi gắn nhãn khai báo cho guard đọc, giúp tách hẳn **quy tắc định tuyến** khỏi **logic kiểm tra**. Trong OpsDesk, thay vì liệt kê cứng một mảng đường dẫn `['/dashboard', '/reports', '/articles/...']` trong `beforeEach` (rất dễ quên cập nhật khi thêm màn hình mới), bạn gắn nhãn `meta: { requiresAuth: true, requiredRoles: ['admin'] }` ngay bên cạnh định nghĩa route.
+
+Khi ứng dụng có route lồng nhau (`children`), một route con thừa kế yêu cầu bảo vệ từ route cha nếu bạn kiểm tra qua `to.matched.some((record) => record.meta.requiresAuth)`. Với các khóa chỉ có một giá trị như `title` hay `requiredRoles`, Vue Router 4 cũng tự gộp nông các trường `meta` từ cha xuống con vào `to.meta` (route con ghi đè route cha nếu trùng khóa).
+
+Tuy nhiên, khi viết guard liên quan đến đăng nhập và chuyển hướng, bạn cần giữ chặt ba nguyên tắc bảo mật phòng thủ sau:
+
+1. **Navigation guard phía client không phải lớp phân quyền thật sự.** Toàn bộ code JavaScript của Vue chạy trên trình duyệt của người dùng và có thể bị chỉnh sửa cục bộ. Guard trong Vue Router chỉ có tác dụng cải thiện trải nghiệm (chuyển khách sang trang đăng nhập) và tránh tải các chunk giao diện không cần thiết. Mọi API backend phục vụ `/reports` hay lưu bài viết **bắt buộc phải xác thực phiên và kiểm tra quyền hạn ở phía máy chủ** trên từng request.
+2. **Luôn lọc đường dẫn `query.redirect` trước khi điều hướng sau đăng nhập.** Một lỗi bảo mật rất phổ biến là viết `router.push(route.query.redirect || '/dashboard')` mà không kiểm tra. Nếu tham số `redirect` trên URL trỏ ra một tên miền bên ngoài hoặc một đường dẫn không hợp lệ, ứng dụng có thể vô tình đưa người dùng rời khỏi hệ thống (lỗi *open redirect*). Hãy viết một hàm phòng thủ chỉ chấp nhận **đường dẫn nội bộ tương đối** bắt đầu bằng đúng một dấu `/`, từ chối mọi URL có giao thức/host ngoài và xác minh đường dẫn đó khớp một route hợp lệ của chính router:
+
+```js
+// src/router/redirect.js
+export function sanitizeRedirectPath(rawRedirect, router, fallback = '/dashboard') {
+  if (typeof rawRedirect !== 'string') return fallback
+
+  const candidate = rawRedirect.trim()
+
+  // Chỉ chấp nhận đường dẫn nội bộ bắt đầu bằng đúng một dấu '/'
+  // Từ chối đường dẫn protocol-relative ('//...') hoặc chứa ký tự '\'
+  if (!candidate.startsWith('/') || candidate.startsWith('//') || candidate.includes('\\')) {
+    return fallback
+  }
+
+  // Xác minh đường dẫn khớp một route thực sự trong ứng dụng và không quay lại /login
+  const resolved = router.resolve(candidate)
+  if (
+    resolved.matched.length === 0 ||
+    resolved.name === 'login' ||
+    resolved.name === 'not-found'
+  ) {
+    return fallback
+  }
+
+  return resolved.fullPath
+}
+```
+
+3. **Không đặt dữ liệu nhạy cảm vào `route.meta` hay `query`.** Route `meta` được đóng gói công khai trong bundle client, còn tham số `query` hiện rõ trên thanh địa chỉ, lưu trong lịch sử trình duyệt và có thể xuất hiện trong log truy cập. Chỉ giữ các cờ phân loại giao diện ở `meta` và các tham số điều hướng vô hại ở `query`.
+
+## Chia gói mã theo màn hình với lazy routes
+
+### Từ import tĩnh sang dynamic import trong cấu hình route
+
+Khi một ứng dụng Vue lớn dần lên 15–30 màn hình, nếu bạn viết `import ReportsView from '../views/ReportsView.vue'` ngay đầu `src/router/index.js`, công cụ build (Vite / Rollup) sẽ gom toàn bộ các màn hình đó — cùng mọi thư viện biểu đồ hay bộ soạn thảo văn bản bên trong chúng — vào chung một gói JavaScript chính tải ngay lần mở trang đầu tiên.
+
+**Lazy route** (route tải lười, hay *route-level code splitting*) đổi câu lệnh import tĩnh đó thành một hàm trả về **dynamic import** (`() => import(...)`):
+
+```js
+// Import tĩnh: gộp vào gói mã chính, tải ngay lần vào trang đầu tiên
+import HomeView from '../views/HomeView.vue'
+
+const routes = [
+  {
+    path: '/',
+    name: 'home',
+    component: HomeView,
+  },
+  {
+    path: '/reports',
+    name: 'reports',
+    // Lazy route: Vite/Rollup tách riêng thành chunk độc lập,
+    // chỉ tải qua mạng khi người dùng thực sự điều hướng tới /reports (và vượt qua guard)
+    component: () => import('../views/ReportsView.vue'),
+    meta: { requiresAuth: true, requiredRoles: ['admin'], title: 'Báo cáo hệ thống' },
+  },
+]
+```
+
+Hãy chuyển giữa hai tab trong sơ đồ dưới đây để so sánh cách trình duyệt tải gói mã ở lần truy cập đầu tiên tại `/` giữa hai cách khai báo:
+
+```d2 mode=tabs title="So sánh tải gói mã lần đầu giữa Lazy routes và Import tĩnh"
+direction: right
+
+browser: "Trình duyệt\n(Mở trang chủ /)"
+core: "app-core.js\n(HomeView + Vue Router)"
+dashboard: "dashboard.chunk.js\n(Tải khi vào /dashboard)"
+reports: "reports.chunk.js\n(Chỉ tải khi admin qua guard)"
+editor: "editor.chunk.js\n(Tải khi vào /articles/:id/edit)"
+
+browser -> core: "Tải ngay lần đầu"
+browser -> dashboard: "Tải theo nhu cầu" {style.stroke-dash: 4}
+browser -> reports: "Tải theo nhu cầu" {style.stroke-dash: 4}
+browser -> editor: "Tải theo nhu cầu" {style.stroke-dash: 4}
+
+scenarios: {
+  "Import tĩnh (gộp một gói duy nhất)": {
+    core: "main.js\n(Home + Dashboard + Reports + Editor)"
+    dashboard: "Đã bị gộp vào main.js"
+    reports: "Đã bị gộp vào main.js"
+    editor: "Đã bị gộp vào main.js"
+    (browser -> core)[0]: "Phải tải toàn bộ trước khi chạy /"
+    (browser -> dashboard)[0]: null
+    (browser -> reports)[0]: null
+    (browser -> editor)[0]: null
+  }
+}
+```
+
+Vậy nên chọn lazy cho **mọi** route hay chừa lại trang chủ? Mình khuyên một quy tắc mặc định dễ nhớ: **dùng lazy route cho toàn bộ các màn hình phụ, màn hình sau đăng nhập và màn hình dùng thư viện nặng** (`Dashboard`, `Reports`, `ArticleEditor`, `Login`, `Forbidden`). Riêng màn hình vào đầu tiên cực nhẹ như `HomeView` (hoặc vỏ layout chính luôn hiển thị), bạn có thể giữ import tĩnh để tránh thêm một vòng mạng phụ ngay lúc khởi động — hoặc nếu ngay cả trang chủ cũng nặng hay người dùng thường vào thẳng qua nhiều đường dẫn sâu khác nhau, lazy-load tất cả các route là lựa chọn mặc định mà chính tài liệu Vue Router khuyên dùng.
+
+Hai điểm rất dễ nhầm khi cấu hình lazy route với Vite:
+
+- **Không bọc `() => import(...)` trong `defineAsyncComponent()`:** Vue Router tự hiểu trực tiếp hàm trả về `Promise` của `import()`. Bọc thêm `defineAsyncComponent()` vừa thừa vừa có thể phá vỡ hành vi của navigation guards gắn trên component đó. Chỉ dùng `defineAsyncComponent()` cho các component con đặt trong `<template>` (xem [Component động và bất đồng bộ](../thiet-ke-component/component-dong-va-bat-dong-bo.mdx)).
+- **Vite bỏ qua comment `/* webpackChunkName: "..." */`:** Comment ma thuật đó chỉ có tác dụng với Webpack. Với Vite (dùng Rollup ở bước build), mỗi `() => import(...)` tự động tạo một chunk tách biệt; nếu sau này cần gộp nhiều route nhỏ vào chung một chunk theo nhóm, bạn cấu hình ở tầng build của Vite (xem [Build và hosting SPA](../trien-khai-va-production/build-va-hosting-spa.mdx)) thay vì viết comment Webpack.
+
+### Phối hợp trạng thái đang tải và xử lý lỗi tải chunk
+
+Lazy route giảm thời gian tải trang ban đầu, nhưng đổi lại có một chi phí rõ ràng: **lần đầu tiên người dùng bấm sang một màn hình lazy, trình duyệt cần một khoảng thời gian ngắn để tải file chunk qua mạng** (sau lần đó, trình duyệt giữ trong cache nên chuyển lại sẽ gần như tức thì). Nếu mạng di động chậm mất 1–2 giây mà giao diện không có bất kỳ phản hồi nào, người dùng rất dễ tưởng nút bấm bị hỏng và bấm liên tục nhiều lần.
+
+Cách giải quyết gọn nhất là tận dụng chính bộ đôi `beforeEach` và `afterEach` bạn đã có: bật một ref reactive `isRouteLoading = true` ở `beforeEach`, rồi tắt về `false` ở `afterEach` (và `router.onError`), sau đó gắn một thanh tiến trình mỏng ở đầu `App.vue`.
+
+Chuyện thứ hai cần chuẩn bị trước khi đưa ra production là **lỗi tải chunk bất đồng bộ**. Điều này xảy ra thường xuyên hơn nhiều người nghĩ ở hai trường hợp:
+
+- Người dùng mất mạng đúng lúc bấm sang một lazy route chưa có trong cache.
+- Bạn vừa deploy bản build mới với tên file chunk có hash mới (ví dụ `ReportsView-9b2f.js`), nhưng người dùng vẫn đang mở tab từ bản build cũ và trình duyệt cố tải file `ReportsView-1a4c.js` đã bị xóa trên server.
+
+Nếu không bắt lỗi, Vue Router sẽ hủy điều hướng trong im lặng và màn hình đứng yên. Bạn xử lý dứt điểm bằng **`router.onError()`** (và có thể nghe thêm sự kiện `vite:preloadError` khi dùng Vite):
+
+```js
+// Trích từ src/router/index.js
+const CHUNK_RELOAD_PREFIX = 'opsdesk:chunk-reload:'
+
+function isChunkLoadError(error) {
+  const message = String(error?.message || '')
+  return (
+    message.includes('Failed to fetch dynamically imported module') ||
+    message.includes('Importing a module script failed') ||
+    message.includes('error loading dynamically imported module')
+  )
+}
+
+router.onError((error, to) => {
+  isRouteLoading.value = false
+
+  if (isChunkLoadError(error) && typeof window !== 'undefined') {
+    const reloadKey = `${CHUNK_RELOAD_PREFIX}${to.fullPath}`
+
+    // Chỉ tự tải lại tối đa 1 lần cho mỗi đường dẫn để tránh vòng lặp reload vô hạn khi mất mạng
+    if (!window.sessionStorage.getItem(reloadKey)) {
+      window.sessionStorage.setItem(reloadKey, '1')
+      window.location.assign(to.fullPath)
+      return
+    }
+
+    routeLoadError.value =
+      'Không tải được màn hình đích do mạng gián đoạn hoặc ứng dụng vừa cập nhật. Vui lòng thử lại.'
+    return
+  }
+
+  routeLoadError.value = 'Đã xảy ra lỗi không mong muốn khi chuyển trang.'
+})
+```
+
+Lưu ý chi tiết phòng thủ với `sessionStorage`: khi ứng dụng vừa deploy bản mới, một lần `window.location.assign(to.fullPath)` sẽ tải lại `index.html` mới nhất kèm danh sách hash chunk mới — và vấn đề tự khỏi. Nhưng nếu nguyên nhân là người dùng đang **mất mạng hẳn**, nếu không có cờ đánh dấu theo `to.fullPath`, trình duyệt sẽ tải lại trang mãi không dừng! Nhờ cờ `sessionStorage` (và xóa cờ đó trong `afterEach` khi điều hướng thành công), ứng dụng chỉ thử tải lại đúng một lần rồi hiển thị thông báo lỗi rõ ràng kèm nút "Thử lại".
+
+<Callout type="idea" title="Lưu ý thêm với Vite">
+  Khi chạy ứng dụng build bằng Vite, bạn cũng có thể đăng ký `window.addEventListener('vite:preloadError', ...)` trong `src/main.js` theo hướng dẫn chính thức của Vite để bắt sớm lỗi tải trước (preload) của dynamic import, vẫn áp dụng cùng nguyên tắc chống vòng lặp tải lại như trên.
+</Callout>
+
+## Ví dụ hoàn chỉnh cổng nội bộ OpsDesk
+
+Dưới đây là trọn bộ ví dụ OpsDesk đã ghép đầy đủ: phiên đăng nhập tối giản, hàm lọc `redirect` phòng thủ, cấu hình router với lazy routes + đủ ba nhóm guard + xử lý lỗi chunk, hai màn hình tương tác chính (`LoginView.vue`, `ArticleEditorView.vue`) và vỏ ứng dụng `App.vue`. Bạn có thể đặt các file này vào `src/` của dự án Vue 3 đã cài `vue-router` (tạo thêm 3 view hiển thị gọn cho `HomeView.vue`, `DashboardView.vue`, `ReportsView.vue`, `ForbiddenView.vue`) và đăng ký `app.use(router)` trong `src/main.js` để chạy thử.
+
+<Tabs items={['auth/session.js', 'router/redirect.js', 'router/index.js', 'LoginView.vue', 'ArticleEditorView.vue', 'App.vue']}>
+  <Tab value="auth/session.js">
+```js
+// src/auth/session.js
+// Trạng thái phiên tối giản để ví dụ chạy độc lập không cần cài thêm thư viện.
+// Trong ứng dụng nhiều màn hình hoặc có SSR, chuyển sang Pinia store
+// và luôn gọi useAuthStore() bên trong callback của beforeEach.
+import { computed, readonly, ref } from 'vue'
+
+const ALLOWED_ROLES = ['editor', 'admin']
+
+const user = ref(null)
+
+export const currentUser = readonly(user)
+export const isAuthenticated = computed(() => user.value !== null)
+
+export function loginAs(role = 'editor') {
+  if (!ALLOWED_ROLES.includes(role)) return false
+  user.value = {
+    name: role === 'admin' ? 'Lan (Admin)' : 'Minh (Editor)',
+    role,
+  }
+  return true
+}
+
+export function logout() {
+  user.value = null
+}
+```
+  </Tab>
+  <Tab value="router/redirect.js">
+```js
+// src/router/redirect.js
+export function sanitizeRedirectPath(rawRedirect, router, fallback = '/dashboard') {
+  if (typeof rawRedirect !== 'string') return fallback
+
+  const candidate = rawRedirect.trim()
+
+  if (!candidate.startsWith('/') || candidate.startsWith('//') || candidate.includes('\\')) {
+    return fallback
+  }
+
+  const resolved = router.resolve(candidate)
+  if (
+    resolved.matched.length === 0 ||
+    resolved.name === 'login' ||
+    resolved.name === 'not-found'
+  ) {
+    return fallback
+  }
+
+  return resolved.fullPath
+}
+```
+  </Tab>
+  <Tab value="router/index.js">
+```js
+// src/router/index.js
+import { ref } from 'vue'
+import { createRouter, createWebHistory } from 'vue-router'
+import { currentUser, isAuthenticated } from '../auth/session'
+import HomeView from '../views/HomeView.vue'
+
+const CHUNK_RELOAD_PREFIX = 'opsdesk:chunk-reload:'
+
+export const isRouteLoading = ref(false)
+export const routeLoadError = ref(null)
+
+export function isValidArticleId(rawId) {
+  return typeof rawId === 'string' && /^\d+$/.test(rawId)
+}
+
+function isChunkLoadError(error) {
+  const message = String(error?.message || '')
+  return (
+    message.includes('Failed to fetch dynamically imported module') ||
+    message.includes('Importing a module script failed') ||
+    message.includes('error loading dynamically imported module')
+  )
+}
+
+const routes = [
+  {
+    path: '/',
+    name: 'home',
+    component: HomeView,
+    meta: { title: 'Trang chủ' },
+  },
+  {
+    path: '/login',
+    name: 'login',
+    component: () => import('../views/LoginView.vue'),
+    meta: { guestOnly: true, title: 'Đăng nhập' },
+  },
+  {
+    path: '/dashboard',
+    name: 'dashboard',
+    component: () => import('../views/DashboardView.vue'),
+    meta: { requiresAuth: true, title: 'Bảng điều khiển' },
+  },
+  {
+    path: '/reports',
+    name: 'reports',
+    component: () => import('../views/ReportsView.vue'),
+    meta: {
+      requiresAuth: true,
+      requiredRoles: ['admin'],
+      title: 'Báo cáo hệ thống',
+    },
+  },
+  {
+    path: '/articles/:id/edit',
+    name: 'article-edit',
+    component: () => import('../views/ArticleEditorView.vue'),
+    meta: {
+      requiresAuth: true,
+      title: 'Chỉnh sửa bài viết',
+    },
+    beforeEnter(to) {
+      if (!isValidArticleId(to.params.id)) {
+        return { name: 'dashboard' }
+      }
+      return true
+    },
+  },
+  {
+    path: '/forbidden',
+    name: 'forbidden',
+    component: () => import('../views/ForbiddenView.vue'),
+    meta: { title: 'Không có quyền truy cập' },
+  },
+  {
+    path: '/:pathMatch(.*)*',
+    name: 'not-found',
+    redirect: { name: 'home' },
+  },
+]
+
+const router = createRouter({
+  history: createWebHistory(),
+  routes,
+})
+
+router.beforeEach((to) => {
+  routeLoadError.value = null
+  isRouteLoading.value = true
+
+  const needsAuth = to.matched.some((record) => record.meta.requiresAuth)
+  if (needsAuth && !isAuthenticated.value) {
+    return {
+      name: 'login',
+      query: { redirect: to.fullPath },
+    }
+  }
+
+  if (to.meta.guestOnly && isAuthenticated.value) {
+    return { name: 'dashboard' }
+  }
+
+  const requiredRoles = to.meta.requiredRoles
+  if (Array.isArray(requiredRoles) && requiredRoles.length > 0) {
+    const userRole = currentUser.value?.role
+    if (!userRole || !requiredRoles.includes(userRole)) {
+      return { name: 'forbidden' }
+    }
+  }
+
+  return true
+})
+
+router.afterEach((to, _from, failure) => {
+  isRouteLoading.value = false
+
+  if (!failure && typeof window !== 'undefined') {
+    window.sessionStorage.removeItem(`${CHUNK_RELOAD_PREFIX}${to.fullPath}`)
+    document.title = to.meta.title ? `${to.meta.title} — OpsDesk` : 'OpsDesk'
+  }
+})
+
+router.onError((error, to) => {
+  isRouteLoading.value = false
+
+  if (isChunkLoadError(error) && typeof window !== 'undefined') {
+    const reloadKey = `${CHUNK_RELOAD_PREFIX}${to.fullPath}`
+    if (!window.sessionStorage.getItem(reloadKey)) {
+      window.sessionStorage.setItem(reloadKey, '1')
+      window.location.assign(to.fullPath)
+      return
+    }
+    routeLoadError.value =
+      'Không tải được gói mã của màn hình này. Kiểm tra kết nối mạng rồi thử lại.'
+    return
+  }
+
+  routeLoadError.value = 'Không thể hoàn tất điều hướng. Vui lòng thử lại.'
+})
+
+export default router
+```
+  </Tab>
+  <Tab value="LoginView.vue">
+```vue
+<!-- src/views/LoginView.vue -->
+<script setup>
+import { useRoute, useRouter } from 'vue-router'
+import { loginAs } from '../auth/session'
+import { sanitizeRedirectPath } from '../router/redirect'
+
+const route = useRoute()
+const router = useRouter()
+
+function handleLogin(role) {
+  if (!loginAs(role)) return
+
+  // Lọc query.redirect trước khi điều hướng để tránh chuyển hướng ngoài ứng dụng
+  const safeTarget = sanitizeRedirectPath(route.query.redirect, router, '/dashboard')
+  router.replace(safeTarget)
+}
+</script>
+
+<template>
+  <section class="login-card">
+    <h2>Đăng nhập OpsDesk</h2>
+    <p>Chọn vai trò mẫu để kiểm thử hành vi điều hướng và phân luồng route:</p>
+
+    <div class="actions">
+      <button type="button" @click="handleLogin('editor')">
+        Vào với vai trò Editor
+      </button>
+      <button type="button" @click="handleLogin('admin')">
+        Vào với vai trò Admin
+      </button>
+    </div>
+  </section>
+</template>
+```
+  </Tab>
+  <Tab value="ArticleEditorView.vue">
+```vue
+<!-- src/views/ArticleEditorView.vue -->
+<script setup>
+import { ref } from 'vue'
+import {
+  RouterLink,
+  onBeforeRouteLeave,
+  onBeforeRouteUpdate,
+  useRoute,
+} from 'vue-router'
+import { isValidArticleId } from '../router'
+
+const route = useRoute()
+
+const articleId = ref(String(route.params.id))
+const content = ref(`Bản nháp bài viết #${articleId.value}`)
+const isDirty = ref(false)
+const statusMessage = ref('')
+
+function confirmDiscardIfDirty() {
+  if (!isDirty.value) return true
+  return window.confirm('Bạn có thay đổi chưa lưu. Rời đi sẽ mất các chỉnh sửa này?')
+}
+
+function handleInput() {
+  isDirty.value = true
+  statusMessage.value = 'Có thay đổi chưa lưu.'
+}
+
+function saveDraft() {
+  isDirty.value = false
+  statusMessage.value = `Đã lưu bài viết #${articleId.value}.`
+}
+
+onBeforeRouteLeave(() => {
+  return confirmDiscardIfDirty()
+})
+
+onBeforeRouteUpdate((to) => {
+  if (!isValidArticleId(to.params.id)) {
+    return { name: 'dashboard' }
+  }
+  if (!confirmDiscardIfDirty()) {
+    return false
+  }
+
+  articleId.value = String(to.params.id)
+  content.value = `Bản nháp bài viết #${articleId.value}`
+  isDirty.value = false
+  statusMessage.value = ''
+  return true
+})
+</script>
+
+<template>
+  <section class="editor">
+    <h2>Đang chỉnh sửa bài viết #{{ articleId }}</h2>
+
+    <nav class="switch-links" aria-label="Chuyển nhanh bài viết">
+      <RouterLink :to="{ name: 'article-edit', params: { id: '101' } }">
+        Bài #101
+      </RouterLink>
+      <RouterLink :to="{ name: 'article-edit', params: { id: '102' } }">
+        Bài #102
+      </RouterLink>
+    </nav>
+
+    <textarea
+      v-model="content"
+      rows="6"
+      aria-label="Nội dung bài viết"
+      @input="handleInput"
+    />
+
+    <div class="editor-footer">
+      <button type="button" :disabled="!isDirty" @click="saveDraft">
+        Lưu bản nháp
+      </button>
+      <span v-if="statusMessage">{{ statusMessage }}</span>
+    </div>
+  </section>
+</template>
+```
+  </Tab>
+  <Tab value="App.vue">
+```vue
+<!-- src/App.vue -->
+<script setup>
+import { RouterLink, RouterView, useRouter } from 'vue-router'
+import { currentUser, isAuthenticated, logout } from './auth/session'
+import { isRouteLoading, routeLoadError } from './router'
+
+const router = useRouter()
+
+function handleLogout() {
+  logout()
+  router.replace({ name: 'login' })
+}
+
+function reloadPage() {
+  window.location.reload()
+}
+</script>
+
+<template>
+  <header class="topbar">
+    <nav aria-label="Điều hướng chính">
+      <RouterLink to="/">Trang chủ</RouterLink>
+      <RouterLink to="/dashboard">Bảng điều khiển</RouterLink>
+      <RouterLink to="/reports">Báo cáo (Admin)</RouterLink>
+      <RouterLink to="/articles/101/edit">Sửa bài #101</RouterLink>
+    </nav>
+
+    <div class="session-info">
+      <template v-if="isAuthenticated">
+        <span>{{ currentUser.name }}</span>
+        <button type="button" @click="handleLogout">Đăng xuất</button>
+      </template>
+      <RouterLink v-else to="/login">Đăng nhập</RouterLink>
+    </div>
+  </header>
+
+  <p v-if="isRouteLoading" role="status" aria-live="polite" class="loading-bar">
+    Đang tải màn hình...
+  </p>
+
+  <div v-if="routeLoadError" role="alert" class="error-banner">
+    <span>{{ routeLoadError }}</span>
+    <button type="button" @click="reloadPage">Tải lại trang</button>
+  </div>
+
+  <main>
+    <RouterView />
+  </main>
+</template>
+```
+  </Tab>
+</Tabs>
+
+Sau khi chạy ứng dụng, bạn hãy tự kiểm chứng 4 kịch bản thực tế ngay trên trình duyệt (mở sẵn DevTools → tab Network để quan sát):
+
+1. **Chặn sớm trước khi tải chunk:** Khi chưa đăng nhập, bấm vào **Báo cáo (Admin)**. Bạn sẽ bị chuyển sang `/login?redirect=%2Freports` và trong tab Network không có bất kỳ request nào tải `ReportsView`.
+2. **Phân quyền vai trò và chuyển hướng an toàn:** Đăng nhập bằng **Editor** — bạn tự động được đưa tới `/reports` rồi bị chặn sang `/forbidden` vì thiếu vai trò `admin`. Đăng xuất rồi đăng nhập lại bằng **Admin** để thấy lúc này trình duyệt mới bắt đầu tải chunk `ReportsView`.
+3. **Bảo vệ bản nháp ở cả hai hướng:** Mở `/articles/101/edit`, gõ thêm vài chữ nhưng không bấm Lưu. Thử bấm sang **Bảng điều khiển** (`onBeforeRouteLeave` bật hộp thoại xác nhận) và thử bấm sang **Bài #102** (`onBeforeRouteUpdate` bật hộp thoại xác nhận). Chọn Hủy ở cả hai lần để thấy URL và dữ liệu đang gõ vẫn còn nguyên.
+4. **Kiểm tra `beforeEnter`:** Thử gõ thẳng `/articles/abc/edit` lên thanh địa chỉ; `beforeEnter` chặn ngay định dạng ID không phải số và đưa về `/dashboard`.
+
+## Lỗi hay gặp và cách tránh
+
+### Tạo vòng lặp chuyển hướng vô hạn trong beforeEach
+
+Đây là lỗi kinh điển nhất khi mới viết auth guard: bạn kiểm tra chưa đăng nhập rồi trả về `{ name: 'login' }` mà quên loại trừ chính trang `login`. Khi Vue Router chuyển tới `/login`, `beforeEach` chạy lại, vẫn thấy chưa đăng nhập và lại trả về `{ name: 'login' }` mãi cho đến khi Vue Router báo lỗi `Infinite redirect in navigation guard`.
+
+```js
+// ❌ Sai: mọi route (kể cả 'login') đều bị chuyển hướng về 'login' -> vòng lặp vô hạn
+router.beforeEach(() => {
+  if (!isAuthenticated.value) return { name: 'login' }
+})
+
+// ✅ Đúng: chỉ chặn route có meta.requiresAuth (hoặc loại trừ rõ to.name !== 'login')
+router.beforeEach((to) => {
+  const needsAuth = to.matched.some((record) => record.meta.requiresAuth)
+  if (needsAuth && !isAuthenticated.value) {
+    return { name: 'login', query: { redirect: to.fullPath } }
+  }
+})
+```
+
+### Gọi next nhiều lần hoặc quên gọi next khi trộn cú pháp cũ
+
+Nếu dự án cũ vẫn còn dùng chữ ký ba tham số `(to, from, next)`, chỉ cần viết hai lệnh `if` nối tiếp mà quên `return` sau `next(...)` là guard gọi `next()` hai lần:
+
+```js
+// ❌ Sai (cú pháp cũ): nếu chưa đăng nhập, gọi next('/login') RỒI chạy tiếp gọi next()
+router.beforeEach((to, from, next) => {
+  if (to.meta.requiresAuth && !isAuthenticated.value) {
+    next({ name: 'login' })
+  }
+  next()
+})
+
+// ✅ Đúng (khuyến nghị ở Vue Router 4): bỏ tham số next, dùng return trực tiếp
+router.beforeEach((to) => {
+  if (to.meta.requiresAuth && !isAuthenticated.value) {
+    return { name: 'login' }
+  }
+  return true
+})
+```
+
+Nếu bắt buộc phải bảo trì một guard cũ dùng `next`, hãy luôn viết `return next(...)` ở mọi nhánh điều kiện, và đừng bao giờ khai báo tham số `next` trong hàm mà lại không gọi nó.
+
+### Quên rằng beforeEnter không chạy lại khi chỉ đổi params cùng route
+
+Khi chuyển từ `/articles/101/edit` sang `/articles/102/edit`, Vue Router giữ nguyên component `ArticleEditorView.vue` đang hiển thị để tiết kiệm chi phí hủy/tạo lại DOM. Hệ quả là cả `beforeEnter` lẫn phần code khởi tạo ở cấp cao nhất trong `<script setup>` đều **không chạy lại**.
+
+Để không bị giữ nhầm dữ liệu bài `#101` dù URL đã là `#102`, hãy xử lý đồng bộ lại state (và xác thực lại `to.params.id` nếu cần) bên trong **`onBeforeRouteUpdate`** — hoặc dùng `watch(() => route.params.id, ...)` khi logic chỉ thuần là tải lại dữ liệu mà không cần quyền chặn điều hướng.
+
+### Bọc lazy route bằng defineAsyncComponent
+
+Nhiều người đã quen `defineAsyncComponent()` ở tầng component nên mang luôn sang file router:
+
+```js
+// ❌ Sai: Vue Router không cần defineAsyncComponent và có thể làm lệch hoạt động guard
+import { defineAsyncComponent } from 'vue'
+
+const badReportsRoute = {
+  path: '/reports',
+  component: defineAsyncComponent(() => import('../views/ReportsView.vue')),
+}
+
+// ✅ Đúng: truyền thẳng hàm trả về dynamic import
+const goodReportsRoute = {
+  path: '/reports',
+  component: () => import('../views/ReportsView.vue'),
+}
+```
+
+### Gọi Pinia store ở cấp module của router thay vì bên trong beforeEach
+
+Khi bạn nâng cấp ví dụ OpsDesk lên Pinia, một lỗi runtime cực kỳ dễ dính là gọi `const authStore = useAuthStore()` ngay ở đầu file `src/router/index.js`:
+
+```js
+// ❌ Sai: router/index.js thường được import TRƯỚC khi app.use(createPinia()) chạy trong main.js
+import { useAuthStore } from '../stores/auth'
+const authStore = useAuthStore() // Lỗi: getActivePinia() was called but there was no active Pinia
+
+// ✅ Đúng: gọi useAuthStore() BÊN TRONG callback của beforeEach
+router.beforeEach((to) => {
+  const authStore = useAuthStore()
+  if (to.meta.requiresAuth && !authStore.isAuthenticated) {
+    return { name: 'login', query: { redirect: to.fullPath } }
+  }
+})
+```
+
+Chỉ đến khi điều hướng đầu tiên kích hoạt (sau khi `app.use(pinia)` và `app.use(router)` đã hoàn tất), callback bên trong `beforeEach` mới chạy và lúc đó Pinia instance chắc chắn đã sẵn sàng.
+
+### Tin tưởng tuyệt đối vào query redirect hoặc coi guard là lớp bảo mật duy nhất
+
+Hai sai lầm này thường đi cùng nhau trong các ứng dụng mới đưa lên môi trường thật:
+
+- Lấy thẳng `route.query.redirect` đưa vào `router.push()` hoặc `window.location` mà không kiểm tra nguồn gốc nội bộ → luôn đi qua helper lọc đường dẫn như `sanitizeRedirectPath()`.
+- Chỉ gắn `meta: { requiredRoles: ['admin'] }` ở frontend mà bỏ qua kiểm tra quyền ở API backend → luôn coi navigation guard là lớp điều phối giao diện, còn quyền truy cập dữ liệu thực sự thuộc về máy chủ.
+
+## Bài tập ngắn
+
+Hãy mở rộng ví dụ **OpsDesk** bằng cách bổ sung màn hình **Cài đặt thanh toán** (`/settings/billing`) đáp ứng 4 yêu cầu sau:
+
+1. Khai báo route `billing-settings` dùng **lazy route** (`() => import('../views/BillingSettingsView.vue')`) với `meta: { requiresAuth: true, requiredRoles: ['admin', 'billing'], title: 'Cài đặt thanh toán' }`.
+2. Gắn một per-route guard **`beforeEnter`** kiểm tra tham số `to.query.tab` theo danh sách cho phép `ALLOWED_BILLING_TABS = ['plan', 'invoices', 'cards']`. Nếu thiếu `tab` hoặc giá trị không nằm trong danh sách cho phép, chuyển hướng về `{ name: 'billing-settings', query: { tab: 'plan' } }` — đảm bảo không gây vòng lặp vô hạn.
+3. Trong `BillingSettingsView.vue` (`<script setup>`), hiển thị tab hiện tại từ `route.query.tab` và một ô nhập `billingEmail` có cờ `isDirty`.
+4. Dùng **`onBeforeRouteLeave`** chặn rời màn hình khi `isDirty` đang là `true` nếu người dùng chọn Hủy ở hộp thoại xác nhận, và dùng **`onBeforeRouteUpdate`** chuẩn hóa lại `to.query.tab` nếu người dùng sửa trực tiếp query trên thanh địa chỉ sang giá trị ngoài danh sách cho phép.
+
+<Accordions type="single">
+<Accordion title="Xem đáp án gợi ý (Route cài đặt thanh toán và BillingSettingsView)">
+
+**1. Khai báo thêm hằng số và route trong `src/router/index.js`:**
+
+```js
+export const ALLOWED_BILLING_TABS = ['plan', 'invoices', 'cards']
+
+export function isValidBillingTab(rawTab) {
+  return typeof rawTab === 'string' && ALLOWED_BILLING_TABS.includes(rawTab)
+}
+
+// Thêm vào mảng routes:
+const billingSettingsRoute = {
+  path: '/settings/billing',
+  name: 'billing-settings',
+  component: () => import('../views/BillingSettingsView.vue'),
+  meta: {
+    requiresAuth: true,
+    requiredRoles: ['admin', 'billing'],
+    title: 'Cài đặt thanh toán',
+  },
+  beforeEnter(to) {
+    // Vì 'plan' nằm trong ALLOWED_BILLING_TABS nên lần chuyển hướng tiếp theo sẽ trả về true, không lặp vô hạn
+    if (!isValidBillingTab(to.query.tab)) {
+      return {
+        name: 'billing-settings',
+        query: { tab: 'plan' },
+      }
+    }
+    return true
+  },
+}
+```
+
+*(Nhớ thêm `'billing'` vào `ALLOWED_ROLES` trong `src/auth/session.js` nếu bạn muốn thử đăng nhập bằng vai trò `billing`; logic `requiredRoles.includes(userRole)` trong `beforeEach` đã tự hỗ trợ sẵn nhiều vai trò.)*
+
+**2. Component `src/views/BillingSettingsView.vue`:**
+
+```vue
+<script setup>
+import { computed, ref } from 'vue'
+import {
+  RouterLink,
+  onBeforeRouteLeave,
+  onBeforeRouteUpdate,
+  useRoute,
+} from 'vue-router'
+import { ALLOWED_BILLING_TABS, isValidBillingTab } from '../router'
+
+const route = useRoute()
+
+const activeTab = computed(() =>
+  isValidBillingTab(route.query.tab) ? route.query.tab : 'plan',
+)
+const billingEmail = ref('finance@opsdesk.example')
+const isDirty = ref(false)
+
+function confirmDiscardIfDirty() {
+  if (!isDirty.value) return true
+  return window.confirm('Email nhận hóa đơn chưa được lưu. Bạn vẫn muốn rời trang?')
+}
+
+function saveEmail() {
+  isDirty.value = false
+}
+
+onBeforeRouteLeave(() => {
+  return confirmDiscardIfDirty()
+})
+
+// Chạy khi chỉ đổi query ?tab=... trên cùng route /settings/billing
+onBeforeRouteUpdate((to) => {
+  if (!isValidBillingTab(to.query.tab)) {
+    return {
+      name: 'billing-settings',
+      query: { tab: 'plan' },
+    }
+  }
+  return true
+})
+</script>
+
+<template>
+  <section class="billing-settings">
+    <h2>Cài đặt thanh toán</h2>
+
+    <nav aria-label="Mục thanh toán">
+      <RouterLink
+        v-for="tab in ALLOWED_BILLING_TABS"
+        :key="tab"
+        :to="{ name: 'billing-settings', query: { tab } }"
+      >
+        {{ tab }}
+      </RouterLink>
+    </nav>
+
+    <p>Tab hiện tại: <strong>{{ activeTab }}</strong></p>
+
+    <form @submit.prevent="saveEmail">
+      <label>
+        Email nhận hóa đơn:
+        <input
+          v-model="billingEmail"
+          type="email"
+          required
+          @input="isDirty = true"
+        />
+      </label>
+      <button type="submit" :disabled="!isDirty">Lưu email</button>
+    </form>
+  </section>
+</template>
+```
+
+**Điểm cần tự đối chiếu trong lời giải của bạn:**
+
+- Khi vào `/settings/billing` (thiếu `?tab`) hoặc `/settings/billing?tab=unknown`, `beforeEnter` chuyển hướng về `?tab=plan`; vì `'plan'` hợp lệ theo `ALLOWED_BILLING_TABS`, lần điều hướng tiếp theo đi qua bình thường và không gây vòng lặp.
+- Khi đã ở `/settings/billing?tab=plan` và URL đổi sang `/settings/billing?tab=invalid`, `beforeEnter` không chạy lại nhưng `onBeforeRouteUpdate` bắt gọn trường hợp đó và đưa về `?tab=plan`.
+
+</Accordion>
+</Accordions>
+
+## Nguồn chính thức
+
+Toàn bộ luồng phân giải điều hướng, giá trị trả về thay cho `next`, cú pháp guard trong Composition API, trường `meta`, lazy routes và cơ chế xử lý lỗi tải chunk được đối chiếu từ tài liệu chính thức của Vue Router 4 và Vite:
+
+- [Navigation Guards — Vue Router](https://router.vuejs.org/guide/advanced/navigation-guards.html): giải thích global guards, per-route `beforeEnter`, in-component guards, giá trị trả về chuẩn và đầy đủ 12 bước của Navigation Resolution Flow.
+- [Route Meta Fields — Vue Router](https://router.vuejs.org/guide/advanced/meta.html): gắn siêu dữ liệu cho route và cách đọc qua `to.matched` / `to.meta`.
+- [Lazy Loading Routes — Vue Router](https://router.vuejs.org/guide/advanced/lazy-loading.html): dùng `() => import(...)` cho route, lưu ý không dùng `defineAsyncComponent()` cho route component và cách gom chunk với Vite/Rollup.
+- [Vue Router and the Composition API — Vue Router](https://router.vuejs.org/guide/advanced/composition-api.html): sử dụng `onBeforeRouteLeave` và `onBeforeRouteUpdate` trong `<script setup>`.
+- [Navigation Failures — Vue Router](https://router.vuejs.org/guide/advanced/navigation-failures.html): hiểu tham số `failure` trong `afterEach` và phân biệt điều hướng bị hủy, bị chuyển hướng hay trùng lặp.
+- [Load Error Handling (`vite:preloadError`) — Vite](https://vite.dev/guide/build#load-error-handling): hướng dẫn chính thức xử lý lỗi tải dynamic import sau khi phát hành bản build mới.
+
+## Bước tiếp theo
+
+Khi đã làm chủ kiểm soát điều hướng và tách gói mã theo màn hình, bạn có thể chuyển sang quản lý state dùng chung bằng Pinia, xử lý tải dữ liệu API gắn theo route hoặc tối ưu kích thước bundle khi triển khai production:
+
+<Cards>
+  <Card
+    title="Điều hướng với Vue Router"
+    href="/docs/routing-va-trang-thai/vue-router"
+    description="Ôn lại khai báo route, params, query, route lồng nhau và xử lý đường dẫn không tồn tại."
+  />
+  <Card
+    title="Quản lý trạng thái với Pinia"
+    href="/docs/routing-va-trang-thai/pinia"
+    description="Đưa trạng thái phiên đăng nhập vào Pinia store và đọc đúng thời điểm bên trong navigation guards."
+  />
+  <Card
+    title="Tải dữ liệu từ API"
+    href="/docs/routing-va-trang-thai/tai-du-lieu-tu-api"
+    description="Quản lý loading, error, empty state và hủy request cũ khi route hoặc bộ lọc thay đổi."
+  />
+  <Card
+    title="Component động và bất đồng bộ"
+    href="/docs/thiet-ke-component/component-dong-va-bat-dong-bo"
+    description="Phân biệt lazy route của Vue Router với defineAsyncComponent dùng bên trong component."
+  />
+</Cards>

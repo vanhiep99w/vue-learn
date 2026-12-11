@@ -3,8 +3,1208 @@ title: "Vue và TypeScript"
 description: "Định kiểu props, emits, refs và composables; chạy kiểm tra kiểu cho SFC bằng vue-tsc."
 ---
 
-Định kiểu props, emits, refs và composables; chạy kiểm tra kiểu cho SFC bằng vue-tsc.
+import { Accordion, Accordions } from 'fumadocs-ui/components/accordion';
+import { File, Files, Folder } from 'fumadocs-ui/components/files';
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
+import { TypeTable } from 'fumadocs-ui/components/type-table';
 
-<Callout type="info">
-  Đây là bài khung. Nội dung, ví dụ và bài thực hành sẽ được bổ sung ở lượt biên soạn chi tiết.
+Hình dung bạn đang bảo trì một màn hình quản lý phiếu hỗ trợ gồm vài component lồng nhau. Hôm nay bạn đổi tên prop `priority` thành `severity` ở component con, hoặc đổi payload của sự kiện `changeStatus` từ một chuỗi sang object `{ id, status }`. Nếu chỉ viết JavaScript thuần, máy chủ Vite vẫn khởi động bình thường, trang vẫn mở lên không một dòng lỗi — cho tới khi người dùng bấm nút lọc và màn hình hiển thị trống trơn vì nhận `undefined`.
+
+TypeScript kết hợp với **`vue-tsc`** (trình kiểm tra kiểu chuyên cho tệp `.vue` từ hệ sinh thái Vue Language Tools) chặn đứng nhóm lỗi hợp đồng đó ngay trong lúc gõ code và trước khi build. Bài này đi trọn một ví dụ thực tế dùng Vue 3 Composition API với `<script setup lang="ts">` để bạn nắm chắc cách định kiểu **props**, **emits**, **refs**, **composables**, đồng thời thiết lập `vue-tsc` để kiểm tra cả phần `<template>` lẫn `<script setup>`.
+
+<Callout type="info" title="Phạm vi bài viết và yêu cầu đầu vào">
+  Bài này giả định bạn đã quen TypeScript cơ bản (interface, union type, generic) và nắm vững cơ chế Vue 3 ở các bài trước: [ref và reactive](../reactivity-va-composition-api/ref-va-reactive.mdx), [Lifecycle và template refs](../reactivity-va-composition-api/lifecycle-va-template-refs.mdx), [Composables](../reactivity-va-composition-api/composables.mdx) và [Props và emits](../thiet-ke-component/props-va-emits.mdx). Các ví dụ ưu tiên cú pháp **Vue 3.5+** và có chú thích tương thích cho Vue 3.3–3.4.
+
+  **Lưu ý thư mục thực hành:** Nếu muốn gõ lại ví dụ và chạy `vue-tsc`, hãy tạo một project Vue + TypeScript riêng bên ngoài repo tài liệu `vue-learn` này (bằng `npm create vue@latest` và chọn TypeScript = Yes).
 </Callout>
+
+## Mục lục
+
+- [Bức tranh kiểm tra kiểu trong Vue 3](#bức-tranh-kiểm-tra-kiểu-trong-vue-3)
+  - [Vì sao Vite không tự bắt lỗi TypeScript trong SFC](#vì-sao-vite-không-tự-bắt-lỗi-typescript-trong-sfc)
+  - [Bản đồ ví dụ chính TicketDesk](#bản-đồ-ví-dụ-chính-ticketdesk)
+- [Định kiểu props và emits trong script setup](#định-kiểu-props-và-emits-trong-script-setup)
+  - [Khai báo props bằng kiểu với defineProps](#khai-báo-props-bằng-kiểu-với-defineprops)
+  - [Khai báo sự kiện chặt chẽ với defineEmits](#khai-báo-sự-kiện-chặt-chẽ-với-defineemits)
+  - [Ghi chú nhanh cho defineModel, defineSlots và provide inject](#ghi-chú-nhanh-cho-definemodel-defineslots-và-provide-inject)
+- [Định kiểu refs, computed và template refs](#định-kiểu-refs-computed-và-template-refs)
+  - [State với ref, computed và reactive](#state-với-ref-computed-và-reactive)
+  - [Template ref cho thẻ DOM và component con](#template-ref-cho-thẻ-dom-và-component-con)
+- [Định kiểu composables tái sử dụng](#định-kiểu-composables-tái-sử-dụng)
+  - [Đầu vào linh hoạt với MaybeRefOrGetter và kiểu trả về tường minh](#đầu-vào-linh-hoạt-với-maybereforgetter-và-kiểu-trả-về-tường-minh)
+  - [Khi nào nên thêm generic vào composable](#khi-nào-nên-thêm-generic-vào-composable)
+- [Ghép hoàn chỉnh ví dụ TicketDesk](#ghép-hoàn-chỉnh-ví-dụ-ticketdesk)
+- [Chạy kiểm tra kiểu cho SFC bằng vue-tsc](#chạy-kiểm-tra-kiểu-cho-sfc-bằng-vue-tsc)
+  - [Cấu hình tsconfig và npm scripts](#cấu-hình-tsconfig-và-npm-scripts)
+  - [Đọc kết quả vue-tsc và chặn lỗi trước khi phát hành](#đọc-kết-quả-vue-tsc-và-chặn-lỗi-trước-khi-phát-hành)
+- [Lỗi hay gặp](#lỗi-hay-gặp)
+  - [Ép kiểu bằng as ở biên dữ liệu thay vì kiểm tra runtime](#ép-kiểu-bằng-as-ở-biên-dữ-liệu-thay-vì-kiểm-tra-runtime)
+  - [Quên nhánh null cho ref khởi tạo rỗng và template ref](#quên-nhánh-null-cho-ref-khởi-tạo-rỗng-và-template-ref)
+  - [Destructure props rồi truyền thẳng vào watch hoặc composable](#destructure-props-rồi-truyền-thẳng-vào-watch-hoặc-composable)
+  - [Tin rằng vite build đã kiểm tra hết lỗi TypeScript](#tin-rằng-vite-build-đã-kiểm-tra-hết-lỗi-typescript)
+  - [Truyền generic vào reactive hoặc quên import type](#truyền-generic-vào-reactive-hoặc-quên-import-type)
+- [Bài tập ngắn](#bài-tập-ngắn)
+- [Nguồn chính thức](#nguồn-chính-thức)
+- [Bước tiếp theo](#bước-tiếp-theo)
+
+## Bức tranh kiểm tra kiểu trong Vue 3
+
+### Vì sao Vite không tự bắt lỗi TypeScript trong SFC
+
+Nhiều người mới chuyển sang Vue + TypeScript hay ngạc nhiên khi thấy rõ ràng mình truyền sai kiểu prop trong `<template>`, vậy mà `npm run dev` lẫn `vite build` vẫn chạy xanh rì không báo lỗi. Lý do nằm ở cách tách việc giữa **bundler** (công cụ đóng gói) và **type checker** (trình kiểm tra kiểu).
+
+Để giữ tốc độ khởi động và HMR (Hot Module Replacement — cập nhật nóng mô-đun khi lưu file) nhanh nhất có thể, Vite chỉ **transpile** (gỡ bỏ toàn bộ chú thích kiểu TypeScript để thu về JavaScript thuần) chứ không phân tích kiểu. Trong khi đó, lệnh `tsc --noEmit` mặc định của TypeScript lại chỉ đọc tệp `.ts`, không hiểu cấu trúc ba khối `<script setup>`, `<template>`, `<style>` của Single-File Component (`.vue`).
+
+Để kiểm tra kiểu trọn vẹn cho dự án Vue, bạn cần **`vue-tsc`** — công cụ dòng lệnh đi cùng hệ sinh thái Vue Language Tools (cũng là nền tảng của tiện ích mở rộng *Vue - Official* trên VS Code). Khi chạy, `vue-tsc` chuyển đổi biểu thức trong `<template>` và macro trong `<script setup>` thành mã TypeScript ảo rồi giao cho trình biên dịch TypeScript kiểm tra chéo giữa toàn bộ tệp `.vue` và `.ts`.
+
+Sơ đồ dưới đây đặt hai luồng đó cạnh nhau, kèm một ranh giới rất dễ bị quên: mọi thông tin kiểu của TypeScript đều dừng lại ở bước biên dịch và **biến mất hoàn toàn lúc trình duyệt chạy thật**.
+
+```d2 title="Phân vai giữa Vite và vue-tsc trong dự án Vue 3 + TypeScript"
+direction: right
+
+source: "Mã nguồn dự án\nTệp .vue (SFC) và .ts"
+
+vite_lane: "Luồng chạy & đóng gói (Vite)" {
+  transpile: "vite dev / vite build\nChỉ gỡ bỏ annotation kiểu"
+  bundle: "Bundle JavaScript + CSS\n(Không báo lỗi kiểu)"
+  transpile -> bundle: "Tạo mã chạy nhanh"
+}
+
+check_lane: "Luồng kiểm tra kiểu (vue-tsc)" {
+  codegen: "vue-tsc\nBiên dịch <template> + <script setup>\nthành mã TS ảo"
+  tsc: "TypeScript Type Checker\nKiểm tra props, emits, refs, composables"
+  gate: "Đạt -> cho phép build / merge\nLỗi -> dừng với vị trí dòng cụ thể"
+  codegen -> tsc: "Kiểm tra tĩnh"
+  tsc -> gate: "Kết quả kiểm tra"
+}
+
+runtime: "Trình duyệt (Runtime)\nKhông còn kiểu TS — dữ liệu ngoài\ncần kiểm tra runtime guard"
+
+source -> vite_lane.transpile: "Biên dịch nhanh"
+source -> check_lane.codegen: "Chạy trong IDE và CI"
+vite_lane.bundle -> runtime: "Thực thi JS thuần"
+```
+
+Chốt lại một nguyên tắc thực tế ngay từ đầu: **IDE báo gạch đỏ cho bạn khi đang viết, `vue-tsc` giữ cổng khi build hoặc chạy CI, còn runtime guard bảo vệ dữ liệu đi từ ngoài vào ứng dụng.** Thiếu một trong ba lớp này, bạn vẫn sẽ để lọt lỗi.
+
+### Bản đồ ví dụ chính TicketDesk
+
+Xuyên suốt bài này, mình và bạn sẽ cùng xây dựng một màn hình nhỏ gọn nhưng đủ mọi tình huống TypeScript hay gặp: **Trình lọc và cập nhật phiếu hỗ trợ (`TicketDesk`)**. Người dùng có thể gõ từ khóa tìm kiếm, lọc theo mức độ ưu tiên (`low`, `medium`, `high`), bấm nút focus nhanh vào ô tìm kiếm từ component cha, và đổi trạng thái từng phiếu ngay trên từng dòng.
+
+Cấu trúc năm tệp của ví dụ được bố trí tách bạch giữa lớp định nghĩa kiểu dùng chung, lớp composable và lớp component:
+
+<Files>
+  <Folder name="src" defaultOpen>
+    <Folder name="types" defaultOpen>
+      <File name="ticket.ts" />
+    </Folder>
+    <Folder name="composables" defaultOpen>
+      <File name="useTicketFilter.ts" />
+    </Folder>
+    <Folder name="components" defaultOpen>
+      <File name="TicketSearchBar.vue" />
+      <File name="TicketRow.vue" />
+      <File name="TicketDesk.vue" />
+    </Folder>
+  </Folder>
+</Files>
+
+Sơ đồ sau cho thấy cách tệp `src/types/ticket.ts` làm nguồn hợp đồng chung cho cả composable lẫn ba component. Khi bạn sửa một trường trong `Ticket` hay thêm một giá trị vào `TicketStatus`, `vue-tsc` sẽ lần theo đúng các mũi tên này để chỉ ra mọi chỗ cần cập nhật.
+
+```d2 title="Luồng hợp đồng kiểu TypeScript trong ví dụ TicketDesk"
+direction: down
+
+types: "src/types/ticket.ts\nTicket, TicketSeverity, TicketStatus\n+ runtime guards"
+
+composable: "src/composables/useTicketFilter.ts\nNhận MaybeRefOrGetter<readonly Ticket[]>\nTrả về query, severity, filteredTickets"
+
+desk: "TicketDesk.vue (Cha)\nSở hữu ref<Ticket[]>\nGiữ ref tới TicketSearchBar"
+
+search: "TicketSearchBar.vue (Con)\ndefineProps + defineEmits\nuseTemplateRef<HTMLInputElement>\ndefineExpose({ focusSearch })"
+
+row: "TicketRow.vue (Con)\ndefineProps<{ ticket: Ticket }>\ndefineEmits<{ changeStatus }>"
+
+types -> composable: "import type"
+types -> desk: "import type"
+types -> search: "import type"
+types -> row: "import type"
+
+composable -> desk: "State lọc đã định kiểu"
+desk -> search: "Props xuống + gọi focusSearch()"
+search -> desk: "Emits lên: updateQuery, changeSeverity, reset"
+desk -> row: "Props xuống: ticket, locked"
+row -> desk: "Emit lên: changeStatus({ id, status })"
+```
+
+Bước đầu tiên là tạo `src/types/ticket.ts`. Ngoài các kiểu tĩnh (`type` và `interface`), mình đặt kèm hai hàm **type guard** (hàm kiểm tra ở runtime trả về mệnh đề `value is T` để TypeScript thu hẹp kiểu sau nhánh `if`) và một hàm kiểm tra giao thức URL phòng thủ. Lý do rất rõ: giá trị đọc từ thẻ `<select>` của trình duyệt hay JSON từ API lúc chạy thật chỉ là `string` hoặc `unknown`, không tự động tuân theo union type.
+
+```ts
+// src/types/ticket.ts
+export const TICKET_SEVERITIES = ['low', 'medium', 'high'] as const
+export type TicketSeverity = (typeof TICKET_SEVERITIES)[number]
+
+export const TICKET_STATUSES = ['open', 'in_progress', 'resolved'] as const
+export type TicketStatus = (typeof TICKET_STATUSES)[number]
+
+export type SeverityFilter = TicketSeverity | 'all'
+
+export interface Ticket {
+  id: string
+  title: string
+  severity: TicketSeverity
+  status: TicketStatus
+  assignee: string | null
+  referenceUrl?: string
+}
+
+const TICKET_SEVERITY_SET: ReadonlySet<string> = new Set(TICKET_SEVERITIES)
+const TICKET_STATUS_SET: ReadonlySet<string> = new Set(TICKET_STATUSES)
+
+export function isTicketSeverity(value: unknown): value is TicketSeverity {
+  return typeof value === 'string' && TICKET_SEVERITY_SET.has(value)
+}
+
+export function isSeverityFilter(value: unknown): value is SeverityFilter {
+  return value === 'all' || isTicketSeverity(value)
+}
+
+export function isTicketStatus(value: unknown): value is TicketStatus {
+  return typeof value === 'string' && TICKET_STATUS_SET.has(value)
+}
+
+export function parseSafeHttpUrl(rawUrl?: string): string | null {
+  if (!rawUrl) return null
+  try {
+    const parsed = new URL(rawUrl)
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.href
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+```
+
+Để ý mẹo `as const` kết hợp `(typeof TICKET_SEVERITIES)[number]`: bạn khai báo danh sách giá trị hợp lệ **đúng một nơi duy nhất**. Kiểu `TicketSeverity` tự động suy ra thành `'low' | 'medium' | 'high'`, đồng thời mảng `TICKET_SEVERITIES` tồn tại ở runtime để `isTicketSeverity` dùng kiểm tra dữ liệu thật. Hai thứ không bao giờ bị lệch nhau.
+
+## Định kiểu props và emits trong script setup
+
+### Khai báo props bằng kiểu với defineProps
+
+Trong `<script setup lang="ts">`, Vue cho phép hai cách khai báo `defineProps`: kiểu runtime (truyền object `{ title: String }` như JavaScript) và **type-based declaration** (truyền thẳng tham số kiểu `defineProps<Props>()`).
+
+Mình chọn **type-based declaration làm mặc định** cho mọi dự án Vue + TypeScript. Cách này gọn hơn, không lặp lại kiểu giữa runtime object và TypeScript interface (tránh phải viết `Object as PropType<Ticket>` dài dòng), và Vue compiler vẫn tự sinh ra kiểm tra kiểu cơ bản ở runtime từ định nghĩa TypeScript của bạn.
+
+Từ **Vue 3.3+**, `defineProps<Props>()` đã hỗ trợ trực tiếp các interface và type alias import từ tệp khác trong cùng dự án (như `Ticket` từ `../types/ticket`). Với các prop tùy chọn cần giá trị mặc định, cách viết khác nhau tùy phiên bản Vue bạn đang dùng:
+
+<Tabs items={['Vue 3.5+ (Reactive Props Destructure — khuyên dùng)', 'Vue 3.3–3.4 (withDefaults)']}>
+  <Tab value="Vue 3.5+ (Reactive Props Destructure — khuyên dùng)">
+```vue
+<!-- src/components/TicketRow.vue (trích phần khai báo props) -->
+<script setup lang="ts">
+import type { Ticket } from '../types/ticket'
+
+interface Props {
+  ticket: Ticket
+  locked?: boolean
+}
+
+// Giá trị mặc định gán trực tiếp bằng cú pháp destructure chuẩn của JS/TS
+const { ticket, locked = false } = defineProps<Props>()
+</script>
+```
+  </Tab>
+  <Tab value="Vue 3.3–3.4 (withDefaults)">
+```vue
+<!-- src/components/TicketRow.vue (tương thích Vue 3.3–3.4) -->
+<script setup lang="ts">
+import type { Ticket } from '../types/ticket'
+
+interface Props {
+  ticket: Ticket
+  locked?: boolean
+}
+
+const props = withDefaults(defineProps<Props>(), {
+  locked: false,
+})
+</script>
+```
+  </Tab>
+</Tabs>
+
+Trong Vue 3.5+, **Reactive Props Destructure** được bật sẵn mặc định: trình biên dịch tự chuyển biến `ticket` và `locked` thành các lần truy cập `props.ticket` và `props.locked` nên vẫn giữ nguyên reactivity trong `<template>` và `computed()`. Cách này sạch hơn `withDefaults` vì bạn không cần một macro phụ chỉ để gán giá trị mặc định.
+
+Khi nào thì *vẫn* cần runtime declaration (`defineProps({ ... })`)? Chỉ khi bạn xây một thư viện component mà người dùng cuối viết bằng JavaScript thuần (không chạy `vue-tsc`) và cần hàm `validator(value)` chạy cảnh báo lúc dev. Còn trong ứng dụng nội bộ đã bật TypeScript, `defineProps<Props>()` vừa rõ hợp đồng vừa ít mã lặp hơn hẳn.
+
+<Callout type="warn" title="Không trộn lẫn cú pháp runtime và type-based trong cùng một lần gọi">
+  Bạn chỉ được chọn **một** trong hai: hoặc `defineProps<Props>()` không truyền đối số, hoặc `defineProps({ ... })` không truyền tham số kiểu. Ngoài ra, tham số kiểu của `defineProps<T>()` phải là kiểu có thể phân tích tĩnh lúc biên dịch (interface/type nội bộ hoặc import từ mã nguồn dự án); tránh nhét các kiểu điều kiện quá phức tạp lấy từ thư viện ngoài vào thẳng `defineProps<...>()`.
+</Callout>
+
+### Khai báo sự kiện chặt chẽ với defineEmits
+
+Cũng như props, `defineEmits` trong `<script setup lang="ts">` hỗ trợ khai báo hoàn toàn bằng kiểu. Từ **Vue 3.3+**, Vue giới thiệu cú pháp **named tuple** (bộ tham số có tên) gọn và dễ đọc hơn hẳn cú pháp call signature cũ:
+
+<Tabs items={['Vue 3.3+ (Named tuple — khuyên dùng)', 'Cú pháp call signature (Vue 3.2+)']}>
+  <Tab value="Vue 3.3+ (Named tuple — khuyên dùng)">
+```ts
+import type { SeverityFilter } from '../types/ticket'
+
+const emit = defineEmits<{
+  updateQuery: [value: string]
+  changeSeverity: [severity: SeverityFilter]
+  reset: []
+}>()
+```
+  </Tab>
+  <Tab value="Cú pháp call signature (Vue 3.2+)">
+```ts
+import type { SeverityFilter } from '../types/ticket'
+
+const emit = defineEmits<{
+  (e: 'updateQuery', value: string): void
+  (e: 'changeSeverity', severity: SeverityFilter): void
+  (e: 'reset'): void
+}>()
+```
+  </Tab>
+</Tabs>
+
+Trong cú pháp named tuple, mỗi key là tên sự kiện, còn phần mảng bên phải là danh sách tham số kèm tên gợi nhớ. Sự kiện không có payload (`reset`) chỉ cần `[]`. Khi bạn gọi `emit('changeSeverity', 'urgent')` hay quên đối số `emit('updateQuery')`, TypeScript gạch đỏ ngay lập tức; và ở phía component cha, handler gắn vào `@change-severity="handleSeverity"` tự động được suy luận tham số là `SeverityFilter`.
+
+Một chi tiết thực tế luôn đi kèm khi viết `emit` trong `<script setup lang="ts">` là **định kiểu cho DOM event handler**. Trong Vue, kiểu mặc định của `event.target` trên `Event` là `EventTarget | null` chứ không tự là `HTMLInputElement` hay `HTMLSelectElement` (vì sự kiện có thể nổi bọt từ nhiều loại thẻ khác nhau). Thay vì nhắm mắt viết `(event.target as HTMLSelectElement).value`, hãy thu hẹp kiểu (**type narrowing**) bằng `instanceof` kết hợp với runtime guard `isSeverityFilter`:
+
+```ts
+import { isSeverityFilter, type SeverityFilter } from '../types/ticket'
+
+function onQueryInput(event: Event) {
+  if (!(event.target instanceof HTMLInputElement)) return
+  emit('updateQuery', event.target.value)
+}
+
+function onSeverityChange(event: Event) {
+  if (!(event.target instanceof HTMLSelectElement)) return
+  if (!isSeverityFilter(event.target.value)) return
+  emit('changeSeverity', event.target.value)
+}
+```
+
+Cách viết này thêm đúng hai dòng kiểm tra nhưng đạt cả hai mục tiêu: vừa thỏa mãn TypeScript mà không cần ép kiểu `as`, vừa đảm bảo component con không bao giờ phát ngược một chuỗi ngoài danh sách `SeverityFilter` lên component cha.
+
+### Ghi chú nhanh cho defineModel, defineSlots và provide inject
+
+Các bài trước trong nhóm Thiết kế component đã giới thiệu cách dùng `defineModel()`, `defineSlots()` và `provide()`/`inject()`. Ở góc độ TypeScript, bạn chỉ cần nhớ ba mẫu ngắn gọn này để không bị khựng lại khi gặp chúng trong dự án thật:
+
+```ts
+// 1. defineModel (Vue 3.4+): mặc định trả về ModelRef<string | undefined>
+// Thêm { required: true } hoặc { default: '' } để loại bỏ undefined
+const keyword = defineModel<string>({ default: '' })
+const onlyOpen = defineModel<boolean>('onlyOpen', { default: false })
+
+// 2. defineSlots (Vue 3.3+): định kiểu props cho scoped slot
+defineSlots<{
+  default(props: { ticket: Ticket }): unknown
+  empty?: () => unknown
+}>()
+
+// 3. provide / inject: dùng InjectionKey<T> để đồng bộ kiểu giữa cha và con
+import type { InjectionKey, Ref } from 'vue'
+export const TICKET_LOCKED_KEY: InjectionKey<Readonly<Ref<boolean>>> = Symbol('ticket-locked')
+```
+
+Chỉ cần giữ đúng `InjectionKey<T>` ở file khai báo khóa, mọi component con gọi `inject(TICKET_LOCKED_KEY)` sẽ tự nhận ra kiểu `Readonly<Ref<boolean>> | undefined` mà không cần chú thích lại.
+
+## Định kiểu refs, computed và template refs
+
+### State với ref, computed và reactive
+
+Quy tắc thực dụng nhất khi định kiểu state trong Composition API là: **để TypeScript tự suy luận khi giá trị khởi tạo đã nói rõ kiểu, và chỉ ghi tham số kiểu tường minh khi kiểu thực tế rộng hơn giá trị ban đầu.**
+
+Ví dụ, với `const query = ref('')`, TypeScript tự biết `query` là `Ref<string>`. Viết `ref<string>('')` không sai nhưng thừa chữ. Ngược lại, trong ba tình huống sau, bạn **bắt buộc** phải chỉ định kiểu tường minh:
+
+1. **Khởi tạo mảng rỗng hoặc `null`:** `ref([])` sẽ bị suy luận thành `Ref<never[]>` (hoặc `any[]` nếu tắt `strict`), còn `ref(null)` sẽ thành `Ref<null>` khiến sau đó bạn không gán được `Ticket` vào. Hãy viết `ref<Ticket[]>([])` hoặc `ref<Ticket | null>(null)`.
+2. **Union type hẹp (string literal union):** `ref('all')` chỉ suy ra `Ref<string>`, không chặn được lỗi gõ nhầm `'urgent'`. Hãy viết `ref<SeverityFilter>('all')`.
+3. **Biểu thức `computed` dễ trượt kiểu trả về:** `computed()` thường tự suy luận kiểu từ giá trị `return`. Chỉ khi logic nhánh rẽ phức tạp và bạn muốn trình biên dịch kiểm tra mình có lỡ trả về nhầm kiểu hay không, hãy thêm `computed<Ticket[]>(() => ...)`.
+
+```ts
+import { computed, reactive, ref } from 'vue'
+import type { SeverityFilter, Ticket } from '../types/ticket'
+
+// Tự suy luận -> Ref<string>
+const query = ref('')
+
+// Cần chỉ định kiểu tường minh vì là union hẹp / có thể null / mảng khởi tạo
+const severity = ref<SeverityFilter>('all')
+const selectedTicketId = ref<string | null>(null)
+const tickets = ref<Ticket[]>([])
+
+// computed tự suy luận thành ComputedRef<number>
+const openCount = computed(
+  () => tickets.value.filter((item) => item.status === 'open').length,
+)
+
+// Với reactive(): ghi chú kiểu trên biến thay vì truyền generic reactive<T>()
+interface DeskNotice {
+  level: 'info' | 'warning'
+  message: string
+}
+
+const notice: DeskNotice = reactive({
+  level: 'info',
+  message: 'Tất cả phiếu đã được đồng bộ.',
+})
+```
+
+Vì sao mình khuyên ghi `const notice: DeskNotice = reactive(...)` thay vì `reactive<DeskNotice>(...)`? Vì kiểu trả về thật của `reactive()` là `UnwrapNestedRefs<T>` (tự động mở gói bất kỳ `Ref` nào nằm lồng bên trong object). Nếu `DeskNotice` về sau chứa một trường là `Ref`, việc truyền thẳng tham số generic `reactive<DeskNotice>(...)` sẽ làm lệch kiểu giữa đầu vào và kết quả mở gói. Chú thích kiểu trực tiếp ở vế trái vừa khớp đúng tài liệu chính thức của Vue vừa tránh được lỗi kiểu khó hiểu này.
+
+### Template ref cho thẻ DOM và component con
+
+Template ref là chỗ TypeScript giúp bạn tránh vô số lỗi `Cannot read properties of null` lúc chạy thật, bởi vì trước khi component mount (hoặc khi phần tử nằm trong nhánh `v-if="false"`), giá trị của template ref luôn là **`null`**.
+
+Trong ví dụ `TicketSearchBar.vue`, ta cần tham chiếu tới thẻ `<input ref="searchInput" />` để đặt con trỏ vào ô tìm kiếm. Từ **Vue 3.5+**, Vue cung cấp hàm **`useTemplateRef()`** tách biệt rõ template ref khỏi state `ref()` thông thường:
+
+<Tabs items={['Vue 3.5+ (useTemplateRef — khuyên dùng)', 'Vue 3.0–3.4 (ref cùng tên)']}>
+  <Tab value="Vue 3.5+ (useTemplateRef — khuyên dùng)">
+```vue
+<!-- src/components/TicketSearchBar.vue (trích phần template ref) -->
+<script setup lang="ts">
+import { useTemplateRef } from 'vue'
+
+// Kiểu trả về: Readonly<ShallowRef<HTMLInputElement | null>>
+const searchInputRef = useTemplateRef<HTMLInputElement>('searchInput')
+
+function focusSearch() {
+  searchInputRef.value?.focus()
+}
+
+defineExpose({ focusSearch })
+</script>
+
+<template>
+  <input ref="searchInput" type="search" />
+</template>
+```
+  </Tab>
+  <Tab value="Vue 3.0–3.4 (ref cùng tên)">
+```vue
+<!-- Tương thích Vue < 3.5: tên biến phải trùng khớp thuộc tính ref trong template -->
+<script setup lang="ts">
+import { ref } from 'vue'
+
+const searchInput = ref<HTMLInputElement | null>(null)
+
+function focusSearch() {
+  searchInput.value?.focus()
+}
+
+defineExpose({ focusSearch })
+</script>
+
+<template>
+  <input ref="searchInput" type="search" />
+</template>
+```
+  </Tab>
+</Tabs>
+
+Để ý hai lợi ích rõ rệt của `useTemplateRef<HTMLInputElement>('searchInput')`: bạn không còn phải lặp lại `| null` (hàm tự thêm `| null` vào kiểu trả về), và biến `searchInputRef` không cần đặt trùng tên với chuỗi `'searchInput'` trong template nên rất khó bị đổi tên nhầm làm đứt liên kết.
+
+Còn khi component cha `TicketDesk.vue` muốn giữ ref tới chính component con `<TicketSearchBar ref="searchBar" />` để gọi hàm `focusSearch()` mà con vừa mở ra qua `defineExpose`, bạn lấy kiểu instance của component bằng **`InstanceType<typeof TicketSearchBar>`** (lưu ý `typeof TicketSearchBar` lấy kiểu constructor của component, rồi `InstanceType<...>` trích ra kiểu instance thực tế):
+
+```ts
+// Trong TicketDesk.vue
+import { useTemplateRef } from 'vue'
+import TicketSearchBar from './TicketSearchBar.vue'
+
+// Vue 3.5+
+const searchBarRef = useTemplateRef<InstanceType<typeof TicketSearchBar>>('searchBar')
+
+// Vue < 3.5: const searchBar = ref<InstanceType<typeof TicketSearchBar> | null>(null)
+
+function jumpToSearch() {
+  // Autocomplete gợi ý đúng focusSearch(); gọi phương thức không expose sẽ báo lỗi TS
+  searchBarRef.value?.focusSearch()
+}
+```
+
+<Callout type="idea" title="Khi component con là generic component">
+  `InstanceType<typeof MyComponent>` hoạt động tốt với mọi component thông thường. Riêng nếu component con khai báo `<script setup lang="ts" generic="T">`, `InstanceType` không trích xuất được đúng kiểu `defineExpose`; lúc đó hãy cài gói chính chủ `vue-component-type-helpers` và dùng `ComponentExposed<typeof MyGenericComp>` (hoặc `ComponentInstance<typeof MyGenericComp>` từ Vue 3.5+ khi cần toàn bộ instance).
+</Callout>
+
+## Định kiểu composables tái sử dụng
+
+### Đầu vào linh hoạt với MaybeRefOrGetter và kiểu trả về tường minh
+
+Composable tốt thường không ép component gọi nó phải truyền duy nhất một kiểu đầu vào. Có component truyền một mảng tĩnh, có component truyền `ref<Ticket[]>`, có component lại truyền một getter `() => props.tickets`.
+
+Từ **Vue 3.3+**, Vue cung cấp sẵn kiểu tiện ích **`MaybeRefOrGetter<T>`** đi cặp với hàm **`toValue()`**. Định nghĩa đúng hai thứ này giúp composable vừa dễ dùng ở mọi component, vừa giữ nguyên kiểm tra kiểu chặt ở bên trong.
+
+Dưới đây là toàn bộ tệp `src/composables/useTicketFilter.ts` của ví dụ chính:
+
+```ts
+// src/composables/useTicketFilter.ts
+import {
+  computed,
+  readonly,
+  ref,
+  toValue,
+  type ComputedRef,
+  type MaybeRefOrGetter,
+  type Ref,
+} from 'vue'
+import type { SeverityFilter, Ticket } from '../types/ticket'
+
+export interface UseTicketFilterOptions {
+  initialQuery?: string
+  initialSeverity?: SeverityFilter
+}
+
+export interface UseTicketFilterReturn {
+  query: Readonly<Ref<string>>
+  severity: Readonly<Ref<SeverityFilter>>
+  filteredTickets: ComputedRef<readonly Ticket[]>
+  activeFilterCount: ComputedRef<number>
+  setQuery: (nextQuery: string) => void
+  setSeverity: (nextSeverity: SeverityFilter) => void
+  resetFilters: () => void
+}
+
+export function useTicketFilter(
+  sourceTickets: MaybeRefOrGetter<readonly Ticket[]>,
+  options: UseTicketFilterOptions = {},
+): UseTicketFilterReturn {
+  const query = ref(options.initialQuery ?? '')
+  const severity = ref<SeverityFilter>(options.initialSeverity ?? 'all')
+
+  const filteredTickets = computed<readonly Ticket[]>(() => {
+    const normalizedQuery = query.value.trim().toLowerCase()
+    const currentSeverity = severity.value
+    const list = toValue(sourceTickets)
+
+    return list.filter((ticket) => {
+      const matchesSeverity =
+        currentSeverity === 'all' || ticket.severity === currentSeverity
+      const matchesQuery =
+        normalizedQuery.length === 0 ||
+        ticket.title.toLowerCase().includes(normalizedQuery) ||
+        ticket.id.toLowerCase().includes(normalizedQuery)
+
+      return matchesSeverity && matchesQuery
+    })
+  })
+
+  const activeFilterCount = computed(() => {
+    let count = 0
+    if (query.value.trim().length > 0) count += 1
+    if (severity.value !== 'all') count += 1
+    return count
+  })
+
+  function setQuery(nextQuery: string) {
+    query.value = nextQuery
+  }
+
+  function setSeverity(nextSeverity: SeverityFilter) {
+    severity.value = nextSeverity
+  }
+
+  function resetFilters() {
+    query.value = ''
+    severity.value = 'all'
+  }
+
+  return {
+    query: readonly(query),
+    severity: readonly(severity),
+    filteredTickets,
+    activeFilterCount,
+    setQuery,
+    setSeverity,
+    resetFilters,
+  }
+}
+```
+
+Có ba quyết định định kiểu đáng học trong tệp này:
+
+- **Dùng `readonly Ticket[]` cho tham số đầu vào:** chấp nhận cả mảng thường (`Ticket[]`) lẫn mảng chỉ đọc (`readonly Ticket[]`), đồng thời nhắc người bảo trì composable không tự ý `.push()` hay `.sort()` làm biến đổi mảng gốc của component gọi nó.
+- **Trả về `Readonly<Ref<...>>` cho state nội bộ:** kết hợp `readonly(query)` ở runtime và kiểu `Readonly<Ref<string>>` ở compile-time. Component tiêu thụ muốn đổi bộ lọc phải gọi `setQuery()` / `setSeverity()`, không thể gán lén `query.value = ...` từ bên ngoài.
+- **Khai báo tường minh `UseTicketFilterReturn`:** với composable ngắn dùng nội bộ 1–2 file, bạn có thể để TypeScript tự suy luận kiểu trả về. Nhưng ngay khi composable được nhiều màn hình gọi chung, một interface trả về tường minh giúp bạn phát hiện ngay nếu vô tình đổi tên thuộc tính trả về hoặc làm rò kiểu `Ref` có thể ghi ra ngoài.
+
+Bảng tra cứu nhanh các kiểu tiện ích hay dùng nhất khi viết composable và component Vue 3:
+
+<TypeTable
+  type={{
+    'MaybeRefOrGetter<T>': {
+      description: 'Nhận giá trị tĩnh T, Ref<T>, hoặc hàm getter () => T (Vue 3.3+). Đi cặp với toValue().',
+      type: 'T | Ref<T> | (() => T)',
+    },
+    'Ref<T>': {
+      description: 'Kiểu của biến reactive tạo từ ref(). Có thể đọc và gán qua .value.',
+      type: '{ value: T }',
+    },
+    'ComputedRef<T>': {
+      description: 'Kiểu trả về chỉ đọc của computed(). Truy cập giá trị qua .value.',
+      type: 'Readonly<Ref<T>>',
+    },
+    'InjectionKey<T>': {
+      description: 'Symbol gắn kèm kiểu T để đồng bộ kiểu giữa provide() và inject().',
+      type: 'symbol & InjectionConstraint<T>',
+    },
+    'InstanceType<typeof Comp>': {
+      description: 'Trích kiểu instance của component thông thường để định kiểu template ref (gồm cả defineExpose).',
+      type: 'ComponentPublicInstance & Exposed',
+    },
+  }}
+/>
+
+### Khi nào nên thêm generic vào composable
+
+Không phải composable nào cũng cần **generic** (tham số kiểu dạng `<T>` cho phép hàm hoạt động an toàn trên nhiều cấu trúc dữ liệu khác nhau). `useTicketFilter` gắn trực tiếp với `ticket.severity` và `ticket.title`, nên viết rõ `Ticket` sẽ dễ đọc hơn nhiều so với cố trừu tượng hóa bằng 3–4 tham số generic.
+
+Ngược lại, generic phát huy tác dụng rất rõ khi logic chỉ phụ thuộc vào một ràng buộc nhỏ — ví dụ một composable chọn phần tử theo `id` có thể dùng chung cho cả `Ticket`, `User` lẫn `Invoice`:
+
+```ts
+// src/composables/useSelection.ts
+import { computed, ref, toValue, type MaybeRefOrGetter } from 'vue'
+
+export function useSelection<T extends { id: string }>(
+  items: MaybeRefOrGetter<readonly T[]>,
+) {
+  const selectedId = ref<string | null>(null)
+
+  const selectedItem = computed<T | null>(() => {
+    if (selectedId.value === null) return null
+    return toValue(items).find((item) => item.id === selectedId.value) ?? null
+  })
+
+  function select(id: string | null) {
+    selectedId.value = id
+  }
+
+  return {
+    selectedId,
+    selectedItem,
+    select,
+  }
+}
+```
+
+Khi `TicketDesk.vue` gọi `const { selectedItem, select } = useSelection(tickets)`, TypeScript tự suy ra `T` là `Ticket`, nên `selectedItem.value` có kiểu chính xác là `Ticket | null` mà bạn không cần viết thêm dòng khai báo kiểu nào. Nói ngắn gọn: **chỉ thêm `<T>` khi composable thực sự tái sử dụng được cho ít nhất hai kiểu dữ liệu khác nhau.**
+
+## Ghép hoàn chỉnh ví dụ TicketDesk
+
+Bây giờ hãy ghép trọn bộ ba component SFC sử dụng `src/types/ticket.ts` và `src/composables/useTicketFilter.ts` ở trên. Toàn bộ ví dụ dùng Vue 3.5+ (`<script setup lang="ts">`, Reactive Props Destructure, `useTemplateRef`), sẵn sàng dán vào một project Vue + TypeScript tạo bằng `create-vue` để chạy thử và kiểm tra bằng `vue-tsc`.
+
+<Tabs items={['TicketSearchBar.vue', 'TicketRow.vue', 'TicketDesk.vue']}>
+  <Tab value="TicketSearchBar.vue">
+```vue
+<!-- src/components/TicketSearchBar.vue -->
+<script setup lang="ts">
+import { useTemplateRef } from 'vue'
+import { isSeverityFilter, type SeverityFilter } from '../types/ticket'
+
+interface Props {
+  query: string
+  severity: SeverityFilter
+  activeFilterCount: number
+  placeholder?: string
+  disabled?: boolean
+}
+
+const {
+  query,
+  severity,
+  activeFilterCount,
+  placeholder = 'Tìm theo mã hoặc tiêu đề phiếu...',
+  disabled = false,
+} = defineProps<Props>()
+
+const emit = defineEmits<{
+  updateQuery: [value: string]
+  changeSeverity: [severity: SeverityFilter]
+  reset: []
+}>()
+
+const searchInputRef = useTemplateRef<HTMLInputElement>('searchInput')
+
+function onQueryInput(event: Event) {
+  if (!(event.target instanceof HTMLInputElement)) return
+  emit('updateQuery', event.target.value)
+}
+
+function onSeverityChange(event: Event) {
+  if (!(event.target instanceof HTMLSelectElement)) return
+  if (!isSeverityFilter(event.target.value)) return
+  emit('changeSeverity', event.target.value)
+}
+
+function focusSearch() {
+  searchInputRef.value?.focus()
+}
+
+defineExpose({ focusSearch })
+</script>
+
+<template>
+  <div class="search-bar">
+    <input
+      ref="searchInput"
+      type="search"
+      :value="query"
+      :placeholder="placeholder"
+      :disabled="disabled"
+      aria-label="Tìm kiếm phiếu hỗ trợ"
+      @input="onQueryInput"
+    />
+
+    <select
+      :value="severity"
+      :disabled="disabled"
+      aria-label="Lọc theo mức độ"
+      @change="onSeverityChange"
+    >
+      <option value="all">Tất cả mức độ</option>
+      <option value="low">Thấp (low)</option>
+      <option value="medium">Trung bình (medium)</option>
+      <option value="high">Cao (high)</option>
+    </select>
+
+    <button
+      type="button"
+      :disabled="disabled || activeFilterCount === 0"
+      @click="emit('reset')"
+    >
+      Xóa bộ lọc ({{ activeFilterCount }})
+    </button>
+  </div>
+</template>
+```
+  </Tab>
+  <Tab value="TicketRow.vue">
+```vue
+<!-- src/components/TicketRow.vue -->
+<script setup lang="ts">
+import { computed } from 'vue'
+import {
+  isTicketStatus,
+  parseSafeHttpUrl,
+  type Ticket,
+  type TicketSeverity,
+  type TicketStatus,
+} from '../types/ticket'
+
+interface Props {
+  ticket: Ticket
+  locked?: boolean
+}
+
+const { ticket, locked = false } = defineProps<Props>()
+
+const emit = defineEmits<{
+  changeStatus: [payload: { id: string; status: TicketStatus }]
+}>()
+
+const SEVERITY_LABELS: Record<TicketSeverity, string> = {
+  low: 'Thấp',
+  medium: 'Trung bình',
+  high: 'Cao',
+}
+
+const safeReferenceUrl = computed(() => parseSafeHttpUrl(ticket.referenceUrl))
+
+function onStatusChange(event: Event) {
+  if (locked) return
+  if (!(event.target instanceof HTMLSelectElement)) return
+  if (!isTicketStatus(event.target.value)) return
+
+  emit('changeStatus', {
+    id: ticket.id,
+    status: event.target.value,
+  })
+}
+</script>
+
+<template>
+  <li class="ticket-row">
+    <div class="ticket-main">
+      <strong>{{ ticket.id }}</strong>
+      <span>{{ ticket.title }}</span>
+      <span class="badge">{{ SEVERITY_LABELS[ticket.severity] }}</span>
+      <a
+        v-if="safeReferenceUrl"
+        :href="safeReferenceUrl"
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        Tài liệu
+      </a>
+    </div>
+
+    <div class="ticket-meta">
+      <span>Phụ trách: {{ ticket.assignee ?? 'Chưa phân công' }}</span>
+      <select
+        :value="ticket.status"
+        :disabled="locked"
+        :aria-label="`Trạng thái phiếu ${ticket.id}`"
+        @change="onStatusChange"
+      >
+        <option value="open">Mở</option>
+        <option value="in_progress">Đang xử lý</option>
+        <option value="resolved">Đã xong</option>
+      </select>
+    </div>
+  </li>
+</template>
+```
+  </Tab>
+  <Tab value="TicketDesk.vue">
+```vue
+<!-- src/components/TicketDesk.vue -->
+<script setup lang="ts">
+import { ref, useTemplateRef } from 'vue'
+import { useTicketFilter } from '../composables/useTicketFilter'
+import type { Ticket, TicketStatus } from '../types/ticket'
+import TicketRow from './TicketRow.vue'
+import TicketSearchBar from './TicketSearchBar.vue'
+
+const tickets = ref<Ticket[]>([
+  {
+    id: 'TK-101',
+    title: 'Không xuất được hóa đơn PDF trên Safari',
+    severity: 'high',
+    status: 'open',
+    assignee: 'Minh Anh',
+    referenceUrl: 'https://vuejs.org/guide/typescript/overview.html',
+  },
+  {
+    id: 'TK-102',
+    title: 'Cập nhật nhãn tiếng Việt ở màn hình cài đặt',
+    severity: 'low',
+    status: 'in_progress',
+    assignee: null,
+  },
+  {
+    id: 'TK-103',
+    title: 'Bộ lọc ngày bị lệch múi giờ khi đổi tháng',
+    severity: 'medium',
+    status: 'open',
+    assignee: 'Quốc Bảo',
+  },
+])
+
+const isLocked = ref(false)
+const searchBarRef = useTemplateRef<InstanceType<typeof TicketSearchBar>>('searchBar')
+
+const {
+  query,
+  severity,
+  filteredTickets,
+  activeFilterCount,
+  setQuery,
+  setSeverity,
+  resetFilters,
+} = useTicketFilter(tickets)
+
+function handleStatusChange(payload: { id: string; status: TicketStatus }) {
+  if (isLocked.value) return
+  const target = tickets.value.find((item) => item.id === payload.id)
+  if (!target) return
+  target.status = payload.status
+}
+
+function focusSearchInput() {
+  searchBarRef.value?.focusSearch()
+}
+</script>
+
+<template>
+  <section class="ticket-desk">
+    <header class="desk-header">
+      <h2>Quản lý phiếu hỗ trợ ({{ filteredTickets.length }}/{{ tickets.length }})</h2>
+      <div class="desk-actions">
+        <button type="button" @click="focusSearchInput">Tới ô tìm kiếm</button>
+        <label>
+          <input v-model="isLocked" type="checkbox" />
+          Khóa chỉnh sửa
+        </label>
+      </div>
+    </header>
+
+    <TicketSearchBar
+      ref="searchBar"
+      :query="query"
+      :severity="severity"
+      :active-filter-count="activeFilterCount"
+      :disabled="isLocked"
+      @update-query="setQuery"
+      @change-severity="setSeverity"
+      @reset="resetFilters"
+    />
+
+    <p v-if="filteredTickets.length === 0">
+      Không có phiếu nào khớp với bộ lọc hiện tại.
+    </p>
+
+    <ul v-else>
+      <TicketRow
+        v-for="ticket in filteredTickets"
+        :key="ticket.id"
+        :ticket="ticket"
+        :locked="isLocked"
+        @change-status="handleStatusChange"
+      />
+    </ul>
+  </section>
+</template>
+```
+  </Tab>
+</Tabs>
+
+Để thấy ngay giá trị của bộ hợp đồng kiểu vừa xây, bạn có thể thử cố ý tạo 3 thay đổi nhỏ trong `TicketDesk.vue`:
+
+- Đổi `:severity="severity"` thành `:severity="'urgent'"` → báo lỗi vì `'urgent'` không thuộc `SeverityFilter`.
+- Đổi `searchBarRef.value?.focusSearch()` thành `searchBarRef.value?.clearAll()` → báo lỗi vì `TicketSearchBar` chỉ mở `focusSearch` qua `defineExpose`.
+- Thêm một giá trị mới `'critical'` vào `TICKET_SEVERITIES` trong `src/types/ticket.ts` → `SEVERITY_LABELS: Record<TicketSeverity, string>` trong `TicketRow.vue` lập tức báo thiếu nhãn cho `'critical'`, tránh tình trạng giao diện hiển thị khoảng trắng bị quên dịch.
+
+## Chạy kiểm tra kiểu cho SFC bằng vue-tsc
+
+### Cấu hình tsconfig và npm scripts
+
+Khi khởi tạo dự án bằng `npm create vue@latest` có chọn TypeScript, mẫu chính thức chia cấu hình thành các **project references** (nhiều tệp `tsconfig` theo môi trường chạy): `tsconfig.json` ở gốc điều phối sang `tsconfig.app.json` (cho mã chạy trên trình duyệt trong `src/`) và `tsconfig.node.json` (cho cấu hình Vite/build chạy trên Node.js).
+
+Dưới đây là phần cốt lõi cần nắm trong `tsconfig.app.json` và `package.json` của một dự án Vue + TypeScript chuẩn:
+
+```json
+// tsconfig.app.json (trích các tùy chọn quan trọng)
+{
+  "extends": "@vue/tsconfig/tsconfig.dom.json",
+  "include": ["env.d.ts", "src/**/*", "src/**/*.vue"],
+  "exclude": ["src/**/__tests__/*"],
+  "compilerOptions": {
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.app.tsbuildinfo",
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "verbatimModuleSyntax": true
+  },
+  "vueCompilerOptions": {
+    "strictTemplates": true
+  }
+}
+```
+
+Ba tùy chọn đáng chú ý nhất trong cấu hình trên:
+
+- **`extends: "@vue/tsconfig/tsconfig.dom.json"`**: gói cấu hình chính thức của Vue đã đặt sẵn `moduleResolution: "bundler"`, `isolatedModules: true`, `jsx: "preserve"` và các thư viện DOM phù hợp với Vite.
+- **`verbatimModuleSyntax: true`**: buộc bạn viết rõ `import type { Ticket }` khi chỉ dùng kiểu. Nhờ vậy, bundler gỡ bỏ import kiểu một cách chắc chắn mà không bao giờ để lại lệnh `import` thừa lúc chạy thật.
+- **`vueCompilerOptions.strictTemplates: true`**: bật kiểm tra chặt trong `<template>` — bắt luôn lỗi dùng component chưa import, truyền prop không tồn tại hoặc sai kiểu biểu thức trên thẻ HTML và component con.
+
+Tiếp theo, trong `package.json`, hãy tách riêng lệnh `type-check` dùng `vue-tsc` và chạy nó cùng bước build sản phẩm:
+
+```json
+{
+  "scripts": {
+    "dev": "vite",
+    "build": "run-p type-check \"build-only {@}\" --",
+    "build-only": "vite build",
+    "type-check": "vue-tsc --build"
+  }
+}
+```
+
+Điểm cần phân biệt khi dùng cờ dòng lệnh của `vue-tsc`:
+
+- **Dự án có project references** (`tsconfig.json` chứa mảng `"references"` như mẫu `create-vue`): chạy **`vue-tsc --build`** (hoặc `vue-tsc -b`). Cờ `--build` kiểm tra toàn bộ cấu hình con được tham chiếu và tận dụng file cache `.tsbuildinfo` cho các lần chạy sau.
+- **Dự án đơn giản chỉ có một `tsconfig.json`**: chạy **`vue-tsc --noEmit`**. Nếu chạy `vue-tsc --noEmit` trên dự án dùng `references` mà tệp gốc lại đặt `"files": []`, công cụ có thể kết thúc với 0 lỗi mà thực chất không kiểm tra tệp nào trong `src/`!
+
+### Đọc kết quả vue-tsc và chặn lỗi trước khi phát hành
+
+Giả sử bạn cố tình truyền `:severity="'urgent'"` vào `<TicketSearchBar>` ở dòng 68 của `src/components/TicketDesk.vue`, rồi chạy `npm run type-check` trong thư mục project Vue của mình. Đầu ra minh họa của `vue-tsc` sẽ có dạng sau:
+
+```text
+$ npm run type-check
+
+> vue-tsc --build
+
+src/components/TicketDesk.vue:68:8 - error TS2322: Type '"urgent"' is not assignable to type 'SeverityFilter'.
+
+68       :severity="'urgent'"
+          ~~~~~~~~
+
+  src/components/TicketSearchBar.vue:7:3
+    7   severity: SeverityFilter
+        ~~~~~~~~
+    The expected type comes from property 'severity' which is declared here on type '...'
+
+Found 1 error.
+```
+
+*(Đầu ra trên là minh họa cho trường hợp lỗi giả định, không phải log đo hiệu năng thực tế.)*
+
+Nhìn vào thông báo đó, bạn thấy đúng hai tọa độ quan trọng nhất: nơi **truyền sai** (`TicketDesk.vue:68`, ngay trong khối `<template>`) và nơi **khai báo hợp đồng** (`TicketSearchBar.vue:7`, trong `interface Props`).
+
+Trong quy trình làm việc nhóm, hãy đặt `npm run type-check` thành một bước bắt buộc trong CI cho mọi pull request (chạy song song hoặc ngay trước `vite build`). Đừng chỉ tin vào gạch đỏ trên IDE của từng cá nhân: cấu hình extension trên máy đồng đội có thể lệch phiên bản hoặc người sửa vừa đổi một tệp `.ts` dùng chung mà chưa mở các tệp `.vue` bị ảnh hưởng.
+
+## Lỗi hay gặp
+
+### Ép kiểu bằng as ở biên dữ liệu thay vì kiểm tra runtime
+
+TypeScript cho phép bạn viết `as TicketSeverity` để "bảo" trình biên dịch tin vào kiểu bạn muốn. Khi dữ liệu đi vào từ API JSON, query string trên URL hay giá trị DOM `<select>`, kiểu tĩnh đã bị xóa lúc chạy thật — ép kiểu bằng `as` chỉ bịt miệng trình biên dịch chứ không ngăn dữ liệu sai lọt vào state.
+
+```ts
+// SAI: ép kiểu mù quáng — nếu URL có ?severity=invalid, kiểu vẫn lọt qua lúc chạy thật
+const rawSeverity = new URLSearchParams(window.location.search).get('severity')
+setSeverity(rawSeverity as SeverityFilter)
+
+// ĐÚNG: kiểm tra ở runtime bằng type guard trước khi đưa vào state
+const rawSeverity = new URLSearchParams(window.location.search).get('severity')
+if (isSeverityFilter(rawSeverity)) {
+  setSeverity(rawSeverity)
+}
+```
+
+Tương tự với các trường URL hiển thị ra thẻ `<a :href="...">`, kiểu `string` của TypeScript không phân biệt URL `https://` hợp lệ với các giao thức không mong muốn. Luôn đi qua hàm phòng thủ như `parseSafeHttpUrl()` (chỉ chấp nhận `https:` hoặc `http:`) trước khi gắn vào `:href`.
+
+### Quên nhánh null cho ref khởi tạo rỗng và template ref
+
+Khi khai báo `const activeTicket = ref(null)` hoặc dùng `ref<HTMLInputElement>()` mà quên giá trị khởi tạo `null`, bạn sẽ gặp ngay một trong hai rắc rối: hoặc không thể gán `Ticket` vào `activeTicket.value`, hoặc TypeScript nghĩ biến luôn khác `null` rồi gây crash trước lúc component mount.
+
+```ts
+// SAI: TypeScript suy luận Ref<null>, gán Ticket vào sẽ báo lỗi
+const activeTicket = ref(null)
+
+// ĐÚNG: khai báo rõ union với null
+const activeTicket = ref<Ticket | null>(null)
+
+// ĐÚNG cho template ref (Vue 3.5+): useTemplateRef tự thêm | null
+const searchInputRef = useTemplateRef<HTMLInputElement>('searchInput')
+searchInputRef.value?.focus()
+```
+
+### Destructure props rồi truyền thẳng vào watch hoặc composable
+
+Với Reactive Props Destructure (Vue 3.5+), đọc `query` trong `<template>` hay `computed(() => query.trim())` giữ nguyên reactivity. Nhưng nếu bạn truyền thẳng biến đã destructure vào `watch(query, ...)` hoặc một hàm bên ngoài, giá trị truyền đi là **giá trị tại thời điểm gọi**, không còn nguồn theo dõi reactive nữa.
+
+```ts
+const { query } = defineProps<{ query: string }>()
+
+// SAI: truyền thẳng chuỗi hiện tại của prop -> watch không chạy lại khi cha đổi prop
+watch(query, (next) => {
+  console.log(next)
+})
+
+// ĐÚNG: bọc trong getter () => query
+watch(
+  () => query,
+  (next) => {
+    console.log(next)
+  },
+)
+```
+
+Quy tắc dễ nhớ: **bất cứ khi nào đưa một prop đã destructure vào `watch()` hoặc tham số của một composable, hãy bọc nó thành getter `() => propName`.**
+
+### Tin rằng vite build đã kiểm tra hết lỗi TypeScript
+
+Nếu `package.json` của bạn chỉ có `"build": "vite build"`, quá trình build vẫn tạo ra bản phân phối thành công dù trong dự án còn hàng chục lỗi kiểu. Hãy luôn kiểm tra mục `"scripts"` trong `package.json`: đảm bảo lệnh `build` hoặc pipeline CI có gọi `vue-tsc --build` (với dự án có project references) hoặc `vue-tsc --noEmit` (với dự án một `tsconfig.json`).
+
+### Truyền generic vào reactive hoặc quên import type
+
+Hai lỗi cấu hình/cú pháp rất hay gặp khi mới bật `strict: true` và `verbatimModuleSyntax: true`:
+
+```ts
+// SAI khi bật verbatimModuleSyntax: true -> lỗi TS1484 vì Ticket chỉ là interface
+import { Ticket } from '../types/ticket'
+
+// ĐÚNG: đánh dấu rõ import type (hoặc trộn inline với giá trị thật)
+import { isTicketStatus, type Ticket } from '../types/ticket'
+
+// NÊN TRÁNH: reactive<State>({ ... }) dễ lệch kiểu nếu State chứa Ref lồng nhau
+// ĐÚNG: chú thích kiểu ở vế trái
+const state: { filterOpen: boolean } = reactive({ filterOpen: false })
+```
+
+## Bài tập ngắn
+
+Mở rộng ví dụ **TicketDesk** ở trên để bổ sung tính năng **lọc theo người phụ trách và phân công phiếu** với đầy đủ kiểm tra kiểu TypeScript:
+
+1. Trong `src/types/ticket.ts`, thêm interface `AssignTicketPayload` gồm `{ id: string; assignee: string | null }`.
+2. Trong `src/composables/useTicketFilter.ts`, thêm state lọc `onlyUnassigned` (`Readonly<Ref<boolean>>`) cùng hàm `setOnlyUnassigned(next: boolean)` để lọc riêng các phiếu có `ticket.assignee === null`, đồng thời cộng vào `activeFilterCount` và đặt lại trong `resetFilters()`.
+3. Trong `src/components/TicketRow.vue`, thêm prop tùy chọn `availableAssignees?: readonly string[]` (mặc định `[]`) và thêm sự kiện `assignTicket: [payload: AssignTicketPayload]` vào `defineEmits`. Khi người dùng chọn "Chưa phân công" (`""`), phát `assignee: null`; nếu chọn tên nhân sự hợp lệ nằm trong `availableAssignees`, mới phát sự kiện lên cha.
+4. Trong `src/components/TicketDesk.vue`, truyền `:available-assignees="TEAM_MEMBERS"` xuống `<TicketRow>`, nối handler `handleAssignTicket` cập nhật `target.assignee`, rồi chạy `npm run type-check` (`vue-tsc --build`) để xác nhận 0 lỗi. Thử cố ý truyền `assignee: 123` để kiểm chứng `vue-tsc` báo lỗi ngay trên `<template>`.
+
+<Accordions type="single">
+  <Accordion title="Gợi ý lời giải tham khảo">
+
+**1. Bổ sung vào `src/types/ticket.ts`:**
+
+```ts
+export interface AssignTicketPayload {
+  id: string
+  assignee: string | null
+}
+```
+
+**2. Mở rộng `src/composables/useTicketFilter.ts`:**
+
+```ts
+// Thêm vào UseTicketFilterReturn
+export interface UseTicketFilterReturn {
+  query: Readonly<Ref<string>>
+  severity: Readonly<Ref<SeverityFilter>>
+  onlyUnassigned: Readonly<Ref<boolean>>
+  filteredTickets: ComputedRef<readonly Ticket[]>
+  activeFilterCount: ComputedRef<number>
+  setQuery: (nextQuery: string) => void
+  setSeverity: (nextSeverity: SeverityFilter) => void
+  setOnlyUnassigned: (nextValue: boolean) => void
+  resetFilters: () => void
+}
+
+// Bên trong useTicketFilter():
+const onlyUnassigned = ref(false)
+
+const filteredTickets = computed<readonly Ticket[]>(() => {
+  const normalizedQuery = query.value.trim().toLowerCase()
+  const currentSeverity = severity.value
+  const unassignedOnly = onlyUnassigned.value
+  const list = toValue(sourceTickets)
+
+  return list.filter((ticket) => {
+    const matchesSeverity =
+      currentSeverity === 'all' || ticket.severity === currentSeverity
+    const matchesAssignee = !unassignedOnly || ticket.assignee === null
+    const matchesQuery =
+      normalizedQuery.length === 0 ||
+      ticket.title.toLowerCase().includes(normalizedQuery) ||
+      ticket.id.toLowerCase().includes(normalizedQuery)
+
+    return matchesSeverity && matchesAssignee && matchesQuery
+  })
+})
+
+const activeFilterCount = computed(() => {
+  let count = 0
+  if (query.value.trim().length > 0) count += 1
+  if (severity.value !== 'all') count += 1
+  if (onlyUnassigned.value) count += 1
+  return count
+})
+
+function setOnlyUnassigned(nextValue: boolean) {
+  onlyUnassigned.value = nextValue
+}
+
+function resetFilters() {
+  query.value = ''
+  severity.value = 'all'
+  onlyUnassigned.value = false
+}
+```
+
+**3. Cập nhật `src/components/TicketRow.vue`:**
+
+```vue
+<script setup lang="ts">
+import type {
+  AssignTicketPayload,
+  Ticket,
+  TicketStatus,
+} from '../types/ticket'
+
+interface Props {
+  ticket: Ticket
+  locked?: boolean
+  availableAssignees?: readonly string[]
+}
+
+const {
+  ticket,
+  locked = false,
+  availableAssignees = [],
+} = defineProps<Props>()
+
+const emit = defineEmits<{
+  changeStatus: [payload: { id: string; status: TicketStatus }]
+  assignTicket: [payload: AssignTicketPayload]
+}>()
+
+function onAssigneeChange(event: Event) {
+  if (locked) return
+  if (!(event.target instanceof HTMLSelectElement)) return
+
+  const rawValue = event.target.value
+  if (rawValue === '') {
+    emit('assignTicket', { id: ticket.id, assignee: null })
+    return
+  }
+
+  // Phòng thủ ở runtime: chỉ phát khi tên nằm trong danh sách cho phép
+  if (!availableAssignees.includes(rawValue)) return
+  emit('assignTicket', { id: ticket.id, assignee: rawValue })
+}
+</script>
+```
+
+**4. Xử lý ở `src/components/TicketDesk.vue`:**
+
+```ts
+const TEAM_MEMBERS = ['Minh Anh', 'Quốc Bảo', 'Thu Hà'] as const
+const TEAM_MEMBER_SET: ReadonlySet<string> = new Set(TEAM_MEMBERS)
+
+function handleAssignTicket(payload: AssignTicketPayload) {
+  if (isLocked.value) return
+  if (payload.assignee !== null && !TEAM_MEMBER_SET.has(payload.assignee)) {
+    return
+  }
+  const target = tickets.value.find((item) => item.id === payload.id)
+  if (!target) return
+  target.assignee = payload.assignee
+}
+```
+
+Trong `<template>` của `TicketDesk.vue`, truyền thêm `:available-assignees="TEAM_MEMBERS"` và `@assign-ticket="handleAssignTicket"` vào `<TicketRow />`.
+
+Điểm cần kiểm tra khi tự đối chiếu: cả `TicketRow.vue` lẫn `TicketDesk.vue` đều dùng chung `AssignTicketPayload`, không ép kiểu bằng `as` ở biên DOM, và kiểm tra giá trị hợp lệ trước khi ghi vào state.
+
+  </Accordion>
+</Accordions>
+
+## Nguồn chính thức
+
+Toàn bộ cú pháp định kiểu trong bài được đối chiếu từ tài liệu chính thức của Vue 3 và Vue Language Tools:
+
+- [Using Vue with TypeScript — Vue.js Guide](https://vuejs.org/guide/typescript/overview.html): tổng quan thiết lập `create-vue`, vai trò của `vue-tsc`, cấu hình `tsconfig` và `strictTemplates`.
+- [TypeScript with Composition API — Vue.js Guide](https://vuejs.org/guide/typescript/composition-api.html): định kiểu `defineProps`, `defineEmits`, `ref`, `reactive`, `computed`, DOM event handlers, `provide`/`inject`, `useTemplateRef` và component template refs.
+- [`<script setup>` TypeScript-only Features — Vue.js API](https://vuejs.org/api/sfc-script-setup.html#typescript-only-features): đặc tả chi tiết type-based `defineProps`, `withDefaults`, Reactive Props Destructure, named-tuple `defineEmits`, `defineSlots` và `generic`.
+- [TypeScript Utility Types — Vue.js API](https://vuejs.org/api/utility-types.html): tham chiếu các kiểu tiện ích như `MaybeRefOrGetter`, `Ref`, `ComputedRef`, `InjectionKey` và `ComponentInstance`.
+- [Vue Language Tools (`vue-tsc`) — GitHub](https://github.com/vuejs/language-tools): mã nguồn và tài liệu công cụ `vue-tsc`, `vue-component-type-helpers` và tiện ích *Vue - Official*.
+
+## Bước tiếp theo
+
+Khi hợp đồng kiểu tĩnh đã được bảo vệ bằng TypeScript và `vue-tsc`, bước tiếp theo trong chuỗi đảm bảo chất lượng là kiểm thử hành vi thật ở runtime — từ composable và component đơn lẻ cho tới luồng người dùng trên trình duyệt:
+
+<Cards>
+  <Card
+    title="Vitest và Vue Test Utils"
+    href="/docs/typescript-va-kiem-thu/vitest-va-vue-test-utils"
+    description="Kiểm thử composable và hành vi component qua tương tác, nội dung hiển thị và sự kiện phát ra."
+  />
+  <Card
+    title="Kiểm thử end-to-end với Playwright"
+    href="/docs/typescript-va-kiem-thu/kiem-thu-e2e-voi-playwright"
+    description="Xác minh hành trình người dùng trên trình duyệt và chọn locator ổn định."
+  />
+  <Card
+    title="Props và emits"
+    href="/docs/thiet-ke-component/props-va-emits"
+    description="Ôn lại luồng dữ liệu một chiều và hợp đồng cha-con trước khi siết kiểu với TypeScript."
+  />
+  <Card
+    title="Composables"
+    href="/docs/reactivity-va-composition-api/composables"
+    description="Thiết kế đầu vào linh hoạt với toValue và cleanup đúng vòng đời cho logic tái sử dụng."
+  />
+</Cards>

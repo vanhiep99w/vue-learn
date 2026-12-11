@@ -3,8 +3,1252 @@ title: "Slots"
 description: "Mở vùng nội dung tùy biến với default slots, named slots và scoped slots."
 ---
 
-Mở vùng nội dung tùy biến với default slots, named slots và scoped slots.
+import { Accordion, Accordions } from 'fumadocs-ui/components/accordion';
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
+
+Hình dung bạn vừa tách ra một component khung danh sách `CollectionPanel.vue` để tái sử dụng cho nhiều màn hình trong ứng dụng. Ban đầu mọi thứ rất gọn: bạn truyền `title`, `emptyText` và `actionLabel` bằng props. Nhưng chỉ sau hai vòng góp ý giao diện, trang quản lý kho muốn gắn thêm nhãn đếm tồn kho và nút nhập hàng vào thanh tiêu đề, trang báo cáo muốn tô màu cảnh báo ngay trong từng dòng, còn trang đơn hàng lại cần hai nút hành động nằm ở chân thẻ.
+
+Nếu cố nhét hết những yêu cầu đó vào props, `CollectionPanel.vue` sẽ nhanh chóng phình thành hàng chục cờ kiểu `showBadge`, `secondaryActionText`, `footerNote` — vừa cứng nhắc vừa khó bảo trì. Câu trả lời của Vue 3 là **slots**: thay vì ép component con phải đoán trước mọi biến thể giao diện, con chỉ mở sẵn các ô chờ (`<slot>`) và giao quyền quyết định phần markup bên trong cho component cha. Bài này đi theo một ví dụ xuyên suốt (`CollectionPanel.vue` dùng trong `InventoryPage.vue`) để bạn nắm chắc **default slots**, **named slots**, **scoped slots**, các bẫy hay gặp và cách kết hợp an toàn trong Vue 3.
 
 <Callout type="info">
-  Đây là bài khung. Nội dung, ví dụ và bài thực hành sẽ được bổ sung ở lượt biên soạn chi tiết.
+  Toàn bộ ví dụ trong bài dùng Vue 3 Composition API với `<script setup>`. Bạn nên nắm trước cách khai báo `defineProps` / `defineEmits` ở [Props và emits](./props-va-emits.mdx) và vòng lặp `v-for` kèm `:key` ở [Điều kiện, danh sách và key](../template-va-bieu-mau/dieu-kien-danh-sach-key.mdx). Phần định kiểu TypeScript sâu với `defineSlots()` nằm ở [Vue và TypeScript](../typescript-va-kiem-thu/vue-va-typescript.mdx), còn chủ đề bảo mật hiển thị chuyên sâu nằm ở [Accessibility và an toàn khi render](../trien-khai-va-production/accessibility-va-an-toan-render.mdx).
 </Callout>
+
+## Mục lục
+
+- [Khi nào dùng slots thay vì props](#khi-nào-dùng-slots-thay-vì-props)
+- [Default slot, render scope và nội dung dự phòng](#default-slot-render-scope-và-nội-dung-dự-phòng)
+  - [Mở vùng nội dung mặc định với thẻ slot](#mở-vùng-nội-dung-mặc-định-với-thẻ-slot)
+  - [Nội dung dự phòng khi cha không truyền gì](#nội-dung-dự-phòng-khi-cha-không-truyền-gì)
+  - [Quy tắc render scope của nội dung trong slot](#quy-tắc-render-scope-của-nội-dung-trong-slot)
+- [Named slots và kiểm soát nhiều vùng bố cục](#named-slots-và-kiểm-soát-nhiều-vùng-bố-cục)
+  - [Khai báo slot có tên và cú pháp rút gọn](#khai-báo-slot-có-tên-và-cú-pháp-rút-gọn)
+  - [Render vỏ bọc có điều kiện với $slots và useSlots](#render-vỏ-bọc-có-điều-kiện-với-slots-và-useslots)
+  - [Tên slot động với dynamic slot names](#tên-slot-động-với-dynamic-slot-names)
+- [Scoped slots truyền dữ liệu ngược từ con lên cha](#scoped-slots-truyền-dữ-liệu-ngược-từ-con-lên-cha)
+  - [Truyền slot props ở con và nhận ở cha](#truyền-slot-props-ở-con-và-nhận-ở-cha)
+  - [Phân biệt default scoped slot và named scoped slot](#phân-biệt-default-scoped-slot-và-named-scoped-slot)
+  - [Renderless component và ranh giới với composables](#renderless-component-và-ranh-giới-với-composables)
+- [Ví dụ hoàn chỉnh bảng tồn kho với CollectionPanel](#ví-dụ-hoàn-chỉnh-bảng-tồn-kho-với-collectionpanel)
+  - [Component con CollectionPanel.vue](#component-con-collectionpanelvue)
+  - [Component cha InventoryPage.vue](#component-cha-inventorypagevue)
+- [Lỗi hay gặp và cách tránh](#lỗi-hay-gặp-và-cách-tránh)
+  - [Cố đọc state của con trực tiếp bên trong nội dung slot](#cố-đọc-state-của-con-trực-tiếp-bên-trong-nội-dung-slot)
+  - [Đặt v-slot trực tiếp lên thẻ component khi có thêm named slots](#đặt-v-slot-trực-tiếp-lên-thẻ-component-khi-có-thêm-named-slots)
+  - [Đặt tên slot prop dạng kebab-case rồi destructure bằng camelCase](#đặt-tên-slot-prop-dạng-kebab-case-rồi-destructure-bằng-camelcase)
+  - [Viết style scoped ở con nhưng nội dung slot không ăn CSS](#viết-style-scoped-ở-con-nhưng-nội-dung-slot-không-ăn-css)
+  - [Dùng v-if với $slots khi template của cha trả về rỗng](#dùng-v-if-với-slots-khi-template-của-cha-trả-về-rỗng)
+  - [Truyền chuỗi HTML qua prop và v-html thay vì dùng slot](#truyền-chuỗi-html-qua-prop-và-v-html-thay-vì-dùng-slot)
+- [Bài tập ngắn](#bài-tập-ngắn)
+- [Nguồn chính thức](#nguồn-chính-thức)
+- [Bước tiếp theo](#bước-tiếp-theo)
+
+## Khi nào dùng slots thay vì props
+
+Props và slots đều truyền thông tin từ component cha xuống component con, nhưng chúng giải quyết hai bài toán khác nhau. Props phù hợp cho **dữ liệu và cấu hình** (chuỗi tiêu đề, mảng sản phẩm, cờ bật/tắt tìm kiếm). Slots phù hợp cho **cấu trúc giao diện** (khối HTML, cụm nút, biểu tượng hoặc component con khác mà cha muốn chèn vào bên trong).
+
+| Tiêu chí | Props | Slots |
+| --- | --- | --- |
+| Dạng dữ liệu truyền xuống | Giá trị JavaScript (`string`, `number`, `boolean`, `object`, `array`) | Đoạn template Vue (văn bản, thẻ HTML, component khác) |
+| Bên quyết định cấu trúc HTML | Component con tự vẽ toàn bộ | Component cha quyết định phần nội dung bên trong ô chờ |
+| Khi giao diện cần thêm nút, badge, icon tùy màn hình | Phải thêm prop mới và viết thêm nhánh `v-if` trong con | Cha tự ghép trực tiếp vào slot mà không cần sửa con |
+| Phù hợp nhất cho | Dữ liệu nghiệp vụ, biến thể hữu hạn (`variant="primary"`) | Vỏ bọc bố cục (card, modal, panel), mẫu dòng trong bảng/danh sách |
+
+Mình khuyên dùng nguyên tắc gọn này: **dùng props khi component con cần kiểm soát chặt dữ liệu hoặc chỉ có vài biến thể cố định; chuyển sang slot ngay khi bạn thấy mình chuẩn bị thêm một prop chỉ để truyền thêm thẻ HTML, nút bấm hoặc bố cục con**.
+
+<Callout type="warn" title="Không dùng prop chuỗi HTML kèm v-html để thay thế slot">
+  Khi cha cần hiển thị nội dung có định dạng như chữ in đậm, liên kết hoặc nhãn trạng thái bên trong component con, hãy mở một `<slot>` thay vì truyền chuỗi HTML qua prop rồi gắn `v-html` ở con. Mọi biểu thức `{{ ... }}` đặt trong slot vẫn đi qua cơ chế tự động thoát ký tự đặc biệt (auto-escaping) của Vue, giúp ngăn văn bản không đáng tin cậy bị trình duyệt diễn giải thành mã HTML thực thi.
+</Callout>
+
+## Default slot, render scope và nội dung dự phòng
+
+Để bắt đầu ví dụ xuyên suốt, hãy dựng phiên bản tối giản đầu tiên của `CollectionPanel.vue`: một khung thẻ có viền và khoảng đệm thống nhất, còn nội dung bên trong hoàn toàn để component cha quyết định.
+
+### Mở vùng nội dung mặc định với thẻ slot
+
+Trong template của component con, thẻ `<slot />` đóng vai trò **slot outlet** (cổng chờ nội dung). Bất kỳ nội dung template nào mà component cha đặt giữa cặp thẻ mở và thẻ đóng của con sẽ được Vue đưa vào đúng vị trí `<slot />` đó.
+
+```vue
+<!-- src/components/CollectionPanel.vue (Phiên bản 1: Default slot) -->
+<template>
+  <section class="panel">
+    <div class="panel-body">
+      <slot />
+    </div>
+  </section>
+</template>
+```
+
+Ở component cha `InventoryPage.vue`, bạn có thể truyền chữ thuần, nhiều thẻ HTML anh em, thậm chí cả component khác vào bên trong `<CollectionPanel>`:
+
+```vue
+<!-- src/pages/InventoryPage.vue -->
+<script setup>
+import CollectionPanel from '../components/CollectionPanel.vue'
+</script>
+
+<template>
+  <CollectionPanel>
+    <p>Kho hiện có <strong>124</strong> thiết bị sẵn sàng xuất.</p>
+    <p>Lần kiểm kê gần nhất: sáng nay lúc 08:30.</p>
+  </CollectionPanel>
+</template>
+```
+
+HTML kết quả khi render ra DOM sẽ ghép hai thẻ `<p>` của cha vào bên trong `<div class="panel-body">` của con mà không sinh thêm thẻ `<slot>` thừa nào. Trong Vue, bạn có thể hình dung default slot giống như việc truyền một hàm tạo giao diện làm tham số cho component con gọi lại đúng chỗ cần hiển thị.
+
+### Nội dung dự phòng khi cha không truyền gì
+
+Điều gì xảy ra nếu một màn hình dùng `<CollectionPanel />` nhưng chưa truyền nội dung nào vào bên trong? Nếu `<slot />` để trống, `<div class="panel-body">` sẽ rỗng không.
+
+Để tránh khung thẻ bị trống trơn, bạn đặt **fallback content** (nội dung dự phòng) ngay giữa cặp thẻ `<slot>...</slot>` ở component con:
+
+```vue
+<!-- src/components/CollectionPanel.vue -->
+<template>
+  <section class="panel">
+    <div class="panel-body">
+      <slot>
+        <p class="panel-empty">Chưa có dữ liệu để hiển thị.</p>
+      </slot>
+    </div>
+  </section>
+</template>
+```
+
+Cơ chế rất thẳng thắn: nếu cha viết `<CollectionPanel />`, đoạn `"Chưa có dữ liệu để hiển thị."` sẽ xuất hiện. Ngay khi cha truyền bất kỳ nội dung nào vào giữa `<CollectionPanel>...</CollectionPanel>`, toàn bộ nội dung dự phòng đó sẽ bị thay thế hoàn toàn.
+
+### Quy tắc render scope của nội dung trong slot
+
+Đây là quy tắc quan trọng nhất khi làm việc với slots: **nội dung viết trong slot thuộc về phạm vi (render scope) của component cha, không phải của component con**.
+
+Nói cụ thể, biểu thức viết trong template của cha chỉ đọc được biến và hàm của cha; biểu thức viết trong template của con chỉ đọc được biến và hàm của con. Hãy nhìn ví dụ sau để thấy rõ ranh giới này:
+
+```vue
+<!-- src/components/CollectionPanel.vue -->
+<script setup>
+import { ref } from 'vue'
+
+// State nội bộ của component CON
+const isCollapsed = ref(false)
+</script>
+
+<template>
+  <section class="panel">
+    <div v-show="!isCollapsed" class="panel-body">
+      <slot />
+    </div>
+  </section>
+</template>
+```
+
+```vue
+<!-- src/pages/InventoryPage.vue -->
+<script setup>
+import { ref } from 'vue'
+import CollectionPanel from '../components/CollectionPanel.vue'
+
+// State của component CHA
+const warehouseName = ref('Kho Hà Nội')
+</script>
+
+<template>
+  <CollectionPanel>
+    <!-- HỢP LỆ: đọc biến warehouseName của chính component cha -->
+    <p>Đang xem tồn kho tại: {{ warehouseName }}</p>
+
+    <!-- KHÔNG ĐỌC ĐƯỢC: isCollapsed nằm trong CollectionPanel, không tồn tại ở đây -->
+    <!-- <p>Trạng thái thu gọn: {{ isCollapsed }}</p> -->
+  </CollectionPanel>
+</template>
+```
+
+Bạn có thể hình dung quy tắc này như việc chuẩn bị cơm hộp ở bếp nhà mình rồi mang sang đặt vào khay chia ngăn của người khác: khi nấu, bạn chỉ dùng được nguyên liệu trong bếp nhà mình (scope của cha), không thể tự ý với tay lấy gia vị trong bếp nhà họ (scope của con). Phép ẩn dụ này chỉ dừng ở default và named slots — đến phần **scoped slots** bên dưới, bạn sẽ thấy cách component con chủ động đưa dữ liệu cần thiết ra cho template của cha sử dụng lúc render.
+
+## Named slots và kiểm soát nhiều vùng bố cục
+
+Một panel quản lý dữ liệu thực tế hiếm khi chỉ có duy nhất phần thân. `CollectionPanel.vue` cần thêm vùng tiêu đề phía trên (`header`), khu vực nút thao tác góc phải (`actions`), phần thân chính (`default`), và dải chân thẻ (`footer`).
+
+Sơ đồ dưới đây minh họa cách một component cha phân phối từng mảnh template vào đúng cổng `<slot>` tương ứng trong `CollectionPanel.vue`:
+
+```d2 title="Phân vùng named slots trong CollectionPanel.vue"
+direction: right
+
+parent: "InventoryPage.vue (Component cha)" {
+  tpl_header: "<template #header>"
+  tpl_actions: "<template #actions>"
+  tpl_default: "Nội dung thân (#default)"
+  tpl_footer: "<template #footer>"
+}
+
+child: "CollectionPanel.vue (Component con)" {
+  head_zone: "Thanh đầu thẻ (<header>)" {
+    out_header: "<slot name=\"header\">"
+    out_actions: "<slot name=\"actions\">"
+  }
+  body_zone: "Thân thẻ (<div class=\"panel-body\">)" {
+    out_default: "<slot /> (name=\"default\")"
+  }
+  foot_zone: "Chân thẻ (<footer>)" {
+    out_footer: "<slot name=\"footer\">"
+  }
+}
+
+parent.tpl_header -> child.head_zone.out_header: "Tiêu đề tùy biến"
+parent.tpl_actions -> child.head_zone.out_actions: "Nút thao tác"
+parent.tpl_default -> child.body_zone.out_default: "Nội dung chính"
+parent.tpl_footer -> child.foot_zone.out_footer: "Tổng kết & điều khiển"
+```
+
+Nhìn vào sơ đồ, component con nắm toàn quyền sắp xếp vị trí các vùng (tiêu đề nằm cùng hàng với nút thao tác, thân ở giữa, chân thẻ ở đáy), còn component cha nắm quyền quyết định nội dung đặt vào từng vùng.
+
+### Khai báo slot có tên và cú pháp rút gọn
+
+Để phân biệt nhiều cổng chờ trong cùng một component con, bạn gắn thuộc tính `name` lên thẻ `<slot>`. Riêng thẻ `<slot />` không ghi `name` được Vue ngầm hiểu là `name="default"`.
+
+```vue
+<!-- src/components/CollectionPanel.vue (Phiên bản 2: Named slots) -->
+<script setup>
+defineProps({
+  title: {
+    type: String,
+    default: '',
+  },
+})
+</script>
+
+<template>
+  <section class="panel">
+    <header class="panel-header">
+      <div class="panel-title">
+        <!-- Fallback dùng prop title nếu cha không truyền slot #header -->
+        <slot name="header">
+          <h2>{{ title }}</h2>
+        </slot>
+      </div>
+
+      <div class="panel-actions">
+        <slot name="actions" />
+      </div>
+    </header>
+
+    <div class="panel-body">
+      <slot>
+        <p class="panel-empty">Chưa có dữ liệu để hiển thị.</p>
+      </slot>
+    </div>
+
+    <footer class="panel-footer">
+      <slot name="footer" />
+    </footer>
+  </section>
+</template>
+```
+
+Ở phía cha, mỗi named slot bắt buộc phải bọc trong thẻ `<template>` gắn directive `v-slot:tên-slot` (hoặc cú pháp rút gọn `#tên-slot`). Thẻ `<template>` chỉ dùng để nhóm lúc biên dịch và không tạo thêm thẻ HTML nào trong DOM thật.
+
+<Tabs items={['Cú pháp rút gọn (#name — khuyên dùng)', 'Cú pháp đầy đủ (v-slot:name)']}>
+  <Tab value="Cú pháp rút gọn (#name — khuyên dùng)">
+```vue
+<template>
+  <CollectionPanel>
+    <template #header>
+      <h2>Kho thiết bị</h2>
+      <span class="badge">Đang hoạt động</span>
+    </template>
+
+    <template #actions>
+      <button type="button" @click="exportCsv">Xuất CSV</button>
+    </template>
+
+    <template #default>
+      <p>Danh sách thiết bị sẽ hiển thị ở đây.</p>
+    </template>
+
+    <template #footer>
+      <span>Cập nhật tự động mỗi 5 phút</span>
+    </template>
+  </CollectionPanel>
+</template>
+```
+  </Tab>
+  <Tab value="Cú pháp đầy đủ (v-slot:name)">
+```vue
+<template>
+  <CollectionPanel>
+    <template v-slot:header>
+      <h2>Kho thiết bị</h2>
+      <span class="badge">Đang hoạt động</span>
+    </template>
+
+    <template v-slot:actions>
+      <button type="button" @click="exportCsv">Xuất CSV</button>
+    </template>
+
+    <template v-slot:default>
+      <p>Danh sách thiết bị sẽ hiển thị ở đây.</p>
+    </template>
+
+    <template v-slot:footer>
+      <span>Cập nhật tự động mỗi 5 phút</span>
+    </template>
+  </CollectionPanel>
+</template>
+```
+  </Tab>
+</Tabs>
+
+Trong thực tế, Vue cho phép bỏ qua thẻ `<template #default>` — mọi phần tử cấp cao nhất không nằm trong `<template #...>` sẽ tự động rơi vào default slot. Tuy nhiên, khi một component đã truyền từ hai named slot trở lên, mình khuyên viết tường minh `<template #default>` để đồng đội đọc lướt qua là thấy ngay ranh giới từng vùng.
+
+### Render vỏ bọc có điều kiện với $slots và useSlots
+
+Quay lại phiên bản 2 của `CollectionPanel.vue` ở trên, có một vấn đề nhỏ về giao diện: nếu component cha không truyền `#actions` hay `#footer`, các thẻ vỏ `<div class="panel-actions">` và `<footer class="panel-footer">` vẫn được render ra DOM với đầy đủ `border-top` và `padding`, tạo ra một dải viền thừa trống trơn.
+
+Để chỉ dựng thẻ vỏ bọc khi cha thực sự truyền slot tương ứng, bạn kiểm tra qua biến `$slots` trực tiếp trong template (hoặc gọi `useSlots()` trong `<script setup>` nếu cần tính toán bằng JavaScript):
+
+```vue
+<!-- src/components/CollectionPanel.vue -->
+<script setup>
+import { computed, useSlots } from 'vue'
+
+const props = defineProps({
+  title: {
+    type: String,
+    default: '',
+  },
+})
+
+const slots = useSlots()
+
+// Chỉ hiển thị thanh header khi có ít nhất 1 trong 3 nguồn nội dung
+const hasHeader = computed(() =>
+  Boolean(props.title || slots.header || slots.actions)
+)
+</script>
+
+<template>
+  <section class="panel">
+    <header v-if="hasHeader" class="panel-header">
+      <div class="panel-title">
+        <slot name="header">
+          <h2 v-if="title">{{ title }}</h2>
+        </slot>
+      </div>
+
+      <div v-if="$slots.actions" class="panel-actions">
+        <slot name="actions" />
+      </div>
+    </header>
+
+    <div class="panel-body">
+      <slot>
+        <p class="panel-empty">Chưa có dữ liệu để hiển thị.</p>
+      </slot>
+    </div>
+
+    <footer v-if="$slots.footer" class="panel-footer">
+      <slot name="footer" />
+    </footer>
+  </section>
+</template>
+```
+
+Lưu ý một điểm dễ nhầm với `useSlots()` và `$slots`: thuộc tính `$slots.footer` chỉ kiểm tra xem cha **có truyền hàm slot `footer` hay không**, chứ không tự chạy trước hàm đó để kiểm tra xem kết quả có rỗng hay bị ẩn bởi `v-if="false"` bên trong hay không. Nói ngắn gọn: dùng `$slots` cho vỏ bọc đơn giản là đủ, và ở component cha chỉ khai báo `<template #footer>` khi bạn thật sự muốn hiện phần chân thẻ.
+
+### Tên slot động với dynamic slot names
+
+Đôi khi bạn muốn quyết định vị trí chèn nội dung lúc chạy dựa trên một biến reactive — chẳng hạn cho phép người dùng chọn đặt thanh thông báo bảo trì ở vùng `#header` hay vùng `#footer` của `CollectionPanel`. Vue hỗ trợ tên slot động bằng cặp ngoặc vuông `#[biểuThức]`:
+
+```vue
+<script setup>
+import { ref } from 'vue'
+import CollectionPanel from '../components/CollectionPanel.vue'
+
+// Chỉ chấp nhận một trong hai vùng hợp lệ của CollectionPanel
+const noticePosition = ref('header') // 'header' | 'footer'
+</script>
+
+<template>
+  <label>
+    Vị trí ghi chú kiểm kê:
+    <select v-model="noticePosition">
+      <option value="header">Trên tiêu đề</option>
+      <option value="footer">Dưới chân thẻ</option>
+    </select>
+  </label>
+
+  <CollectionPanel title="Kho thiết bị">
+    <template #[noticePosition]>
+      <p class="notice">Lịch kiểm kê định kỳ diễn ra vào 17:00 hôm nay.</p>
+    </template>
+
+    <template #default>
+      <p>Nội dung danh sách thiết bị...</p>
+    </template>
+  </CollectionPanel>
+</template>
+```
+
+Tên slot động tuân theo cùng quy tắc cú pháp với đối số động của directive trong Vue: biểu thức bên trong `[...]` nên là một tên biến hoặc `computed` đơn giản (không chứa khoảng trắng hay dấu ngoặc kép) và luôn trả về chuỗi tên slot hợp lệ.
+
+## Scoped slots truyền dữ liệu ngược từ con lên cha
+
+Bây giờ hãy đẩy `CollectionPanel.vue` lên bài toán thực tế hơn: component con nhận một mảng `items` qua prop, tự giữ ô tìm kiếm (`searchQuery`), tự lọc danh sách (`filteredItems`), và tự quản lý tập hợp các mục đang được chọn (`selectedKeys`, `toggleSelect`).
+
+Lúc này một mâu thuẫn xuất hiện:
+- **Dữ liệu đã lọc và trạng thái chọn** (`item`, `index`, `isSelected`, `toggle`) nằm trong scope của component **con** (`CollectionPanel`).
+- **Cách vẽ từng dòng** (cảnh báo sắp hết hàng, đơn vị tính, nút nhập nhanh gọi hàm ở cha) lại thuộc quyền quyết định của component **cha** (`InventoryPage`).
+
+Theo quy tắc render scope ở phần đầu, template viết ở cha không thể tự đọc biến trong con. **Scoped slots** giải quyết đúng bài toán đó: component con gắn dữ liệu như các thuộc tính trên thẻ `<slot>`, và khi gọi hàm slot của cha để tạo **VNode** (nút giao diện ảo mà Vue dùng để cập nhật DOM), con truyền object chứa các thuộc tính đó vào làm tham số.
+
+Sơ đồ luồng dưới đây so sánh trực tiếp đường đi của dữ liệu giữa **Default / Named slot thông thường** và **Scoped slot**. Bạn có thể chuyển qua lại hai kịch bản để đối chiếu từng bước:
+
+```d2 mode=flow layout=dagre title="So sánh đường đi dữ liệu giữa Slot thường và Scoped slot"
+# @flow
+# scenarios:
+#   - id: normal-slot
+#     label: Default / Named slot (chỉ truyền giao diện xuống)
+#     steps:
+#       - edge: "(parent_state -> parent_tpl)[0]"
+#         description: Template slot của cha chỉ đọc được state trong scope của cha.
+#       - edge: "(parent_tpl -> child_outlet)[0]"
+#         description: Cha truyền mảnh template vào cổng <slot> tương ứng của con.
+#       - edge: "(child_outlet -> dom)[0]"
+#         description: Con chèn mảnh template (hoặc fallback nếu trống) vào đúng vị trí trong DOM kết quả.
+#   - id: scoped-slot
+#     label: Scoped slot (con truyền slot props ngược lên template của cha)
+#     steps:
+#       - edge: "(child_state -> child_outlet)[0]"
+#         description: Con tính toán dữ liệu nội bộ (item đã lọc, isSelected, hàm toggle) và gắn lên thẻ <slot>.
+#       - edge: "(child_outlet -> parent_tpl)[0]"
+#         description: Con gọi hàm slot của cha và truyền object slot props làm tham số.
+#       - edge: "(parent_state -> parent_tpl)[0]"
+#         description: Template của cha kết hợp cả state của cha lẫn slot props từ con để dựng VNode từng dòng.
+#       - edge: "(parent_tpl -> child_outlet)[0]"
+#         description: VNode từng dòng được trả về cổng <slot name="item"> của con.
+#       - edge: "(child_outlet -> dom)[0]"
+#         description: Con gắn toàn bộ dòng đã render vào cấu trúc danh sách trong DOM kết quả.
+# @endflow
+direction: right
+
+parent_state: "State của Cha\n(warehouseName, restock)"
+parent_tpl: "Template slot ở Cha\n(#item=\"{ item, isSelected, toggle }\")"
+child_state: "State & logic của Con\n(filteredItems, selectedKeys)"
+child_outlet: "Cổng <slot> ở Con\n(<slot name=\"item\" ... />)"
+dom: "DOM kết quả\n(Khung của Con + Dòng của Cha)"
+
+parent_state -> parent_tpl: "Đọc scope cha"
+parent_tpl -> child_outlet: "Cung cấp VNode / hàm slot"
+child_state -> child_outlet: "Gắn slot props"
+child_outlet -> parent_tpl: "Truyền slot props lên"
+child_outlet -> dom: "Render vào vị trí đích"
+```
+
+Nhìn vào hai kịch bản trên, bạn sẽ thấy scoped slot không phá vỡ quy tắc render scope: cha vẫn không tự chui vào đọc biến riêng tư của con. Thay vào đó, con **chủ động công khai một hợp đồng nhỏ** thông qua các slot props mà nó truyền ra ở thẻ `<slot>`.
+
+### Truyền slot props ở con và nhận ở cha
+
+Ở component con, bạn gắn các thuộc tính lên `<slot>` hệt như cách gắn prop cho component. Điểm cần nhớ: thuộc tính `name` được Vue giữ riêng để định danh slot và **không** xuất hiện trong object slot props nhận được ở cha.
+
+```vue
+<!-- Bên trong CollectionPanel.vue -->
+<ul class="panel-list">
+  <li v-for="(item, index) in filteredItems" :key="getItemKey(item, index)">
+    <slot
+      name="item"
+      :item="item"
+      :index="index"
+      :isSelected="isItemSelected(item, index)"
+      :toggle="() => toggleSelect(item, index)"
+    >
+      <!-- Fallback nếu cha không tùy biến dòng -->
+      <span>{{ String(item) }}</span>
+    </slot>
+  </li>
+</ul>
+```
+
+Ở phía component cha, bạn nhận object slot props qua giá trị của directive `#item="..."`. Vì đó thực chất là tham số của một hàm JavaScript, bạn có thể dùng **destructuring** (tách thuộc tính) và thậm chí đặt giá trị mặc định ngay trong template:
+
+```vue
+<!-- Bên trong InventoryPage.vue -->
+<CollectionPanel :items="devices" item-key="sku">
+  <template #item="{ item, index, isSelected, toggle }">
+    <div class="device-row" :class="{ selected: isSelected }">
+      <label>
+        <input type="checkbox" :checked="isSelected" @change="toggle" />
+        <span>#{{ index + 1 }} — {{ item.name }}</span>
+      </label>
+
+      <span class="stock-pill">Tồn: {{ item.stock }}</span>
+      <button type="button" @click="requestRestock(item.sku)">
+        Nhập thêm
+      </button>
+    </div>
+  </template>
+</CollectionPanel>
+```
+
+Quan sát dòng `<button @click="requestRestock(item.sku)">`: trong đúng một đoạn template, bạn vừa dùng `item` và `toggle` lấy từ **con**, vừa gọi `requestRestock` nằm ở **cha**. Đó là sức mạnh thật sự của scoped slots — tách bạch hoàn toàn phần logic quản lý danh sách khỏi phần trình bày từng dòng.
+
+Bạn cũng có thể rải toàn bộ thuộc tính của một object làm slot props bằng `v-bind="item"` (ví dụ `<slot name="item" v-bind="item" />` rồi nhận `#item="{ sku, name, stock }"`). Tuy nhiên, khi slot cần truyền kèm các trường trạng thái phụ như `isSelected`, `index` và `toggle`, mình khuyên truyền tường minh `:item="item"` thay vì rải `v-bind="item"` để tránh trùng tên khóa giữa dữ liệu người dùng và trạng thái nội bộ của con.
+
+### Phân biệt default scoped slot và named scoped slot
+
+Nếu một component con **chỉ có duy nhất default slot** (không kèm named slot nào), Vue cho phép viết gọn `v-slot` trực tiếp ngay trên thẻ component mà không cần bọc `<template>`:
+
+```vue
+<!-- Hợp lệ khi SearchBox chỉ dùng duy nhất default slot -->
+<SearchBox v-slot="{ query, clear }">
+  <p>Đang lọc theo: {{ query }}</p>
+  <button type="button" @click="clear">Xóa từ khóa</button>
+</SearchBox>
+```
+
+Ngược lại, ngay khi component có **cả default slot lẫn bất kỳ named slot nào**, bạn **bắt buộc** phải bọc default slot trong `<template #default="...">` riêng biệt. Đặt `v-slot` lên thẻ component trong trường hợp đó sẽ gây lỗi biên dịch vì Vue không thể biết phạm vi của biến slot props có áp dụng cho các named slot bên trong hay không.
+
+### Renderless component và ranh giới với composables
+
+Đẩy ý tưởng scoped slots đi thêm một bước, bạn sẽ gặp mẫu **renderless component** (component không tự render HTML): component con chỉ giữ state và hành vi, còn template của nó chỉ có đúng một thẻ `<slot ... />` để giao 100% việc dựng DOM cho cha.
+
+```vue
+<!-- Ví dụ minh họa khái niệm renderless component -->
+<SelectionModel v-slot="{ selectedCount, toggle, clear }" :items="devices">
+  <p>Đã chọn {{ selectedCount }} thiết bị</p>
+  <button type="button" @click="clear">Bỏ chọn</button>
+</SelectionModel>
+```
+
+Trong Vue 3, mẫu này vẫn hữu ích khi bạn muốn đóng gói một thư viện UI dạng headless (nơi người dùng muốn ghép logic trực tiếp trong template mà không viết thêm `<script setup>`). Nhưng với logic thuần túy trong ứng dụng của riêng bạn (như theo dõi vị trí chuột, gọi API, đếm ngược phiên), dùng [Composables](../reactivity-va-composition-api/composables.mdx) sẽ gọn hơn và tránh tốn thêm chi phí khởi tạo component trung gian. Nói ngắn gọn: **chọn scoped slots khi component con cần đóng gói cả phần khung giao diện lẫn logic (như bảng dữ liệu, dropdown, modal); chọn composable khi bạn chỉ cần tái sử dụng logic thuần túy**.
+
+## Ví dụ hoàn chỉnh bảng tồn kho với CollectionPanel
+
+Dưới đây là bản ghép trọn vẹn cả ba cơ chế — **default/fallback**, **named slots có điều kiện**, và **scoped slots** — thành hai file Vue 3 hoàn chỉnh. Bạn có thể chép nguyên hai file này vào dự án Vite hoặc thử trực tiếp trên [Vue SFC Playground](https://play.vuejs.org/).
+
+### Component con CollectionPanel.vue
+
+`CollectionPanel.vue` chịu trách nhiệm cho khung thẻ, ô lọc từ khóa, quản lý danh sách đã chọn và phơi bày 5 điểm tùy biến rõ ràng: `#header`, `#actions`, `#item` (scoped), `#empty` (scoped), và `#footer` (scoped).
+
+```vue
+<!-- src/components/CollectionPanel.vue -->
+<script setup>
+import { computed, ref, useSlots, watch } from 'vue'
+
+const props = defineProps({
+  title: {
+    type: String,
+    default: '',
+  },
+  items: {
+    type: Array,
+    default: () => [],
+  },
+  // Tên trường định danh duy nhất trên mỗi phần tử để làm :key ổn định
+  itemKey: {
+    type: String,
+    default: 'id',
+  },
+  // Các trường chuỗi cho phép lọc bằng ô tìm kiếm nội bộ
+  searchFields: {
+    type: Array,
+    default: () => [],
+  },
+  searchable: {
+    type: Boolean,
+    default: true,
+  },
+  searchPlaceholder: {
+    type: String,
+    default: 'Tìm nhanh trong danh sách...',
+  },
+})
+
+const slots = useSlots()
+const searchQuery = ref('')
+const selectedKeys = ref(new Set())
+
+function getItemKey(item, index) {
+  if (item && typeof item === 'object' && props.itemKey in item) {
+    return item[props.itemKey]
+  }
+  return index
+}
+
+// Tự động dọn khóa đã chọn nếu danh sách items từ cha thay đổi và bỏ bớt phần tử
+watch(
+  () => props.items,
+  (nextItems) => {
+    const validKeys = new Set(nextItems.map((item, idx) => getItemKey(item, idx)))
+    const pruned = new Set()
+    for (const key of selectedKeys.value) {
+      if (validKeys.has(key)) pruned.add(key)
+    }
+    selectedKeys.value = pruned
+  },
+  { deep: false }
+)
+
+const filteredItems = computed(() => {
+  const keyword = searchQuery.value.trim().toLowerCase()
+  if (!keyword) return props.items
+
+  return props.items.filter((item) => {
+    if (typeof item !== 'object' || item === null) {
+      return String(item).toLowerCase().includes(keyword)
+    }
+    const fields =
+      props.searchFields.length > 0 ? props.searchFields : Object.keys(item)
+    return fields.some((field) =>
+      String(item[field] ?? '').toLowerCase().includes(keyword)
+    )
+  })
+})
+
+const selectedItems = computed(() =>
+  props.items.filter((item, idx) =>
+    selectedKeys.value.has(getItemKey(item, idx))
+  )
+)
+
+const hasHeader = computed(() =>
+  Boolean(props.title || slots.header || slots.actions)
+)
+
+function isItemSelected(item, index) {
+  return selectedKeys.value.has(getItemKey(item, index))
+}
+
+function toggleSelect(item, index) {
+  const key = getItemKey(item, index)
+  const next = new Set(selectedKeys.value)
+  if (next.has(key)) {
+    next.delete(key)
+  } else {
+    next.add(key)
+  }
+  selectedKeys.value = next
+}
+
+function clearSelection() {
+  selectedKeys.value = new Set()
+}
+
+function clearSearch() {
+  searchQuery.value = ''
+}
+</script>
+
+<template>
+  <section class="panel">
+    <header v-if="hasHeader" class="panel-header">
+      <div class="panel-title">
+        <slot name="header" :total="items.length" :selectedCount="selectedItems.length">
+          <h2 v-if="title">{{ title }}</h2>
+        </slot>
+      </div>
+
+      <div v-if="$slots.actions" class="panel-actions">
+        <slot name="actions" :selectedItems="selectedItems" :clearSelection="clearSelection" />
+      </div>
+    </header>
+
+    <div v-if="searchable" class="panel-toolbar">
+      <input
+        v-model="searchQuery"
+        type="search"
+        class="panel-search"
+        :placeholder="searchPlaceholder"
+        aria-label="Tìm kiếm trong danh sách"
+      />
+      <button
+        v-if="searchQuery"
+        type="button"
+        class="panel-clear-btn"
+        @click="clearSearch"
+      >
+        Xóa lọc
+      </button>
+    </div>
+
+    <div class="panel-body">
+      <!-- Nếu cha dùng default slot để tự dựng nội dung tự do (không truyền items) -->
+      <slot v-if="$slots.default" />
+
+      <ul v-else-if="filteredItems.length > 0" class="panel-list">
+        <li
+          v-for="(item, index) in filteredItems"
+          :key="getItemKey(item, index)"
+          class="panel-list-item"
+        >
+          <slot
+            name="item"
+            :item="item"
+            :index="index"
+            :isSelected="isItemSelected(item, index)"
+            :toggle="() => toggleSelect(item, index)"
+          >
+            <span>{{ String(item) }}</span>
+          </slot>
+        </li>
+      </ul>
+
+      <div v-else class="panel-empty">
+        <slot name="empty" :query="searchQuery" :clearSearch="clearSearch">
+          <p v-if="searchQuery">
+            Không tìm thấy mục nào khớp với "{{ searchQuery }}".
+          </p>
+          <p v-else>Chưa có dữ liệu để hiển thị.</p>
+        </slot>
+      </div>
+    </div>
+
+    <footer v-if="$slots.footer" class="panel-footer">
+      <slot
+        name="footer"
+        :total="items.length"
+        :filteredCount="filteredItems.length"
+        :selectedCount="selectedItems.length"
+        :clearSelection="clearSelection"
+      />
+    </footer>
+  </section>
+</template>
+
+<style scoped>
+.panel {
+  border: 1px solid #d4d4d8;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #ffffff;
+}
+
+.panel-header,
+.panel-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  background: #fafafa;
+}
+
+.panel-header {
+  border-bottom: 1px solid #e4e4e7;
+}
+
+.panel-footer {
+  border-top: 1px solid #e4e4e7;
+  font-size: 0.9rem;
+}
+
+.panel-toolbar {
+  display: flex;
+  gap: 8px;
+  padding: 10px 16px;
+  border-bottom: 1px solid #f4f4f5;
+}
+
+.panel-search {
+  flex: 1;
+  padding: 6px 10px;
+  border: 1px solid #d4d4d8;
+  border-radius: 6px;
+}
+
+.panel-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.panel-list-item + .panel-list-item {
+  border-top: 1px solid #f4f4f5;
+}
+
+.panel-empty {
+  padding: 20px 16px;
+  color: #52525b;
+}
+</style>
+```
+
+### Component cha InventoryPage.vue
+
+Giờ hãy xem `InventoryPage.vue` tái sử dụng `CollectionPanel.vue` cho danh sách thiết bị mà không cần viết lại một dòng logic tìm kiếm hay quản lý chọn nhiều nào:
+
+```vue
+<!-- src/pages/InventoryPage.vue -->
+<script setup>
+import { ref } from 'vue'
+import CollectionPanel from '../components/CollectionPanel.vue'
+
+const warehouseName = ref('Kho Hà Nội')
+const lastActionLog = ref('')
+
+const devices = ref([
+  { sku: 'TB-101', name: 'Bàn phím cơ không dây', category: 'Phụ kiện', stock: 14 },
+  { sku: 'TB-102', name: 'Màn hình 27 inch 4K', category: 'Hiển thị', stock: 2 },
+  { sku: 'TB-103', name: 'Hub USB-C 8 cổng', category: 'Phụ kiện', stock: 0 },
+  { sku: 'TB-104', name: 'Tai nghe chống ồn', category: 'Âm thanh', stock: 9 },
+])
+
+function restockOne(sku) {
+  const target = devices.value.find((d) => d.sku === sku)
+  if (!target) return
+  target.stock += 5
+  lastActionLog.value = `Đã nhập thêm 5 chiếc cho mã ${target.sku}.`
+}
+
+function restockSelected(selectedItems, clearSelection) {
+  for (const item of selectedItems) {
+    item.stock += 5
+  }
+  lastActionLog.value = `Đã nhập bổ sung cho ${selectedItems.length} mã thiết bị.`
+  clearSelection()
+}
+</script>
+
+<template>
+  <main class="inventory-page">
+    <CollectionPanel
+      :items="devices"
+      item-key="sku"
+      :search-fields="['sku', 'name', 'category']"
+      search-placeholder="Tìm theo mã SKU, tên hoặc nhóm..."
+    >
+      <template #header="{ total, selectedCount }">
+        <div class="header-group">
+          <h2>{{ warehouseName }}</h2>
+          <span class="pill">{{ total }} mã</span>
+          <span v-if="selectedCount > 0" class="pill pill-accent">
+            Đang chọn: {{ selectedCount }}
+          </span>
+        </div>
+      </template>
+
+      <template #actions="{ selectedItems, clearSelection }">
+        <button
+          type="button"
+          :disabled="selectedItems.length === 0"
+          @click="restockSelected(selectedItems, clearSelection)"
+        >
+          Nhập nhanh (+5) mục đã chọn
+        </button>
+      </template>
+
+      <template #item="{ item, index, isSelected, toggle }">
+        <div class="device-row" :class="{ 'is-selected': isSelected }">
+          <label class="device-main">
+            <input type="checkbox" :checked="isSelected" @change="toggle" />
+            <span class="device-index">#{{ index + 1 }}</span>
+            <span class="device-name">{{ item.name }}</span>
+            <small class="device-meta">{{ item.sku }} · {{ item.category }}</small>
+          </label>
+
+          <div class="device-controls">
+            <span
+              class="stock-badge"
+              :class="{ 'stock-low': item.stock <= 2 }"
+            >
+              Tồn: {{ item.stock }}
+            </span>
+            <button type="button" @click="restockOne(item.sku)">+5</button>
+          </div>
+        </div>
+      </template>
+
+      <template #empty="{ query, clearSearch }">
+        <p>Không có thiết bị nào khớp với từ khóa "{{ query }}".</p>
+        <button type="button" @click="clearSearch">Hiển thị lại toàn bộ kho</button>
+      </template>
+
+      <template #footer="{ total, filteredCount, selectedCount, clearSelection }">
+        <span>Đang hiển thị {{ filteredCount }} / {{ total }} thiết bị</span>
+        <button
+          v-if="selectedCount > 0"
+          type="button"
+          @click="clearSelection"
+        >
+          Bỏ chọn ({{ selectedCount }})
+        </button>
+      </template>
+    </CollectionPanel>
+
+    <p v-if="lastActionLog" role="status" class="action-log">
+      {{ lastActionLog }}
+    </p>
+  </main>
+</template>
+
+<style scoped>
+.inventory-page {
+  max-width: 720px;
+  margin: 0 auto;
+  display: grid;
+  gap: 12px;
+}
+
+.header-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.device-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+}
+
+.device-row.is-selected {
+  background: #eff6ff;
+}
+
+.device-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.device-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.stock-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #f4f4f5;
+  font-size: 0.85rem;
+}
+
+.stock-badge.stock-low {
+  background: #fef2f2;
+  color: #b91c1c;
+}
+</style>
+```
+
+Hãy để ý hai điểm thiết kế quan trọng ở ví dụ trên:
+- Khi bạn muốn dùng `CollectionPanel.vue` ở một màn hình khác cho **thông báo tĩnh** (không cần danh sách hay ô tìm kiếm), bạn chỉ cần truyền `:searchable="false"` và viết nội dung vào default slot — không cần đụng tới `#item`, `#actions` hay `#footer`, các vùng vỏ bọc không dùng tự biến mất nhờ `v-if="$slots...."`.
+- Khi viết trên dự án TypeScript (Vue 3.3+), bạn có thể bổ sung macro `defineSlots()` trong `CollectionPanel.vue` để IDE gợi ý và kiểm tra kiểu cho tên slot lẫn từng thuộc tính trong `#item="{ item, index, isSelected, toggle }"`.
+
+## Lỗi hay gặp và cách tránh
+
+### Cố đọc state của con trực tiếp bên trong nội dung slot
+
+Đây là lỗi phổ biến nhất với người mới chuyển từ mô hình nhúng HTML thông thường sang component Vue:
+
+```vue
+<!-- SAI: searchQuery là state nội bộ của CollectionPanel, cha không đọc trực tiếp được -->
+<CollectionPanel :items="devices">
+  <template #empty>
+    <p>Không tìm thấy kết quả cho {{ searchQuery }}</p>
+  </template>
+</CollectionPanel>
+
+<!-- ĐÚNG: con truyền :query="searchQuery" trên <slot name="empty">, cha nhận qua scoped slot -->
+<CollectionPanel :items="devices">
+  <template #empty="{ query }">
+    <p>Không tìm thấy kết quả cho {{ query }}</p>
+  </template>
+</CollectionPanel>
+```
+
+Mỗi khi thấy trình duyệt báo cảnh báo `Property "xyz" was accessed during render but is not defined on instance` ngay trong nội dung slot, hãy kiểm tra xem `xyz` đang nằm ở component con thay vì component cha hay không.
+
+### Đặt v-slot trực tiếp lên thẻ component khi có thêm named slots
+
+Cú pháp rút gọn `<Comp v-slot="{ item }">` chỉ hợp lệ khi component đó **chỉ nhận duy nhất default slot**:
+
+```vue
+<!-- SAI: LỖI BIÊN DỊCH vì trộn v-slot trên thẻ component với named slot #footer -->
+<CollectionPanel v-slot="{ total }">
+  <p>Tổng cộng: {{ total }}</p>
+  <template #footer>
+    <span>Hết danh sách</span>
+  </template>
+</CollectionPanel>
+
+<!-- ĐÚNG: tách tường minh <template #default> và <template #footer> -->
+<CollectionPanel>
+  <template #default>
+    <p>Nội dung thân panel</p>
+  </template>
+
+  <template #footer="{ total }">
+    <span>Tổng cộng: {{ total }}</span>
+  </template>
+</CollectionPanel>
+```
+
+### Đặt tên slot prop dạng kebab-case rồi destructure bằng camelCase
+
+Với component `props` thông thường, Vue tự ánh xạ `:is-selected="true"` thành `props.isSelected`. Nhưng với **slot props** gắn trên thẻ `<slot>`, Vue giữ nguyên đúng tên khóa trong object truyền cho hàm slot và **không tự chuyển đổi giữa kebab-case và camelCase**:
+
+```vue
+<!-- Component CON — SAI nếu cha destructure { isSelected } -->
+<slot name="item" :is-selected="selected" />
+
+<!-- Component CHA: isSelected sẽ là undefined vì khóa thật là 'is-selected'! -->
+<template #item="{ isSelected }">
+  <span>{{ isSelected }}</span>
+</template>
+```
+
+Cách tránh dứt điểm: trong SFC `<template>`, luôn dùng **camelCase đồng nhất** ở cả nơi truyền (`<slot name="item" :isSelected="selected" />`) lẫn nơi nhận (`<template #item="{ isSelected }">`).
+
+### Viết style scoped ở con nhưng nội dung slot không ăn CSS
+
+Vì nội dung slot thuộc render scope của component cha, thuộc tính `data-v-...` gắn lên các nút DOM bên trong slot mang mã định danh của **cha**, không phải của **con**. Do đó, một selector bình thường trong `<style scoped>` của `CollectionPanel.vue` (như `.device-row { padding: 10px; }`) sẽ **không** áp dụng lên thẻ `<div class="device-row">` do cha truyền vào.
+
+Bạn có hai cách xử lý chuẩn:
+1. **Ưu tiên viết style ngay ở component cha** (như `InventoryPage.vue` ở ví dụ trên), vì cha sở hữu cấu trúc markup bên trong slot.
+2. Nếu component con thật sự cần định dạng nhẹ cho các phần tử nằm trong slot (ví dụ canh lề cho thẻ `<p>` hoặc `<a>`), dùng pseudo-class **`:slotted()`** trong `<style scoped>` của con:
+
+```vue
+<!-- Bên trong CollectionPanel.vue -->
+<style scoped>
+:slotted(.notice) {
+  margin: 0;
+  color: #92400e;
+}
+</style>
+```
+
+### Dùng v-if với $slots khi template của cha trả về rỗng
+
+Như đã nhắc ở phần render có điều kiện, `$slots.footer` trả về một hàm slot (`truthy`) ngay khi component cha có khai báo thẻ `<template #footer>`, kể cả khi toàn bộ nội dung bên trong thẻ đó đang bị ẩn bởi `v-if="false"`:
+
+```vue
+<!-- Ở CHA: <template #footer> vẫn tồn tại nên $slots.footer trong con là TRUTHY -->
+<CollectionPanel :items="devices">
+  <template #footer>
+    <span v-if="showSummary">Tổng: {{ devices.length }}</span>
+  </template>
+</CollectionPanel>
+```
+
+Khi `showSummary` là `false`, `<footer v-if="$slots.footer" class="panel-footer">` trong con vẫn hiện ra như một thanh rỗng có viền và khoảng đệm. Cách tránh sạch nhất là **đặt điều kiện `v-if` ngay trên thẻ `<template #footer>`**:
+
+```vue
+<CollectionPanel :items="devices">
+  <template v-if="showSummary" #footer>
+    <span>Tổng: {{ devices.length }}</span>
+  </template>
+</CollectionPanel>
+```
+
+Khi `showSummary` là `false`, Vue không truyền slot `footer` xuống con, nên `$slots.footer` trở về `undefined` và vỏ `<footer>` trong con được gỡ bỏ sạch sẽ.
+
+### Truyền chuỗi HTML qua prop và v-html thay vì dùng slot
+
+Một số lập trình viên khi cần chèn đoạn chữ có định dạng vào thẻ tiêu đề hay thông báo lại chọn cách nối chuỗi HTML ở cha rồi dùng `v-html` ở con. Cách làm này vừa cắt đứt khả năng gắn sự kiện `@click` hay component Vue bên trong, vừa tạo lỗ hổng an toàn nếu dữ liệu đến từ người dùng hoặc nguồn bên ngoài.
+
+```vue
+<!-- NÊN TRÁNH: ép con phải dùng v-html để vẽ định dạng -->
+<!-- <AlertBox :messageHtml="formattedTitle" /> -->
+
+<!-- ĐÚNG & AN TOÀN: mở slot, để Vue tự escape mọi nội suy văn bản {{ ... }} -->
+<CollectionPanel :searchable="false">
+  <template #header>
+    <h2>Thông báo kho <strong>{{ warehouseName }}</strong></h2>
+  </template>
+  <p>Người phụ trách ca hiện tại: {{ operatorName }}</p>
+</CollectionPanel>
+```
+
+Ngay cả khi đã dùng slot, vẫn giữ kỷ luật không gắn `v-html` với dữ liệu chưa được làm sạch đáng tin cậy ở bên trong nội dung slot.
+
+## Bài tập ngắn
+
+Hãy tự xây dựng component hộp thoại xác nhận tái sử dụng **`ConfirmDialog.vue`** (kèm đoạn gọi thử ở component cha) trên [Vue SFC Playground](https://play.vuejs.org/) trước khi mở lời giải gợi ý.
+
+Yêu cầu cho `ConfirmDialog.vue`:
+1. Nhận prop `open` (`Boolean`, bắt buộc), `title` (`String`, mặc định `'Xác nhận thao tác'`) và `busy` (`Boolean`, mặc định `false`); phát sự kiện `confirm` và `cancel`.
+2. Mở **named slot `#title`** có nội dung dự phòng hiển thị prop `title`. Nếu cả `title` lẫn `#title` đều rỗng, không render thẻ `<header>`.
+3. Mở **default slot** cho phần nội dung mô tả bên trong hộp thoại, có nội dung dự phòng `'Bạn có chắc chắn muốn tiếp tục không?'`.
+4. Mở **named scoped slot `#footer`** truyền ba thuộc tính camelCase: `confirm` (hàm phát sự kiện `'confirm'`), `cancel` (hàm phát sự kiện `'cancel'`), và `busy` (trạng thái đang xử lý để vô hiệu hóa nút). Nếu cha không truyền `#footer`, hiển thị nội dung dự phòng gồm hai nút `"Hủy"` và `"Xác nhận"`.
+5. Viết một ví dụ component cha gọi `<ConfirmDialog>` có dùng cả `#title`, default slot và `#footer="{ confirm, cancel, busy }"` để đổi chữ nút xác nhận thành `"Xóa thiết bị"`.
+
+<Accordions type="single">
+<Accordion title="Xem lời giải gợi ý cho ConfirmDialog">
+
+```vue
+<!-- src/components/ConfirmDialog.vue -->
+<script setup>
+import { computed, useSlots } from 'vue'
+
+const props = defineProps({
+  open: {
+    type: Boolean,
+    required: true,
+  },
+  title: {
+    type: String,
+    default: 'Xác nhận thao tác',
+  },
+  busy: {
+    type: Boolean,
+    default: false,
+  },
+})
+
+const emit = defineEmits(['confirm', 'cancel'])
+const slots = useSlots()
+
+const hasHeader = computed(() => Boolean(props.title || slots.title))
+
+function handleConfirm() {
+  if (props.busy) return
+  emit('confirm')
+}
+
+function handleCancel() {
+  if (props.busy) return
+  emit('cancel')
+}
+</script>
+
+<template>
+  <div
+    v-if="open"
+    class="dialog-backdrop"
+    role="dialog"
+    aria-modal="true"
+  >
+    <div class="dialog-card">
+      <header v-if="hasHeader" class="dialog-header">
+        <slot name="title">
+          <h3>{{ title }}</h3>
+        </slot>
+      </header>
+
+      <div class="dialog-body">
+        <slot>
+          <p>Bạn có chắc chắn muốn tiếp tục không?</p>
+        </slot>
+      </div>
+
+      <footer class="dialog-footer">
+        <slot
+          name="footer"
+          :confirm="handleConfirm"
+          :cancel="handleCancel"
+          :busy="busy"
+        >
+          <button type="button" :disabled="busy" @click="handleCancel">
+            Hủy
+          </button>
+          <button type="button" :disabled="busy" @click="handleConfirm">
+            {{ busy ? 'Đang xử lý...' : 'Xác nhận' }}
+          </button>
+        </slot>
+      </footer>
+    </div>
+  </div>
+</template>
+```
+
+Cách gọi thử ở component cha:
+
+```vue
+<!-- src/pages/DeleteDeviceDemo.vue -->
+<script setup>
+import { ref } from 'vue'
+import ConfirmDialog from '../components/ConfirmDialog.vue'
+
+const showDialog = ref(false)
+const isDeleting = ref(false)
+const selectedDevice = ref({ sku: 'TB-103', name: 'Hub USB-C 8 cổng' })
+
+function runDelete() {
+  isDeleting.value = true
+  setTimeout(() => {
+    isDeleting.value = false
+    showDialog.value = false
+  }, 600)
+}
+</script>
+
+<template>
+  <button type="button" @click="showDialog = true">
+    Mở hộp thoại xóa
+  </button>
+
+  <ConfirmDialog
+    :open="showDialog"
+    :busy="isDeleting"
+    @confirm="runDelete"
+    @cancel="showDialog = false"
+  >
+    <template #title>
+      <h3>Xóa mã {{ selectedDevice.sku }}?</h3>
+    </template>
+
+    <template #default>
+      <p>
+        Thiết bị <strong>{{ selectedDevice.name }}</strong> sẽ bị gỡ khỏi danh sách tồn kho.
+      </p>
+    </template>
+
+    <template #footer="{ confirm, cancel, busy }">
+      <button type="button" :disabled="busy" @click="cancel">
+        Giữ lại
+      </button>
+      <button type="button" :disabled="busy" @click="confirm">
+        {{ busy ? 'Đang xóa...' : 'Xóa thiết bị' }}
+      </button>
+    </template>
+  </ConfirmDialog>
+</template>
+```
+
+Điểm cần tự kiểm tra lại trong bài làm của bạn:
+- Thử xóa hẳn `<template #footer>` ở cha xem hai nút dự phòng `"Hủy"` và `"Xác nhận"` có xuất hiện và chạy đúng sự kiện hay không.
+- Thử truyền `title=""` và bỏ `<template #title>` xem thẻ `<header class="dialog-header">` có biến mất hoàn toàn trong DOM hay không.
+- Kiểm tra tên slot props (`confirm`, `cancel`, `busy`) viết thống nhất dạng camelCase ở cả hai phía và nút bấm bị khóa khi `busy` là `true`.
+
+</Accordion>
+</Accordions>
+
+## Nguồn chính thức
+
+Các quy tắc về render scope, fallback content, named slots, conditional slots, dynamic slot names, scoped slots và `:slotted()` trong bài được đối chiếu từ tài liệu chính thức của Vue 3:
+
+- [Slots — Vue.js Guide](https://vuejs.org/guide/components/slots.html): hướng dẫn chính thức về default slots, render scope, fallback content, named slots, conditional slots, dynamic slot names, scoped slots và renderless components.
+- [v-slot — Vue.js Built-in Directives API](https://vuejs.org/api/built-in-directives.html#v-slot): đặc tả cú pháp directive `v-slot` / `#`, vị trí áp dụng hợp lệ và hỗ trợ destructuring slot props.
+- [useSlots() & useAttrs() — Vue.js `<script setup>` API](https://vuejs.org/api/sfc-script-setup.html#useslots-useattrs): cách truy cập đối tượng `slots` bên trong `<script setup>`.
+- [defineSlots() — Vue.js `<script setup>` API](https://vuejs.org/api/sfc-script-setup.html#defineslots): macro khai báo kiểu slot và slot props trong Vue 3.3+.
+- [Slotted Selectors — Vue.js SFC CSS Features](https://vuejs.org/api/sfc-css-features.html#slotted-selectors): lý do `<style scoped>` của con không áp dụng lên nội dung slot và cách dùng `:slotted()`.
+- [$slots — Vue.js Component Instance API](https://vuejs.org/api/component-instance.html#slots): đặc tả thuộc tính `$slots` dùng trong template.
+
+## Bước tiếp theo
+
+Sau khi đã nắm cách mở rộng cấu trúc giao diện bằng slots, bạn có thể tiếp tục hoàn thiện bộ công cụ thiết kế component với các bài kế tiếp:
+
+<Cards>
+  <Card
+    title="Props và emits"
+    href="/docs/thiet-ke-component/props-va-emits"
+    description="Ôn lại hợp đồng truyền dữ liệu một chiều và phát sự kiện kết hợp cùng slots."
+  />
+  <Card
+    title="Component v-model"
+    href="/docs/thiet-ke-component/component-v-model"
+    description="Thiết kế liên kết hai chiều giữa cha và con bằng macro defineModel trong Vue 3."
+  />
+  <Card
+    title="Provide và inject"
+    href="/docs/thiet-ke-component/provide-va-inject"
+    description="Chia sẻ trạng thái và dependency xuyên qua nhiều tầng component lồng nhau trong slot."
+  />
+  <Card
+    title="Accessibility và an toàn khi render"
+    href="/docs/trien-khai-va-production/accessibility-va-an-toan-render"
+    description="Quản lý focus cho dialog, giữ tương tác bàn phím và tránh rủi ro khi hiển thị HTML."
+  />
+</Cards>

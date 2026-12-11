@@ -3,8 +3,692 @@ title: "Cú pháp template"
 description: "Hiển thị dữ liệu với interpolation, liên kết thuộc tính và dùng biểu thức trong template."
 ---
 
-Hiển thị dữ liệu với interpolation, liên kết thuộc tính và dùng biểu thức trong template.
+import { Accordion, Accordions } from 'fumadocs-ui/components/accordion';
 
 <Callout type="info">
-  Đây là bài khung. Nội dung, ví dụ và bài thực hành sẽ được bổ sung ở lượt biên soạn chi tiết.
+  Bài này dành cho bạn đã nắm cấu trúc cơ bản của Single-File Component (`.vue`) từ bài [Nền tảng và bắt đầu](../nen-tang-va-bat-dau.mdx). Toàn bộ ví dụ dùng Vue 3 với Composition API và `<script setup>`.
 </Callout>
+
+Giả sử bạn đang làm một thẻ sản phẩm trên trang bán hàng: tên sản phẩm, giá tiền, trạng thái còn hàng và nút đặt mua đều thay đổi theo dữ liệu từ API. Nếu dùng JavaScript thuần, bạn phải tìm từng phần tử DOM, gán `textContent`, bật tắt `disabled`, rồi tự nhớ cập nhật lại mỗi khi dữ liệu đổi.
+
+Template trong Vue 3 giải bài toán đó theo hướng khai báo (declarative): bạn mô tả giao diện bằng HTML gần như bình thường, nối thẳng vào state trong `<script setup>`, còn việc cập nhật DOM để Vue lo. Bài này giúp bạn nắm chắc cách chèn dữ liệu, liên kết thuộc tính, viết biểu thức an toàn và đọc hiểu cấu trúc directive (chỉ thị) của Vue.
+
+## Mục lục
+
+- [Template Vue hoạt động thế nào](#template-vue-hoạt-động-thế-nào)
+- [Chèn dữ liệu văn bản và HTML thô](#chèn-dữ-liệu-văn-bản-và-html-thô)
+  - [Nội suy văn bản với dấu ngoặc nhọn kép](#nội-suy-văn-bản-với-dấu-ngoặc-nhọn-kép)
+  - [Render HTML thô với v-html và rủi ro XSS](#render-html-thô-với-v-html-và-rủi-ro-xss)
+- [Liên kết thuộc tính với v-bind](#liên-kết-thuộc-tính-với-v-bind)
+  - [Cú pháp đầy đủ và viết tắt](#cú-pháp-đầy-đủ-và-viết-tắt)
+  - [Thuộc tính boolean](#thuộc-tính-boolean)
+  - [Xử lý null và undefined trên thuộc tính thường](#xử-lý-null-và-undefined-trên-thuộc-tính-thường)
+  - [Gắn nhiều thuộc tính cùng lúc bằng object](#gắn-nhiều-thuộc-tính-cùng-lúc-bằng-object)
+- [Biểu thức JavaScript trong template](#biểu-thức-javascript-trong-template)
+  - [Chỉ dùng biểu thức chứ không dùng câu lệnh](#chỉ-dùng-biểu-thức-chứ-không-dùng-câu-lệnh)
+  - [Gọi hàm trong template và chi phí re-render](#gọi-hàm-trong-template-và-chi-phí-re-render)
+  - [Phạm vi biến toàn cục được phép truy cập](#phạm-vi-biến-toàn-cục-được-phép-truy-cập)
+- [Cấu trúc một directive trong Vue 3](#cấu-trúc-một-directive-trong-vue-3)
+  - [Bốn thành phần của directive](#bốn-thành-phần-của-directive)
+  - [Tham số động và hai ràng buộc cần nhớ](#tham-số-động-và-hai-ràng-buộc-cần-nhớ)
+  - [Bảng tra nhanh cú pháp viết tắt](#bảng-tra-nhanh-cú-pháp-viết-tắt)
+- [Ví dụ thực tế với thẻ sản phẩm](#ví-dụ-thực-tế-với-thẻ-sản-phẩm)
+- [Lỗi hay gặp và cách sửa](#lỗi-hay-gặp-và-cách-sửa)
+  - [Dùng dấu ngoặc nhọn kép bên trong thuộc tính HTML](#dùng-dấu-ngoặc-nhọn-kép-bên-trong-thuộc-tính-html)
+  - [Truyền chuỗi false vào thuộc tính boolean](#truyền-chuỗi-false-vào-thuộc-tính-boolean)
+  - [Gọi hàm có side effect ngay trong template](#gọi-hàm-có-side-effect-ngay-trong-template)
+  - [Nhầm cách unwrap của ref nằm bên trong object thường](#nhầm-cách-unwrap-của-ref-nằm-bên-trong-object-thường)
+  - [Đặt khoảng trắng hoặc dấu nháy trong tham số động](#đặt-khoảng-trắng-hoặc-dấu-nháy-trong-tham-số-động)
+- [Bài tập ngắn](#bài-tập-ngắn)
+  - [Bài 1 tìm và sửa bốn lỗi cú pháp template](#bài-1-tìm-và-sửa-bốn-lỗi-cú-pháp-template)
+  - [Bài 2 tạo component thẻ người dùng](#bài-2-tạo-component-thẻ-người-dùng)
+  - [Bài 3 kiểm tra an toàn hiển thị bình luận](#bài-3-kiểm-tra-an-toàn-hiển-thị-bình-luận)
+- [Nguồn chính thức](#nguồn-chính-thức)
+- [Bước tiếp theo](#bước-tiếp-theo)
+
+## Template Vue hoạt động thế nào
+
+Mọi template Vue hợp lệ đều là HTML hợp lệ theo chuẩn trình duyệt. Nhờ vậy, trình soạn thảo, công cụ format và HTML parser đều đọc được template mà không cần cú pháp lạ.
+
+Điểm quan trọng là trình duyệt không tự hiểu `{{ price }}` hay `:disabled`. Khi bạn build ứng dụng bằng Vite, trình biên dịch của Vue chuyển phần `<template>` thành hàm JavaScript gọi là **render function** (hàm tạo cấu trúc giao diện). Lúc chạy trên trình duyệt, hàm này đọc state từ `<script setup>`, tạo ra cây Virtual DOM (bản mô tả nhẹ của DOM trong bộ nhớ) và chỉ vá (patch) đúng những nút DOM thật có dữ liệu thay đổi.
+
+```d2 title="Đường đi từ template Vue đến DOM thật"
+direction: right
+
+template: "Template trong tệp .vue"
+compiler: "Vue Compiler (lúc build)"
+render_fn: "Render Function (JavaScript)"
+state: "State reactive (<script setup>)"
+vdom: "Virtual DOM + Patch"
+dom: "DOM thật trên trình duyệt"
+
+template -> compiler: "Phân tích HTML và directive"
+compiler -> render_fn: "Sinh mã JavaScript tối ưu"
+state -> render_fn: "Cung cấp dữ liệu và theo dõi thay đổi"
+render_fn -> vdom: "Tạo cây mô tả giao diện"
+vdom -> dom: "Chỉ cập nhật phần thay đổi"
+```
+
+Hiểu luồng biên dịch này giúp bạn lý giải ngay hai hệ quả thực tế. Thứ nhất, cú pháp trong `<template>` bị kiểm tra ngay lúc build hoặc trong IDE, nên viết sai biểu thức JavaScript sẽ báo lỗi sớm thay vì âm thầm hỏng ở trình duyệt. Thứ hai, mỗi lần một biến reactive mà template đang đọc thay đổi, render function sẽ chạy lại để tính phần DOM cần vá — chi tiết này sẽ rất quan trọng khi bạn chọn viết logic trong template hay tách sang `computed`.
+
+## Chèn dữ liệu văn bản và HTML thô
+
+### Nội suy văn bản với dấu ngoặc nhọn kép
+
+Cách phổ biến nhất để đưa dữ liệu ra giao diện là **text interpolation** (nội suy văn bản) bằng cặp dấu ngoặc nhọn kép `{{ ... }}` (thường gọi là cú pháp Mustache). Bất cứ khi nào biến reactive bên trong đổi giá trị, Vue tự cập nhật nội dung văn bản tại đúng vị trí đó.
+
+```vue
+<script setup>
+import { ref } from 'vue'
+
+const customerName = ref('Minh Anh')
+const orderStatus = ref('Đang giao hàng')
+const itemCount = ref(3)
+</script>
+
+<template>
+  <section class="order-banner">
+    <p>Xin chào, {{ customerName }}</p>
+    <p>Trạng thái đơn: {{ orderStatus }} ({{ itemCount }} sản phẩm)</p>
+  </section>
+</template>
+```
+
+Để ý rằng trong `<template>`, bạn viết `{{ customerName }}` chứ không cần `{{ customerName.value }}`. Với các biến `ref` khai báo ở cấp cao nhất trong `<script setup>`, Vue tự **unwrap** (mở gói `.value`) khi truy cập trong template.
+
+Trong một số ít tình huống bạn muốn giá trị chỉ render đúng một lần lúc khởi tạo rồi giữ nguyên mãi về sau, Vue có directive `v-once`:
+
+```vue
+<template>
+  <p v-once>Mã phiên khởi tạo: {{ initialSessionId }}</p>
+</template>
+```
+
+Mình khuyên mặc định **không dùng** `v-once` trừ khi bạn thực sự muốn đóng băng một khối dữ liệu tĩnh và hiểu rõ nó sẽ không bao giờ cập nhật nữa. Dùng `v-once` để "tối ưu cho chắc" rất dễ gây lỗi giao diện hiển thị dữ liệu cũ dù state đã đổi.
+
+### Render HTML thô với v-html và rủi ro XSS
+
+Cú pháp `{{ ... }}` luôn coi giá trị bên trong là văn bản thuần (plain text), không phải HTML. Nếu biến chứa chuỗi có thẻ HTML, Vue tự mã hóa (escape) các ký tự như `<` và `>` để trình duyệt in ra đúng nguyên văn chữ đó.
+
+```vue
+<script setup>
+import { ref } from 'vue'
+
+const note = ref('<span style="color: crimson">Ưu tiên giao sáng</span>')
+</script>
+
+<template>
+  <!-- In ra nguyên văn chuỗi "<span ...>Ưu tiên giao sáng</span>" -->
+  <p>Dùng interpolation: {{ note }}</p>
+
+  <!-- Chèn trực tiếp vào innerHTML nên chữ có màu đỏ -->
+  <p>Dùng v-html: <span v-html="note"></span></p>
+</template>
+```
+
+Directive `v-html` gán thẳng chuỗi vào thuộc tính `innerHTML` của phần tử. Điều này kéo theo ba giới hạn bạn cần biết trước khi dùng:
+
+- Nội dung trong `v-html` là HTML thuần, không qua trình biên dịch template của Vue. Nếu chuỗi chứa `{{ customerName }}`, trình duyệt sẽ in đúng chữ `{{ customerName }}`.
+- CSS viết trong `<style scoped>` của component không tự áp lên các thẻ sinh ra bên trong `v-html`, vì chúng không mang thuộc tính scope của Vue.
+- Nguy hiểm nhất là lỗ hổng **XSS** (Cross-Site Scripting — kẻ tấn công chèn mã JavaScript độc hại qua HTML để đánh cắp phiên đăng nhập hoặc thao túng trang).
+
+<Callout type="error" title="Không bao giờ đưa dữ liệu người dùng vào v-html">
+  Chỉ dùng `v-html` cho chuỗi HTML bạn kiểm soát hoàn toàn hoặc đã được làm sạch (sanitize) bằng thư viện chuyên dụng như DOMPurify ở ranh giới an toàn. Với bình luận, tên hiển thị hay nội dung nhập từ form, luôn dùng `{{ ... }}` hoặc tách dữ liệu thành cấu trúc JSON rồi render bằng component Vue. Xem thêm tại [Accessibility và an toàn render](../trien-khai-va-production/accessibility-va-an-toan-render.mdx).
+</Callout>
+
+## Liên kết thuộc tính với v-bind
+
+Bạn đã hiển thị được chữ ra màn hình, nhưng làm sao truyền dữ liệu động vào `href` của thẻ `<a>`, `src` của `<img>` hay `disabled` của `<button>`? Cú pháp `{{ ... }}` **không hoạt động** bên trong thuộc tính HTML — viết `<a href="{{ url }}">` chỉ tạo ra đường dẫn có chữ `{{ url }}` theo nghĩa đen.
+
+Để gắn giá trị động vào thuộc tính HTML, bạn dùng directive `v-bind`.
+
+### Cú pháp đầy đủ và viết tắt
+
+Dạng đầy đủ là `v-bind:ten-thuoc-tinh="bieuThuc"`. Vì directive này xuất hiện dày đặc trong mọi component, Vue cung cấp cú pháp viết tắt bằng dấu hai chấm `:`. Từ **Vue 3.4 trở lên**, nếu tên thuộc tính trùng với tên biến (hoặc khớp theo quy tắc kebab-case và camelCase như `:aria-label` với `ariaLabel`), bạn còn có thể lược bỏ phần giá trị.
+
+```vue
+<script setup>
+import { ref } from 'vue'
+
+const id = ref('product-card-42')
+const productUrl = ref('/san-pham/ban-phim-co')
+const ariaLabel = ref('Xem chi tiết bàn phím cơ')
+</script>
+
+<template>
+  <!-- Dạng đầy đủ -->
+  <article v-bind:id="id">
+    <!-- Dạng viết tắt chuẩn (nên dùng mặc định) -->
+    <a :href="productUrl" :aria-label="ariaLabel">Xem sản phẩm</a>
+  </article>
+
+  <!-- Viết tắt cùng tên (chỉ có từ Vue 3.4+) -->
+  <article :id>
+    <a :href="productUrl" :aria-label>Xem sản phẩm</a>
+  </article>
+</template>
+```
+
+Mình chọn `:href="productUrl"` làm mặc định trong dự án vì ngắn, dễ quét bằng mắt và đồng nhất với hệ sinh thái Vue. Với cú pháp viết tắt cùng tên `:id`, hãy dùng khi cả đội đã thống nhất chạy Vue 3.4+ để tránh gây nhầm lẫn cho người mới đọc code hoặc linter cũ.
+
+### Thuộc tính boolean
+
+Trong HTML, các **thuộc tính boolean** như `disabled`, `readonly`, `required`, `hidden` chỉ cần *có mặt* trên thẻ là đã mang nghĩa bật, bất kể giá trị bên trong viết gì. Ví dụ `<button disabled="false">` trên HTML thuần thực tế vẫn làm nút bị khóa.
+
+Vue xử lý nhóm thuộc tính này thông minh hơn khi bạn liên kết qua `v-bind`:
+
+```vue
+<script setup>
+import { ref } from 'vue'
+
+const isSubmitting = ref(false)
+</script>
+
+<template>
+  <button :disabled="isSubmitting">Gửi đơn hàng</button>
+</template>
+```
+
+Quy tắc của Vue 3 cho thuộc tính boolean rất cụ thể:
+
+| Giá trị truyền vào `:disabled` | Kết quả trên DOM thật | Giải thích |
+| --- | --- | --- |
+| `true`, `1`, `'abc'` (mọi giá trị truthy) | `<button disabled="">` | Thuộc tính được giữ lại, nút bị khóa |
+| `''` (chuỗi rỗng) | `<button disabled="">` | Giữ lại để khớp hành vi chuẩn HTML `<button disabled="">` |
+| `false`, `null`, `undefined`, `0`, `NaN` | `<button>` | Vue gỡ hẳn thuộc tính khỏi thẻ DOM, nút bấm được |
+
+Chi tiết `''` (chuỗi rỗng) thường khiến nhiều bạn bất ngờ vì trong JavaScript `''` là falsy. Vue cố tình giữ thuộc tính khi giá trị là `''` để đồng nhất với cách viết HTML `<button disabled="">`. Nói ngắn gọn: với thuộc tính boolean, hãy luôn truyền đúng kiểu `boolean` (`true` hoặc `false`) thay vì dựa vào ép kiểu ngầm.
+
+### Xử lý null và undefined trên thuộc tính thường
+
+Với các thuộc tính không phải boolean như `title`, `href`, `data-status` hay `aria-describedby`, nếu biểu thức trả về `null` hoặc `undefined`, Vue sẽ **gỡ bỏ hoàn toàn** thuộc tính đó khỏi phần tử DOM.
+
+```vue
+<script setup>
+import { ref } from 'vue'
+
+const tooltip = ref(null)
+const detailHref = ref(undefined)
+</script>
+
+<template>
+  <!-- Render ra: <a>Sản phẩm chưa mở bán</a> (không có href hay title rỗng) -->
+  <a :href="detailHref" :title="tooltip">Sản phẩm chưa mở bán</a>
+</template>
+```
+
+Hành vi này rất tiện khi bạn muốn một thẻ `<a>` tạm thời không có liên kết (tốt hơn nhiều so với truyền `href="#"` làm trang nhảy lên đầu) hoặc chỉ gắn `aria-describedby` khi ô nhập thực sự có dòng báo lỗi.
+
+### Gắn nhiều thuộc tính cùng lúc bằng object
+
+Khi một phần tử cần truyền cùng lúc nhiều thuộc tính đóng gói sẵn trong một object (ví dụ cấu hình cho một ô `<input>` tái sử dụng), bạn có thể dùng `v-bind` không kèm đối số:
+
+```vue
+<script setup>
+const emailInputAttrs = {
+  id: 'checkout-email',
+  name: 'email',
+  type: 'email',
+  placeholder: 'ban@congty.vn',
+  autocomplete: 'email',
+}
+</script>
+
+<template>
+  <label for="checkout-email">Email nhận hóa đơn</label>
+  <input v-bind="emailInputAttrs" />
+</template>
+```
+
+Vue sẽ duyệt từng cặp khóa–giá trị trong `emailInputAttrs` và gắn thành thuộc tính tương ứng lên thẻ `<input>`. Lưu ý là với kiểu gắn nguyên object này, bạn phải viết đầy đủ `v-bind="..."`, không rút gọn thành `="..."` được.
+
+Khi nào nên dùng? Dùng `v-bind="obj"` khi bạn xây dựng component bọc (wrapper component) chuyển tiếp nhiều thuộc tính HTML chuẩn. Còn với component thường chỉ có 2–3 thuộc tính, liệt kê rõ `:id`, `:type`, `:placeholder` trực tiếp trên thẻ sẽ dễ đọc và dễ tìm khi debug hơn nhiều.
+
+## Biểu thức JavaScript trong template
+
+Vue cho phép viết trực tiếp biểu thức JavaScript ở hai nơi: bên trong `{{ ... }}` và bên trong giá trị của mọi directive (`v-bind`, `v-if`, `v-show`, `v-on`, ...). Tuy nhiên, template không phải nơi viết cả một khối code JavaScript tự do.
+
+### Chỉ dùng biểu thức chứ không dùng câu lệnh
+
+Mỗi vị trí trong template chỉ chấp nhận đúng **một biểu thức** (expression) — hiểu đơn giản là bất cứ đoạn mã nào đặt sau từ khóa `return` mà vẫn hợp lệ trong JavaScript. Các **câu lệnh** (statement) như khai báo biến hay `if`/`for` đều không hợp lệ.
+
+| Viết trong template | Hợp lệ? | Lý do |
+| --- | --- | --- |
+| `{{ price * quantity }}` | Hợp lệ | Biểu thức số học trả về một giá trị |
+| `{{ inStock ? 'Còn hàng' : 'Hết hàng' }}` | Hợp lệ | Toán tử ba ngôi là một biểu thức |
+| `{{ sku.trim().toUpperCase() }}` | Hợp lệ | Chuỗi gọi phương thức trả về giá trị |
+| `` :id="`card-${productId}`" `` | Hợp lệ | Template literal trả về chuỗi |
+| `{{ const total = price * quantity }}` | Lỗi biên dịch | Đây là câu lệnh khai báo biến |
+| `{{ if (inStock) { return 'Còn' } }}` | Lỗi biên dịch | `if` là câu lệnh điều khiển luồng, hãy dùng toán tử ba ngôi hoặc `v-if` |
+
+### Gọi hàm trong template và chi phí re-render
+
+Bạn có thể gọi hàm tự định nghĩa trong `<script setup>` ngay bên trong biểu thức template, ví dụ để định dạng ngày hoặc tiền tệ:
+
+```vue
+<script setup>
+import { ref } from 'vue'
+
+const unitPrice = ref(1290000)
+
+function formatVnd(amount) {
+  return new Intl.NumberFormat('vi-VN', {
+    style: 'currency',
+    currency: 'VND',
+  }).format(amount)
+}
+</script>
+
+<template>
+  <p>Giá bán: {{ formatVnd(unitPrice) }}</p>
+</template>
+```
+
+Cách này ổn với các hàm thuần (pure function — cùng đầu vào luôn trả cùng đầu ra, không làm thay đổi state bên ngoài) và chạy nhanh. Nhưng bạn cần nhớ một nguyên tắc: **hàm gọi trong template sẽ chạy lại mỗi khi component re-render** (render lại do bất kỳ state nào trong component thay đổi).
+
+Vì vậy, có hai quy tắc bạn nên giữ chặt:
+
+1. **Tuyệt đối không tạo side effect** (tác dụng phụ như sửa giá trị `ref`, đẩy phần tử vào mảng, gọi `fetch`, ghi `localStorage`) trong hàm gọi từ template. Việc thay đổi state trong lúc render có thể kích hoạt vòng lặp re-render vô hạn.
+2. **Chuyển phép tính nặng hoặc lặp lại nhiều chỗ sang `computed`**. Khác với hàm thường, `computed` lưu cache kết quả và chỉ tính lại khi dữ liệu phụ thuộc thực sự đổi. Bạn sẽ học sâu phần này ở bài [computed](../reactivity-va-composition-api/computed.mdx).
+
+### Phạm vi biến toàn cục được phép truy cập
+
+Biểu thức trong template chạy trong một vùng cách ly (sandbox) để tránh vô tình phụ thuộc vào biến toàn cục trên `window`. Vue chỉ mở sẵn một danh sách cố định các global chuẩn của JavaScript như `Math`, `Date`, `Intl`, `Number`, `String`, `Array`, `Object`, `JSON`, `URL`, `console`.
+
+```vue
+<template>
+  <!-- Hoạt động vì Math nằm trong danh sách cho phép -->
+  <p>Làm tròn: {{ Math.round(rating * 10) / 10 }}</p>
+
+  <!-- Không truy cập trực tiếp được nếu là biến tự gắn lên window.APP_ENV -->
+  <p>{{ APP_ENV }}</p>
+</template>
+```
+
+Nếu bạn cần dùng một hằng số cấu hình hay helper dùng chung, cách sạch nhất trong `<script setup>` là `import` trực tiếp vào tệp component. Chỉ nên đăng ký lên `app.config.globalProperties` cho những tiện ích thực sự dùng xuyên suốt toàn ứng dụng.
+
+## Cấu trúc một directive trong Vue 3
+
+Từ đầu bài đến giờ, bạn đã thấy `v-html`, `v-bind`, `v-once`. Tất cả thuộc tính đặc biệt bắt đầu bằng tiền tố `v-` đều gọi là **directive** (chỉ thị): nhiệm vụ của chúng là áp dụng một thay đổi reactive lên DOM mỗi khi biểu thức truyền vào đổi giá trị.
+
+### Bốn thành phần của directive
+
+Một directive đầy đủ trong Vue có thể gồm tối đa bốn phần: tên directive (`v-on`), tham số (`:submit`), bộ điều chỉnh (`.prevent`) và giá trị biểu thức (`"handleSubmit"`).
+
+```d2 title="Giải phẫu cú pháp một directive Vue"
+direction: down
+
+syntax: "v-on:submit.prevent=\"handleSubmit\""
+
+parts: {
+  direction: right
+  name: "Tên directive\nv-on (viết tắt @)"
+  arg: "Tham số (Argument)\n:submit"
+  mod: "Modifier\n.prevent"
+  val: "Biểu thức giá trị\nhandleSubmit"
+}
+
+roles: {
+  direction: right
+  r_name: "Chọn hành vi DOM\n(lắng nghe sự kiện)"
+  r_arg: "Chỉ rõ mục tiêu\n(sự kiện submit)"
+  r_mod: "Tinh chỉnh cách xử lý\n(tự gọi event.preventDefault())"
+  r_val: "Hàm hoặc biểu thức\nchạy khi kích hoạt"
+}
+
+syntax -> parts.name
+syntax -> parts.arg
+syntax -> parts.mod
+syntax -> parts.val
+
+parts.name -> roles.r_name
+parts.arg -> roles.r_arg
+parts.mod -> roles.r_mod
+parts.val -> roles.r_val
+```
+
+Không phải directive nào cũng có đủ cả bốn phần. Ví dụ `v-once` không cần tham số hay giá trị, còn `v-bind:href="url"` có tham số nhưng không có modifier. Chi tiết về lắng nghe sự kiện và các modifier như `.prevent`, `.stop`, `.trim` sẽ nằm ở bài [Sự kiện và v-model](./su-kien-va-v-model.mdx).
+
+### Tham số động và hai ràng buộc cần nhớ
+
+Đôi khi chính *tên thuộc tính* hoặc *tên sự kiện* mới là thứ thay đổi lúc chạy. Vue cho phép đặt một biểu thức JavaScript vào trong cặp ngoặc vuông `[...]` ngay sau dấu `:` hoặc `@` — gọi là **dynamic argument** (tham số động):
+
+```vue
+<script setup>
+import { ref } from 'vue'
+
+const attrName = ref('href')
+const targetValue = ref('https://vuejs.org')
+</script>
+
+<template>
+  <!-- Khi attrName là 'href', thẻ nhận thuộc tính href="https://vuejs.org" -->
+  <a :[attrName]="targetValue">Mở tài liệu</a>
+</template>
+```
+
+Tham số động tiện trong các component thư viện linh hoạt, nhưng đi kèm **hai ràng buộc cứng**:
+
+1. **Ràng buộc giá trị**: biểu thức trong `[...]` phải trả về một chuỗi (`string`) hoặc `null`. Khi trả về `null`, Vue chủ động gỡ bỏ liên kết đó. Mọi kiểu dữ liệu khác chuỗi đều sẽ phát sinh cảnh báo lúc chạy.
+2. **Ràng buộc cú pháp HTML**: bên trong `[...]` **không được chứa khoảng trắng hoặc dấu nháy** (vì tên thuộc tính HTML không cho phép các ký tự này). Nếu cần ghép chuỗi để tạo tên thuộc tính, hãy tính sẵn trong `computed` rồi truyền một tên biến gọn vào ngoặc vuông.
+
+```vue
+<!-- Sai: có dấu nháy và khoảng trắng trong tên thuộc tính -->
+<div :['data-' + key]="value"></div>
+
+<!-- Đúng: tính tên thuộc tính trước bằng computed -->
+<div :[dataAttrName]="value"></div>
+```
+
+Một lưu ý thêm nếu bạn nhúng Vue trực tiếp vào tệp HTML không qua bước build (in-DOM template): trình duyệt sẽ tự ép toàn bộ tên thuộc tính về chữ thường, nên `:[attrName]` bị biến thành `:[attrname]`. Trong Single-File Component (`.vue`) biên dịch bằng Vite thì chữ hoa thường vẫn được giữ nguyên, nhưng đặt tên biến gọn hoặc tách bằng `computed` vẫn giúp tránh lỗi khó tìm khi tái sử dụng code.
+
+### Bảng tra nhanh cú pháp viết tắt
+
+Trong toàn bộ lộ trình Vue 3, bạn sẽ gặp ba ký hiệu viết tắt cốt lõi sau — nhớ bảng này sẽ giúp bạn đọc bất kỳ template nào rất nhanh:
+
+| Directive đầy đủ | Viết tắt | Vai trò chính | Bài học chi tiết |
+| --- | --- | --- | --- |
+| `v-bind:attr="val"` | `:attr="val"` | Liên kết dữ liệu vào thuộc tính HTML hoặc prop | Bài này và [Class và style](./class-va-style.mdx) |
+| `v-on:event="fn"` | `@event="fn"` | Lắng nghe sự kiện DOM hoặc sự kiện component | [Sự kiện và v-model](./su-kien-va-v-model.mdx) |
+| `v-slot:name` | `#name` | Truyền nội dung vào slot có tên của component con | [Slots](../thiet-ke-component/slots.mdx) |
+
+## Ví dụ thực tế với thẻ sản phẩm
+
+Để kết nối tất cả những gì vừa học, hình dung bạn cần xây dựng component `ProductCard.vue` hiển thị một sản phẩm đang bán. Yêu cầu đặt ra là:
+
+- Hiển thị tên, mã SKU viết hoa và giá định dạng tiền Việt.
+- Khi hết hàng (`stock === 0`), thẻ `<a>` không trỏ đi đâu (gỡ bỏ `href`), nút đặt mua bị khóa (`disabled`) và nhãn trạng thái đổi sang "Tạm hết hàng".
+- Ảnh sản phẩm dùng chung bộ thuộc tính `loading="lazy"` và kích thước cố định để tránh giật bố cục.
+
+```vue
+<script setup>
+import { computed, ref } from 'vue'
+
+const id = ref('product-kb-75')
+const product = ref({
+  sku: '  kb-75-pro ',
+  name: 'Bàn phím cơ 75% không dây',
+  price: 2150000,
+  stock: 4,
+  slug: 'ban-phim-co-75-khong-day',
+  note: 'Tặng kèm cáp USB-C <strong>bọc dù</strong>',
+})
+
+const isOutOfStock = computed(() => product.value.stock <= 0)
+
+const formattedPrice = computed(() =>
+  new Intl.NumberFormat('vi-VN', {
+    style: 'currency',
+    currency: 'VND',
+  }).format(product.value.price),
+)
+
+// Trả về null khi hết hàng để Vue gỡ hẳn thuộc tính href khỏi thẻ <a>
+const detailHref = computed(() =>
+  isOutOfStock.value ? null : `/san-pham/${product.value.slug}`,
+)
+
+const imageAttrs = {
+  src: '/images/keyboard-75.webp',
+  alt: 'Bàn phím cơ 75% không dây màu xám',
+  width: 320,
+  height: 200,
+  loading: 'lazy',
+}
+</script>
+
+<template>
+  <!-- Vue 3.4+: :id tương đương :id="id" -->
+  <article :id class="product-card">
+    <img v-bind="imageAttrs" />
+
+    <p class="sku">Mã: {{ product.sku.trim().toUpperCase() }}</p>
+
+    <h2>
+      <a :href="detailHref" :aria-disabled="isOutOfStock ? 'true' : null">
+        {{ product.name }}
+      </a>
+    </h2>
+
+    <p class="price">{{ formattedPrice }}</p>
+
+    <!-- Luôn dùng {{ }} thay vì v-html cho ghi chú từ dữ liệu sản phẩm -->
+    <p class="note">{{ product.note }}</p>
+
+    <p class="stock">
+      {{ isOutOfStock ? 'Tạm hết hàng' : `Còn ${product.stock} sản phẩm` }}
+    </p>
+
+    <button type="button" :disabled="isOutOfStock">
+      {{ isOutOfStock ? 'Hết hàng' : 'Thêm vào giỏ' }}
+    </button>
+  </article>
+</template>
+```
+
+Hãy nhìn kỹ bốn quyết định thiết kế trong ví dụ trên:
+
+1. **`formattedPrice` dùng `computed` thay vì gọi `Intl.NumberFormat` trực tiếp trong `{{ }}`**: nếu component sau này có thêm state đếm số lượng hoặc trạng thái mở tooltip, Vue không phải tạo lại formatter và tính chuỗi tiền tệ ở mỗi lần re-render.
+2. **`detailHref` trả về `null` khi hết hàng**: Vue gỡ bỏ hoàn toàn `href` khỏi thẻ `<a>`, tránh việc người dùng bấm nhầm vào một liên kết giả `href="#"`.
+3. **`:disabled="isOutOfStock"` nhận đúng `boolean`**: nút tự có `disabled` khi `stock <= 0` và biến mất sạch thuộc tính `disabled` khi có hàng.
+4. **`{{ product.note }}` giữ nguyên interpolation an toàn**: kể cả khi dữ liệu API vô tình chứa thẻ `<strong>` hay tệ hơn là `<script>`, trình duyệt chỉ in văn bản thuần chứ không thực thi HTML lạ.
+
+## Lỗi hay gặp và cách sửa
+
+Dưới đây là những lỗi xuất hiện thường xuyên nhất khi mới viết template Vue 3, kèm cách nhận diện và hướng sửa dứt điểm.
+
+### Dùng dấu ngoặc nhọn kép bên trong thuộc tính HTML
+
+```vue
+<!-- Sai: trình duyệt nhận chuỗi đúng nghĩa "{{ avatarUrl }}" -->
+<img src="{{ avatarUrl }}" alt="Ảnh đại diện" />
+
+<!-- Đúng: dùng v-bind hoặc viết tắt : -->
+<img :src="avatarUrl" alt="Ảnh đại diện" />
+```
+
+Nhớ một quy tắc đơn giản: `{{ ... }}` chỉ dùng cho **nội dung nằm giữa thẻ mở và thẻ đóng**, còn mọi giá trị động nằm trong **thuộc tính của thẻ** đều phải đi qua `:`.
+
+### Truyền chuỗi false vào thuộc tính boolean
+
+```vue
+<!-- Sai: chuỗi "false" khác rỗng nên là truthy -> nút VẪN bị khóa -->
+<button :disabled="'false'">Lưu</button>
+<button disabled="false">Lưu</button>
+
+<!-- Đúng: truyền giá trị boolean thực sự -->
+<button :disabled="false">Lưu</button>
+<button :disabled="isSaving">Lưu</button>
+```
+
+Nếu thấy một nút bấm luôn bị mờ đi dù bạn rõ ràng đặt `false`, hãy mở DevTools kiểm tra xem bạn có quên dấu `:` trước `disabled` hay vô tình truyền chuỗi `"false"` từ API hay không.
+
+### Gọi hàm có side effect ngay trong template
+
+```vue
+<script setup>
+import { ref } from 'vue'
+
+const count = ref(0)
+
+// Sai: thay đổi state ngay khi hàm chạy trong quá trình render
+function badRenderHelper() {
+  count.value++
+  return count.value
+}
+</script>
+
+<template>
+  <p>{{ badRenderHelper() }}</p>
+</template>
+```
+
+Đoạn code trên thay đổi `count` ngay lúc Vue đang render template. Khi `count` đổi, Vue lại lên lịch render lại, tạo ra vòng lặp cập nhật không kiểm soát. Mọi thay đổi state phải đặt trong hàm xử lý sự kiện (`@click`, `@submit`), `watch` hoặc lifecycle hook — không bao giờ đặt trong biểu thức hiển thị.
+
+### Nhầm cách unwrap của ref nằm bên trong object thường
+
+Ở đầu bài, mình nói Vue tự unwrap `ref` trong template. Điều đó **chỉ áp dụng cho `ref` ở cấp cao nhất** (top-level). Nếu bạn gói `ref` vào một object JavaScript thường không bọc `reactive`, biểu thức tính toán sẽ không tự mở `.value`:
+
+```vue
+<script setup>
+import { ref } from 'vue'
+
+const box = { count: ref(1) }
+const { count } = box
+</script>
+
+<template>
+  <!-- Ra "[object Object]1" vì box.count không phải top-level ref -->
+  <p>{{ box.count + 1 }}</p>
+
+  <!-- Ra 2 vì destructure đưa count lên top-level -->
+  <p>{{ count + 1 }}</p>
+
+  <!-- Ra 1 vì box.count là giá trị cuối cùng được đánh giá của {{ }} -->
+  <p>{{ box.count }}</p>
+</template>
+```
+
+Cách tránh lỗi này dễ nhất là không lồng `ref` rời rạc bên trong object thường: hoặc khai báo `ref` riêng ở cấp cao nhất, hoặc dùng `reactive` khi cần nhóm nhiều trường liên quan. Bạn sẽ xem đầy đủ quy tắc này ở bài [ref và reactive](../reactivity-va-composition-api/ref-va-reactive.mdx).
+
+### Đặt khoảng trắng hoặc dấu nháy trong tham số động
+
+```vue
+<!-- Sai: cú pháp thuộc tính HTML không hợp lệ -->
+<button :['aria-' + roleAttr]="label">Mở menu</button>
+
+<!-- Đúng: tạo tên thuộc tính bằng computed -->
+<button :[ariaAttrName]="label">Mở menu</button>
+```
+
+Hễ thấy dấu `+`, dấu nháy hay dấu cách xuất hiện bên trong `:[...]`, hãy đưa toàn bộ logic tạo tên thuộc tính đó lên `<script setup>` trong một `computed`.
+
+## Bài tập ngắn
+
+Hãy tự làm ba bài tập dưới đây trong một project Vite + Vue 3 (hoặc trên Vue SFC Playground) trước khi mở phần gợi ý đối chiếu.
+
+### Bài 1 tìm và sửa bốn lỗi cú pháp template
+
+Đoạn component sau có đúng 4 lỗi liên quan đến kiến thức trong bài. Hãy chỉ ra từng lỗi và viết lại cho đúng:
+
+```vue
+<script setup>
+import { ref } from 'vue'
+
+const user = ref({ name: 'Lan', isBlocked: false })
+const profileUrl = ref('/users/lan')
+const dataKey = ref('tier')
+</script>
+
+<template>
+  <div :['data-' + dataKey]="'gold'">
+    <a href="{{ profileUrl }}">{{ user.name }}</a>
+    <p>{{ if (user.isBlocked) { return 'Bị khóa' } else { return 'Hoạt động' } }}</p>
+    <button disabled="false">Nhắn tin</button>
+  </div>
+</template>
+```
+
+<Accordions type="single">
+  <Accordion title="Xem đáp án gợi ý cho Bài 1">
+Bốn lỗi cần sửa:
+
+1. `:['data-' + dataKey]` chứa dấu nháy và khoảng trắng trong tham số động — chuyển sang ``computed(() => `data-${dataKey.value}`)``.
+2. `href="{{ profileUrl }}"` dùng interpolation trong thuộc tính — đổi thành `:href="profileUrl"`.
+3. `{{ if (...) }}` là câu lệnh, không phải biểu thức — đổi sang toán tử ba ngôi `{{ user.isBlocked ? 'Bị khóa' : 'Hoạt động' }}`.
+4. `disabled="false"` là thuộc tính HTML tĩnh mang chuỗi `"false"` nên nút vẫn bị khóa — đổi thành `:disabled="user.isBlocked"` (hoặc `:disabled="false"`).
+  </Accordion>
+</Accordions>
+
+### Bài 2 tạo component thẻ người dùng
+
+Viết một component `UserBadge.vue` dùng `<script setup>` nhận dữ liệu mẫu gồm `displayName`, `role`, `verified` (`boolean`), `tooltip` (có thể là `string` hoặc `null`) và một object `avatarAttrs` (`src`, `alt`, `width`, `height`). Yêu cầu:
+
+- Hiển thị tên và vai trò bằng `{{ ... }}`.
+- Gắn toàn bộ thuộc tính ảnh bằng `v-bind="avatarAttrs"`.
+- Thuộc tính `:title="tooltip"` phải tự biến mất khỏi DOM khi `tooltip` là `null`.
+- Nút "Gửi lời mời" bị khóa (`disabled`) khi `verified` là `false`.
+
+<Accordions type="single">
+  <Accordion title="Xem gợi ý khung code cho Bài 2">
+
+```vue
+<script setup>
+import { ref } from 'vue'
+
+const displayName = ref('Hoàng Nam')
+const role = ref('Frontend Engineer')
+const verified = ref(false)
+const tooltip = ref(null)
+
+const avatarAttrs = {
+  src: '/images/avatar-nam.png',
+  alt: 'Ảnh đại diện Hoàng Nam',
+  width: 48,
+  height: 48,
+}
+</script>
+
+<template>
+  <div class="user-badge" :title="tooltip">
+    <img v-bind="avatarAttrs" />
+    <p>{{ displayName }} — {{ role }}</p>
+    <button type="button" :disabled="!verified">
+      {{ verified ? 'Gửi lời mời' : 'Chưa xác thực' }}
+    </button>
+  </div>
+</template>
+```
+
+  </Accordion>
+</Accordions>
+
+### Bài 3 kiểm tra an toàn hiển thị bình luận
+
+Giả sử API trả về bình luận `{ author: 'Khách A', content: '<strong>Hàng đẹp</strong>' }`. Trường `content` do người dùng nhập, nên hãy hiển thị nó dưới dạng văn bản.
+
+1. Với `<p>{{ comment.content }}</p>`, bạn thấy gì trên màn hình? Trong DevTools, phần tử `<p>` có nút con `<strong>` không?
+2. Nếu sản phẩm cần cho người dùng in đậm một phần bình luận, bạn sẽ biểu diễn dữ liệu thế nào mà không nhận HTML thô?
+
+<Accordions type="single">
+  <Accordion title="Xem phân tích cho Bài 3">
+1. Bạn thấy nguyên văn `<strong>Hàng đẹp</strong>`. Vue hiển thị dữ liệu như text, nên trong `<p>` không có phần tử `<strong>`.
+2. API có thể trả về các đoạn `{ text: 'Hàng đẹp', bold: true }`. Dùng `v-if` để chọn thẻ `<strong>` do ứng dụng định nghĩa, rồi hiển thị `text` bằng nội suy ở cả hai nhánh. Người dùng chọn cách nhấn mạnh nhưng không cung cấp markup.
+  </Accordion>
+</Accordions>
+
+## Nguồn chính thức
+
+Toàn bộ quy tắc cú pháp, hành vi biên dịch và khuyến nghị bảo mật trong bài này đối chiếu trực tiếp từ tài liệu chính thức của Vue 3:
+
+- [Template Syntax — Vue.js Guide](https://vuejs.org/guide/essentials/template-syntax.html): đặc tả interpolation, `v-html`, `v-bind` (gồm same-name shorthand từ Vue 3.4+), biểu thức và dynamic arguments.
+- [Built-in Directives — Vue.js API](https://vuejs.org/api/built-in-directives.html): tài liệu tham chiếu chi tiết cho `v-text`, `v-html`, `v-bind`, `v-once` và các directive tích hợp sẵn.
+- [Security — Vue.js Best Practices](https://vuejs.org/guide/best-practices/security.html): nguyên tắc phòng tránh XSS và giới hạn khi dùng `v-html`.
+- [Rendering Mechanism — Vue.js Guide](https://vuejs.org/guide/extras/rendering-mechanism.html): giải thích cách template được biên dịch sang render function và Virtual DOM patch.
+
+## Bước tiếp theo
+
+Sau khi nắm cách hiển thị dữ liệu và gắn thuộc tính, bạn đã sẵn sàng điều khiển cấu trúc hiển thị theo điều kiện, lặp danh sách và xử lý tương tác người dùng:
+
+<Cards>
+  <Card
+    title="Điều kiện, danh sách và key"
+    href="/docs/template-va-bieu-mau/dieu-kien-danh-sach-key"
+    description="Dùng v-if, v-show, v-for và chọn key ổn định để Vue giữ đúng trạng thái phần tử."
+  />
+  <Card
+    title="Class và style"
+    href="/docs/template-va-bieu-mau/class-va-style"
+    description="Liên kết class và inline style theo trạng thái mà vẫn giữ CSS dễ bảo trì."
+  />
+  <Card
+    title="Sự kiện và v-model"
+    href="/docs/template-va-bieu-mau/su-kien-va-v-model"
+    description="Xử lý sự kiện DOM, dùng modifiers và liên kết biểu mẫu hai chiều với state."
+  />
+  <Card
+    title="ref và reactive"
+    href="/docs/reactivity-va-composition-api/ref-va-reactive"
+    description="Hiểu sâu cơ chế reactivity và quy tắc unwrap ref trong Vue 3."
+  />
+</Cards>

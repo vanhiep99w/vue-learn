@@ -3,8 +3,930 @@ title: "Giá trị dẫn xuất với computed"
 description: "Tạo trạng thái dẫn xuất có cache và phân biệt computed với hàm tính lại mỗi lần gọi."
 ---
 
-Tạo trạng thái dẫn xuất có cache và phân biệt computed với hàm tính lại mỗi lần gọi.
+import { Accordion, Accordions } from 'fumadocs-ui/components/accordion';
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
 
 <Callout type="info">
-  Đây là bài khung. Nội dung, ví dụ và bài thực hành sẽ được bổ sung ở lượt biên soạn chi tiết.
+  Bài này giả định bạn đã nắm cách khai báo state bằng `ref()` / `reactive()` trong `<script setup>` từ bài [ref và reactive](./ref-va-reactive.mdx) và cú pháp nội suy từ [Cú pháp template](../template-va-bieu-mau/cu-phap-template.mdx). Toàn bộ ví dụ dùng Vue 3 với Composition API.
 </Callout>
+
+Giả sử bạn đang dựng trang giỏ hàng với danh sách `items` và mã giảm giá `coupon`. Bạn tính tổng tiền ngay trong `<template>` bằng một chuỗi `.filter().reduce()`, rồi vài dòng dưới ở thanh thanh toán lại cần đúng con số đó thêm lần nữa. Nếu chép lại biểu thức, template lập tức rối rắm và dễ lệch nhau khi sửa logic. Còn nếu gom thành một hàm JavaScript thường `getSubtotal()`, mỗi lần người dùng bấm mở một khung ghi chú không hề liên quan đến giá tiền, hàm đó vẫn chạy lại từ đầu.
+
+Vue 3 giải quyết bài toán này bằng **`computed()`** — công cụ tạo **trạng thái dẫn xuất** (derived state: giá trị được tính ra từ các state gốc thay vì lưu trùng lặp). Điểm đắt giá của `computed()` nằm ở cơ chế **cache** (bộ nhớ đệm) tự động: nó chỉ tính lại khi đúng những state reactive mà nó đọc thực sự thay đổi. Bài này giúp bạn nắm bản chất cache và tính lười của `computed`, phân biệt rạch ròi với hàm thường và `watch`, dùng đúng **writable computed** khi cần gán ngược, và tránh các lỗi thực tế hay gặp.
+
+## Mục lục
+
+- [Trạng thái dẫn xuất là gì và vì sao cần computed](#trạng-thái-dẫn-xuất-là-gì-và-vì-sao-cần-computed)
+  - [Vấn đề khi nhồi logic vào template hoặc lưu state trùng lặp](#vấn-đề-khi-nhồi-logic-vào-template-hoặc-lưu-state-trùng-lặp)
+  - [Khai báo và đọc computed trong Vue 3](#khai-báo-và-đọc-computed-trong-vue-3)
+- [Cơ chế cache và tính lười bên trong computed](#cơ-chế-cache-và-tính-lười-bên-trong-computed)
+  - [Cách computed cache kết quả và chỉ tính khi thực sự cần](#cách-computed-cache-kết-quả-và-chỉ-tính-khi-thực-sự-cần)
+  - [Theo dõi động và tối ưu ổn định từ Vue 3 4](#theo-dõi-động-và-tối-ưu-ổn-định-từ-vue-3-4)
+- [Phân biệt computed với hàm thường và watch](#phân-biệt-computed-với-hàm-thường-và-watch)
+  - [So sánh computed với hàm tính lại mỗi lần gọi](#so-sánh-computed-với-hàm-tính-lại-mỗi-lần-gọi)
+  - [Khi nào chọn computed hàm thường hay watch](#khi-nào-chọn-computed-hàm-thường-hay-watch)
+- [Writable computed khi cần vừa đọc vừa gán ngược](#writable-computed-khi-cần-vừa-đọc-vừa-gán-ngược)
+  - [Cấu trúc get và set với ví dụ chọn tất cả](#cấu-trúc-get-và-set-với-ví-dụ-chọn-tất-cả)
+  - [Khi nào nên và không nên dùng writable computed](#khi-nào-nên-và-không-nên-dùng-writable-computed)
+- [Nguyên tắc viết computed sạch và an toàn](#nguyên-tắc-viết-computed-sạch-và-an-toàn)
+  - [Getter phải thuần khiết và không có side effect](#getter-phải-thuần-khiết-và-không-có-side-effect)
+  - [Không sửa trực tiếp dữ liệu gốc hoặc kết quả trả về](#không-sửa-trực-tiếp-dữ-liệu-gốc-hoặc-kết-quả-trả-về)
+  - [Gỡ lỗi computed với onTrack và onTrigger](#gỡ-lỗi-computed-với-ontrack-và-ontrigger)
+- [Ví dụ thực tế giỏ hàng có mã giảm giá và chọn nhiều sản phẩm](#ví-dụ-thực-tế-giỏ-hàng-có-mã-giảm-giá-và-chọn-nhiều-sản-phẩm)
+- [Lỗi hay gặp và cách sửa](#lỗi-hay-gặp-và-cách-sửa)
+  - [Quên value khi đọc computed trong script setup](#quên-value-khi-đọc-computed-trong-script-setup)
+  - [Gọi sort hoặc reverse trực tiếp lên mảng gốc](#gọi-sort-hoặc-reverse-trực-tiếp-lên-mảng-gốc)
+  - [Chạy tác vụ bất đồng bộ hoặc sửa state khác trong getter](#chạy-tác-vụ-bất-đồng-bộ-hoặc-sửa-state-khác-trong-getter)
+  - [Kỳ vọng computed tự cập nhật theo giá trị không reactive](#kỳ-vọng-computed-tự-cập-nhật-theo-giá-trị-không-reactive)
+  - [Gán vào computed chỉ đọc hoặc lạm dụng watch thay computed](#gán-vào-computed-chỉ-đọc-hoặc-lạm-dụng-watch-thay-computed)
+- [Bài tập ngắn](#bài-tập-ngắn)
+  - [Bài 1 tìm và sửa bốn lỗi trong component dùng computed](#bài-1-tìm-và-sửa-bốn-lỗi-trong-component-dùng-computed)
+  - [Bài 2 dự đoán số lần chạy của computed và hàm thường](#bài-2-dự-đoán-số-lần-chạy-của-computed-và-hàm-thường)
+  - [Bài 3 viết writable computed đồng bộ danh sách thẻ bằng chuỗi](#bài-3-viết-writable-computed-đồng-bộ-danh-sách-thẻ-bằng-chuỗi)
+- [Nguồn chính thức](#nguồn-chính-thức)
+- [Bước tiếp theo](#bước-tiếp-theo)
+
+## Trạng thái dẫn xuất là gì và vì sao cần computed
+
+### Vấn đề khi nhồi logic vào template hoặc lưu state trùng lặp
+
+Một sai lầm rất phổ biến khi mới viết Vue là tạo thêm `ref` cho mọi con số cần hiện ra màn hình. Chẳng hạn, ngoài danh sách sản phẩm `items`, bạn tạo thêm `const itemCount = ref(2)` và `const subtotal = ref(500000)`. Mỗi lần thêm món, xóa món, tăng số lượng hay xóa giỏ hàng, bạn đều phải nhớ cập nhật lại cả `itemCount` lẫn `subtotal`. Chỉ cần quên đúng một chỗ — ví dụ hàm xóa sản phẩm hết hàng — dữ liệu trên màn hình lập tức lệch nhau.
+
+Nguyên tắc thiết kế state gọn nhất trong Vue 3 là **Single Source of Truth** (một nguồn dữ liệu gốc duy nhất): chỉ lưu lượng state tối thiểu vào `ref()` hoặc `reactive()`. Bất kỳ giá trị nào có thể tính toán ra hoàn toàn từ state gốc đó (như tổng tiền, số lượng đang chọn, danh sách đã lọc, cờ kiểm tra nút bấm hợp lệ) đều nên khai báo bằng `computed()`.
+
+### Khai báo và đọc computed trong Vue 3
+
+Bạn truyền vào `computed()` một hàm **getter** (hàm không nhận đối số bắt buộc, chỉ đọc dữ liệu và trả về kết quả). Vue trả lại cho bạn một **computed ref** — tức một đối tượng `ref` chỉ đọc.
+
+```vue
+<script setup>
+import { computed, ref } from 'vue'
+
+const items = ref([
+  { id: 1, name: 'Bàn phím cơ', price: 1200000, qty: 1 },
+  { id: 2, name: 'Chuột không dây', price: 450000, qty: 2 },
+])
+const discountPercent = ref(10)
+
+// Tính tổng tiền trước giảm giá từ state gốc items
+const subtotal = computed(() =>
+  items.value.reduce((sum, item) => sum + item.price * item.qty, 0),
+)
+
+// Một computed hoàn toàn có thể đọc kết quả của một computed khác
+const finalTotal = computed(() =>
+  Math.round(subtotal.value * (1 - discountPercent.value / 100)),
+)
+
+function increaseFirstItem() {
+  items.value[0].qty++
+  // Trong <script setup>, đọc giá trị computed qua .value
+  console.log('Tổng mới:', finalTotal.value)
+}
+</script>
+
+<template>
+  <!-- Trong <template>, Vue tự unwrap giống ref thông thường -->
+  <p>Tạm tính: {{ subtotal.toLocaleString('vi-VN') }} đ</p>
+  <p>Thanh toán: {{ finalTotal.toLocaleString('vi-VN') }} đ</p>
+  <button type="button" @click="increaseFirstItem">Tăng số lượng món đầu</button>
+</template>
+```
+
+Cách đọc `computed` tuân đúng quy tắc của `ref`: trong `<script setup>` bạn luôn truy cập qua `.value` (`subtotal.value`), còn ở cấp cao nhất trong `<template>` thì Vue tự mở gói nên bạn chỉ viết `{{ subtotal }}`. Ngoài ra, bạn có thể nối nhiều `computed` nhỏ thành chuỗi (như `finalTotal` đọc `subtotal.value`) thay vì dồn hết phép tính vào một khối dài khó đọc.
+
+Nếu dùng TypeScript, Vue tự suy luận kiểu trả về của `computed` dựa theo giá trị mà hàm getter trả về — ví dụ `subtotal` tự có kiểu `ComputedRef<number>`. Bạn chỉ cần viết kiểu tường minh `computed<number>(() => ...)` khi hàm getter phức tạp hoặc có nhiều nhánh trả về dễ nhầm kiểu.
+
+## Cơ chế cache và tính lười bên trong computed
+
+### Cách computed cache kết quả và chỉ tính khi thực sự cần
+
+Để hình dung `computed()` vận hành thế nào, hãy nghĩ đến bảng doanh thu cuối ngày ở quầy thu ngân. Lần đầu có người hỏi tổng thu hôm nay là bao nhiêu, thu ngân cộng hết xấp hóa đơn rồi ghi con số ra tờ giấy dán trên quầy. Từ lúc đó trở đi, nếu chưa phát sinh hóa đơn mới mà có thêm năm người hỏi lại, thu ngân chỉ việc đọc con số trên tờ giấy (cache) chứ không cộng lại từ đầu.
+
+Khi có một hóa đơn mới được xuất, thu ngân chỉ gạch một dấu đỏ lên tờ giấy để báo "con số này đã cũ" — chứ chưa vội cộng lại ngay. Nếu lát nữa có người hỏi tổng thu, thấy dấu đỏ thì thu ngân mới cộng lại và ghi con số mới. Điểm khác với ví dụ đời thực là Vue theo dõi tự động ở cấp từng thuộc tính reactive đã đọc, nên bạn không bao giờ quên đánh dấu đỏ khi dữ liệu đổi.
+
+Cơ chế trên gồm hai đặc tính đi đôi với nhau:
+
+- **Cache (lưu đệm):** nếu không có phụ thuộc reactive nào thay đổi, đọc `subtotal.value` 1 lần hay 50 lần trong cùng chu kỳ đều trả về đúng kết quả đã lưu mà không chạy lại getter.
+- **Lazy evaluation (tính lười):** khi một state phụ thuộc thay đổi, Vue chỉ đánh dấu `computed` ở trạng thái **dirty** (bẩn — cần tính lại), chứ chưa gọi getter ngay lập tức. Getter chỉ thực sự chạy khi có ai đó (template, `watch`, hoặc code của bạn) đọc `.value` của nó. Nếu `computed` đang bị ẩn bởi `v-if="false"` và không nơi nào đọc tới, Vue không tốn công tính lại nó.
+
+Sơ đồ luồng dưới đây mô phỏng hai kịch bản đó trên cùng một cấu trúc. Bạn có thể chuyển qua lại giữa **Đọc khi cache còn mới** và **Phụ thuộc đổi rồi đọc lại** để theo dõi từng bước:
+
+```d2 mode=flow layout=dagre title="Cơ chế cache và tính lười của computed khi đọc và cập nhật"
+# @flow
+# scenarios:
+#   - id: cache-hit
+#     label: Đọc khi cache còn mới (Cache hit)
+#     steps:
+#       - edge: "(consumer -> computed)[0]"
+#         description: Template hoặc code đọc giá trị của computed (ví dụ finalTotal.value).
+#       - edge: "(computed -> cache)[0]"
+#         description: Computed kiểm tra cờ dirty; vì chưa có state phụ thuộc nào đổi (dirty = false), nó đọc thẳng từ bộ nhớ đệm.
+#       - edge: "(cache -> consumer)[0]"
+#         description: Trả ngay giá trị đã lưu mà không chạy lại hàm getter.
+#   - id: recompute
+#     label: Phụ thuộc đổi rồi đọc lại (Invalidate & Recompute)
+#     steps:
+#       - edge: "(source -> computed)[0]"
+#         description: State gốc thay đổi (ví dụ items hoặc discountPercent), đánh dấu computed là dirty = true nhưng chưa chạy getter ngay.
+#       - edge: "(computed -> consumer)[0]"
+#         description: Computed thông báo cho template hoặc watcher đang phụ thuộc rằng dữ liệu đã cũ và cần cập nhật.
+#       - edge: "(consumer -> computed)[0]"
+#         description: Khi template render lại và thực sự đọc finalTotal.value, computed mới bắt đầu tính lại (lazy evaluation).
+#       - edge: "(computed -> getter)[0]"
+#         description: Thấy dirty = true, computed chạy lại hàm getter với dữ liệu mới nhất.
+#       - edge: "(getter -> cache)[0]"
+#         description: Lưu kết quả mới vào bộ nhớ đệm và đặt lại cờ dirty = false.
+#       - edge: "(cache -> consumer)[0]"
+#         description: Trả kết quả mới về cho nơi sử dụng để cập nhật giao diện.
+# @endflow
+direction: right
+
+source: "State gốc\n(ref / reactive)"
+computed: "Computed ref\n(Kiểm tra cờ dirty)"
+getter: "Hàm getter\n(Tính giá trị mới)"
+cache: "Bộ nhớ đệm\n(Giá trị đã lưu)"
+consumer: "Nơi sử dụng\n(Template / watch)"
+
+source -> computed: "Đánh dấu dirty = true"
+computed -> consumer: "Báo cần cập nhật"
+consumer -> computed: "Đọc .value"
+computed -> cache: "dirty = false (đọc cache)"
+computed -> getter: "dirty = true (chạy getter)"
+getter -> cache: "Lưu cache (dirty = false)"
+cache -> consumer: "Trả kết quả"
+```
+
+Sơ đồ trên minh họa luồng logic bên trong hệ thống reactivity của Vue 3, không phải phép đo thời gian thực thi thực tế.
+
+### Theo dõi động và tối ưu ổn định từ Vue 3 4
+
+Ngoài cơ chế cache cơ bản, có hai hành vi quan trọng của `computed` giúp giải thích vì sao Vue 3 chạy gọn hơn bạn tưởng:
+
+**1. Theo dõi phụ thuộc động (dynamic dependency tracking).** Vue không phân tích tĩnh mã nguồn của hàm getter lúc biên dịch; nó chỉ ghi nhận những biến reactive *thực sự được đọc* trong lần chạy getter gần nhất.
+
+```js
+import { computed, ref } from 'vue'
+
+const showArchived = ref(false)
+const activeTasks = ref(['Viết tài liệu'])
+const archivedTasks = ref(['Khởi tạo dự án'])
+
+const visibleTasks = computed(() => {
+  if (!showArchived.value) {
+    return activeTasks.value
+  }
+  return [...activeTasks.value, ...archivedTasks.value]
+})
+```
+
+Khi `showArchived.value` đang là `false`, nhánh `return activeTasks.value` kết thúc sớm nên `archivedTasks.value` chưa hề được đọc. Lúc này nếu bạn đẩy thêm phần tử vào `archivedTasks.value`, `visibleTasks` cũng không bị đánh dấu bẩn. Chỉ khi `showArchived.value` đổi sang `true`, Vue mới bắt đầu theo dõi thêm `archivedTasks`.
+
+**2. Không kích hoạt dây chuyền nếu kết quả không đổi (từ Vue 3.4 trở đi).** Giả sử bạn có một `computed` trả về boolean:
+
+```js
+const count = ref(1)
+const isEven = computed(() => count.value % 2 === 0)
+```
+
+Khi `count.value` đổi từ `1` sang `3`, `isEven` đúng là phải chạy lại getter để kiểm tra, nhưng kết quả trả về vẫn là `false` (giống hệt giá trị cũ theo phép so sánh `Object.is`). Kể từ Vue 3.4, hệ thống reactivity phát hiện kết quả `isEven` không đổi nên **không** kích hoạt render lại các component hay watcher chỉ lắng nghe `isEven`.
+
+Cũng từ Vue 3.4+, hàm getter của `computed` có thêm một tham số tùy chọn là **giá trị trước đó (`previous`)**:
+
+```js
+import { computed, ref } from 'vue'
+
+const rawScore = ref(80)
+
+// Giữ lại giá trị hợp lệ gần nhất nếu đầu vào tạm thời vượt ngoài khoảng 0..100
+const safeScore = computed((previous) => {
+  if (rawScore.value >= 0 && rawScore.value <= 100) {
+    return rawScore.value
+  }
+  return previous ?? 0
+})
+```
+
+Tham số `previous` hữu ích khi bạn muốn giữ lại tham chiếu cũ hoặc giá trị hợp lệ trước đó. Tuy vậy, trong đa số trường hợp hằng ngày bạn không cần dùng tới nó — hãy chỉ thêm `previous` khi thực sự cần so sánh với kết quả của lượt tính trước.
+
+## Phân biệt computed với hàm thường và watch
+
+### So sánh computed với hàm tính lại mỗi lần gọi
+
+Đây là câu hỏi xuất hiện ở hầu hết các buổi review code Vue 3: *"Mình viết một hàm thường `filteredProducts()` rồi gọi `{{ filteredProducts().length }}` trong template thì cũng ra đúng kết quả, cần gì `computed`?"*
+
+Câu trả lời lộ rõ ngay khi component có thêm bất kỳ một state nào khác không liên quan đến phép lọc. Hãy so sánh trực tiếp hai cách viết trong hai tab dưới đây:
+
+<Tabs items={['Dùng computed (có cache)', 'Dùng hàm thường (tính lại mỗi lần render)']}>
+  <Tab value="Dùng computed (có cache)">
+```vue
+<script setup>
+import { computed, ref } from 'vue'
+
+const products = ref([
+  { id: 1, name: 'Bàn phím cơ', inStock: true },
+  { id: 2, name: 'Màn hình 27 inch', inStock: false },
+  { id: 3, name: 'Giá đỡ laptop', inStock: true },
+])
+const keyword = ref('')
+const isHelpOpen = ref(false) // State hoàn toàn không liên quan đến danh sách sản phẩm
+
+const availableProducts = computed(() => {
+  console.log('Chạy computed availableProducts')
+  const q = keyword.value.trim().toLowerCase()
+  return products.value.filter(
+    (p) => p.inStock && p.name.toLowerCase().includes(q),
+  )
+})
+</script>
+
+<template>
+  <input v-model="keyword" type="search" placeholder="Tìm sản phẩm còn hàng..." />
+  <button type="button" @click="isHelpOpen = !isHelpOpen">
+    {{ isHelpOpen ? 'Ẩn hướng dẫn' : 'Xem hướng dẫn' }}
+  </button>
+
+  <p v-if="isHelpOpen">Nhấn vào sản phẩm để xem chi tiết tồn kho.</p>
+
+  <!-- Đọc 2 chỗ trong cùng template nhưng computed chỉ tính đúng 1 lần -->
+  <p>Còn hàng: {{ availableProducts.length }} sản phẩm</p>
+  <ul>
+    <li v-for="item in availableProducts" :key="item.id">{{ item.name }}</li>
+  </ul>
+</template>
+```
+  </Tab>
+  <Tab value="Dùng hàm thường (tính lại mỗi lần render)">
+```vue
+<script setup>
+import { ref } from 'vue'
+
+const products = ref([
+  { id: 1, name: 'Bàn phím cơ', inStock: true },
+  { id: 2, name: 'Màn hình 27 inch', inStock: false },
+  { id: 3, name: 'Giá đỡ laptop', inStock: true },
+])
+const keyword = ref('')
+const isHelpOpen = ref(false)
+
+function getAvailableProducts() {
+  console.log('Chạy hàm getAvailableProducts')
+  const q = keyword.value.trim().toLowerCase()
+  return products.value.filter(
+    (p) => p.inStock && p.name.toLowerCase().includes(q),
+  )
+}
+</script>
+
+<template>
+  <input v-model="keyword" type="search" placeholder="Tìm sản phẩm còn hàng..." />
+  <button type="button" @click="isHelpOpen = !isHelpOpen">
+    {{ isHelpOpen ? 'Ẩn hướng dẫn' : 'Xem hướng dẫn' }}
+  </button>
+
+  <p v-if="isHelpOpen">Nhấn vào sản phẩm để xem chi tiết tồn kho.</p>
+
+  <!-- Gọi 2 chỗ -> chạy 2 lần ngay lần render đầu, và chạy lại tiếp mỗi lần bật/tắt hướng dẫn -->
+  <p>Còn hàng: {{ getAvailableProducts().length }} sản phẩm</p>
+  <ul>
+    <li v-for="item in getAvailableProducts()" :key="item.id">{{ item.name }}</li>
+  </ul>
+</template>
+```
+  </Tab>
+</Tabs>
+
+Khác biệt khi người dùng bấm nút **Xem hướng dẫn** 5 lần liên tiếp:
+
+- Với **`computed`**: `availableProducts` chỉ in ra console **đúng 1 lần** lúc khởi tạo. Việc bật/tắt `isHelpOpen` khiến template render lại, nhưng vì cả `products` lẫn `keyword` đều không đổi, Vue trả thẳng mảng trong cache cho cả hai chỗ đọc.
+- Với **hàm thường**: ngay lần đầu hàm đã bị gọi **2 lần** (một lần cho `.length`, một lần cho `v-for`). Sau 5 lần bấm nút hướng dẫn, hàm bị gọi thêm **10 lần nữa** — tổng cộng 12 lần chạy thừa thãi dù danh sách sản phẩm không hề đổi.
+
+Tuy nhiên, không phải lúc nào hàm thường cũng thua `computed`. Hàm thường lại là lựa chọn đúng trong hai tình huống rất rõ:
+
+1. **Cần truyền tham số khác nhau ở từng vị trí gọi**, chẳng hạn định dạng tiền tệ `formatCurrency(item.price)` cho mỗi dòng trong `v-for`. `computed` không nhận tham số trực tiếp khi đọc như một thuộc tính. Nếu phép tính theo từng dòng thực sự nặng, giải pháp chuẩn của Vue là tách mỗi dòng ra thành một component con nhận `props` rồi đặt `computed` bên trong component con đó.
+2. **Cần đọc giá trị không reactive thay đổi theo thời gian**, ví dụ `Date.now()` hoặc `Math.random()`. Một `computed(() => Date.now())` sẽ giữ nguyên dấu thời gian lần đầu và không bao giờ tự đổi, vì `Date.now()` không phải là phụ thuộc reactive.
+
+### Khi nào chọn computed hàm thường hay watch
+
+Bên cạnh hàm thường, nhiều bạn cũng hay phân vân giữa `computed` và `watch`. Điểm phân biệt cốt lõi là **bạn muốn trả về một giá trị mới, hay muốn thực hiện một hành động (side effect)?**
+
+| Tiêu chí | `computed()` | Hàm thường (Method) | `watch()` / `watchEffect()` |
+| --- | --- | --- | --- |
+| Mục đích chính | Suy ra giá trị mới từ state reactive | Xử lý sự kiện, format theo tham số, phép tính không cần cache | Chạy **side effect** (gọi API, lưu `localStorage`, đặt timer, chạm DOM) khi state đổi |
+| Có cache kết quả không | Có — chỉ tính lại khi phụ thuộc reactive đổi | Không — chạy lại mỗi lần được gọi | Không trả về giá trị cache; chạy callback khi nguồn theo dõi đổi |
+| Nhận tham số trực tiếp trong template | Không | Có (`formatPrice(item.price)`) | Không gọi trực tiếp trong template |
+| Hỗ trợ thao tác bất đồng bộ (`async/await`) | Không (getter trả về `Promise` chứ không chờ resolve) | Có (thường gắn vào `@click`, `@submit`) | Có (kết hợp dọn tác vụ cũ khi nguồn đổi) |
+| Ví dụ điển hình | Tổng tiền, danh sách đã lọc/sắp xếp, cờ `canSubmit`, mảng `:class` | `formatVnd(amount)`, `handleSubmit()` | Gọi API tìm kiếm khi `keyword` đổi, đồng bộ theme ra `localStorage` |
+
+Sơ đồ dưới đây tóm tắt nhanh hướng chọn công cụ phù hợp cho từng tình huống:
+
+```d2 title="Chọn giữa computed, hàm thường và watch trong Vue 3"
+direction: right
+
+start: "Cần xử lý logic\ntừ state reactive"
+need_side_effect: "Mục đích chính là\nchạy side effect\n(gọi API, timer, DOM)?" {shape: diamond}
+need_args: "Cần truyền tham số động\nhoặc đọc nguồn không reactive\n(Date.now, Math.random)?" {shape: diamond}
+need_write: "Cần gán ngược\n(ví dụ v-model)?" {shape: diamond}
+
+use_watch: "Dùng watch()\nhoặc watchEffect()"
+use_method: "Dùng hàm thường\n(hoặc tách component con\n+ computed)"
+use_readonly: "Dùng computed(() => ...)\n(Mặc định khuyên dùng)"
+use_writable: "Dùng writable computed\n({ get, set })"
+
+start -> need_side_effect
+need_side_effect -> use_watch: "Có"
+need_side_effect -> need_args: "Không (cần trả về giá trị)"
+need_args -> use_method: "Có"
+need_args -> need_write: "Không"
+need_write -> use_readonly: "Không (chỉ đọc)"
+need_write -> use_writable: "Có (có quy tắc set rõ ràng)"
+```
+
+**Lập trường mặc định mình khuyên dùng:** hễ kết quả là một giá trị tính được đồng bộ từ state hiện có, luôn chọn **`computed()`**. Chỉ chuyển sang hàm thường khi cần nhận tham số theo từng điểm gọi hoặc khi gắn vào sự kiện người dùng. Chỉ dùng **`watch()`** khi bạn thực sự cần kích hoạt một tác vụ bên ngoài (như gửi HTTP request); đừng bao giờ viết `watch` chỉ để tính rồi gán lại vào một `ref` khác, vì cách đó vừa dài dòng vừa dễ để lộ trạng thái trung gian chưa đồng bộ.
+
+## Writable computed khi cần vừa đọc vừa gán ngược
+
+### Cấu trúc get và set với ví dụ chọn tất cả
+
+Mặc định, `computed()` chỉ cho phép đọc. Nếu bạn thử gán `subtotal.value = 0`, Vue sẽ từ chối và in cảnh báo ở môi trường dev: `Write operation failed: computed value is readonly`.
+
+Tuy vậy, có những tình huống rất tự nhiên mà giao diện cần gắn `v-model` trực tiếp vào một trạng thái dẫn xuất — điển hình là ô checkbox **"Chọn tất cả"** trong giỏ hàng hoặc bảng quản lý dữ liệu. Trạng thái bật/tắt của ô này được *suy ra* từ việc tất cả các dòng có đang được tick hay không (`get`), nhưng khi người dùng bấm trực tiếp vào ô đó, bạn lại muốn cập nhật đồng loạt thuộc tính `selected` của từng dòng (`set`).
+
+Lúc này, bạn truyền một object gồm hai hàm `get` và `set` vào `computed()`:
+
+```vue
+<script setup>
+import { computed, ref } from 'vue'
+
+const tasks = ref([
+  { id: 1, title: 'Đọc phần cache của computed', selected: true },
+  { id: 2, title: 'Làm bài tập writable computed', selected: false },
+  { id: 3, title: 'Kiểm tra bằng Vue DevTools', selected: true },
+])
+
+const allSelected = computed({
+  get() {
+    // Mảng rỗng không nên hiển thị là "đã chọn tất cả"
+    return tasks.value.length > 0 && tasks.value.every((task) => task.selected)
+  },
+  set(checked) {
+    // Khi người dùng gán allSelected.value = true/false (hoặc qua v-model),
+    // bạn cập nhật state gốc tasks; getter sẽ tự phản ánh lại trạng thái mới.
+    for (const task of tasks.value) {
+      task.selected = checked
+    }
+  },
+})
+</script>
+
+<template>
+  <label>
+    <input v-model="allSelected" type="checkbox" />
+    Chọn tất cả ({{ tasks.filter((t) => t.selected).length }}/{{ tasks.length }})
+  </label>
+
+  <ul>
+    <li v-for="task in tasks" :key="task.id">
+      <label>
+        <input v-model="task.selected" type="checkbox" />
+        {{ task.title }}
+      </label>
+    </li>
+  </ul>
+</template>
+```
+
+Hãy để ý luồng dữ liệu một chiều ở đây: hàm `set(checked)` **không** cố gắng sửa trực tiếp cache của `allSelected`. Nó chỉ cập nhật state gốc (`tasks`), rồi hệ thống reactivity tự động chạy lại `get()` để trả về giá trị nhất quán.
+
+### Khi nào nên và không nên dùng writable computed
+
+Writable `computed` rất gọn khi mối quan hệ chuyển đổi hai chiều giữa giá trị hiển thị và state gốc **rõ ràng và không mất thông tin**. Ba trường hợp phù hợp nhất là:
+
+- Checkbox **"Chọn tất cả"** đồng bộ với một mảng mục chọn như ví dụ trên.
+- **Chuyển đổi đơn vị nhập liệu**, ví dụ state gốc lưu thời lượng bằng phút (`durationMinutes = ref(90)`), còn ô nhập liệu cho người dùng gõ theo giờ (`durationHours` có `get` chia 60 và `set` nhân 60).
+- **Chuyển đổi định dạng nhẹ** giữa mảng chuỗi và chuỗi ngăn cách bằng dấu phẩy cho ô nhập tag.
+
+Ngược lại, **không nên dùng writable `computed`** khi:
+
+- Thao tác ghi cần gọi API bất đồng bộ hoặc có quy trình kiểm tra lỗi phức tạp — hãy dùng sự kiện `@update:model-value` hoặc `@change` kèm một hàm xử lý riêng để kiểm soát lỗi và trạng thái `loading`.
+- Phép tách ngược dễ gây mơ hồ (ví dụ tách tên tiếng Việt nhiều từ bằng `split(' ')` trong `set()` của `fullName` sẽ tách sai ngay với tên như `"Nguyễn Thị Minh Anh"`).
+- Bạn chỉ muốn truyền `v-model` xuống component con — từ Vue 3.4 trở đi, macro `defineModel()` gọn hơn và ít mã lặp hơn nhiều so với tự viết writable `computed` bọc `props` + `emit` (bạn sẽ xem kỹ ở bài [Component v-model](../thiet-ke-component/component-v-model.mdx)).
+
+## Nguyên tắc viết computed sạch và an toàn
+
+### Getter phải thuần khiết và không có side effect
+
+Hàm getter trong `computed()` nên là một **pure function** (hàm thuần khiết): với cùng một tập giá trị đầu vào, nó luôn trả về cùng một kết quả và không làm thay đổi bất kỳ thứ gì bên ngoài phạm vi của chính nó.
+
+Điều đó có nghĩa là bên trong getter, bạn **không được**:
+
+- Gọi `fetch()` / `axios` hay bất kỳ tác vụ bất đồng bộ nào.
+- Đọc hoặc sửa trực tiếp DOM.
+- Ghi giá trị vào một `ref` hay thuộc tính `reactive` khác.
+
+Vì sao quy tắc này quan trọng đến vậy? Vì bạn không phải người gọi getter trực tiếp — Vue tự quyết định thời điểm chạy lại getter dựa trên chu kỳ render và truy cập đọc. Nếu getter lén sửa một state khác, component rất dễ rơi vào vòng lặp cập nhật vô hạn hoặc phát sinh hành vi khó tái hiện khi thứ tự đọc thay đổi.
+
+### Không sửa trực tiếp dữ liệu gốc hoặc kết quả trả về
+
+Có hai thói quen dễ làm hỏng tính thuần khiết của `computed` mà người mới thường vô tình mắc phải:
+
+**1. Gọi phương thức thay đổi mảng gốc bên trong getter.** Trong JavaScript, `Array.prototype.sort()` và `Array.prototype.reverse()` **mutate** (sửa đổi trực tiếp) chính mảng được gọi lên, chứ không tạo mảng mới.
+
+```js
+// SAI: gọi .sort() trực tiếp làm xáo trộn thứ tự của products.value gốc
+const sortedProducts = computed(() =>
+  products.value.sort((a, b) => a.price - b.price),
+)
+
+// ĐÚNG: tạo bản sao nông trước khi sắp xếp (hoặc dùng toSorted() ở môi trường ES2023+)
+const sortedProductsSafe = computed(() =>
+  [...products.value].sort((a, b) => a.price - b.price),
+)
+```
+
+**2. Sửa trực tiếp giá trị mà `computed` trả về.** Hãy coi kết quả của một `computed` như một bản chụp nhanh (snapshot) chỉ đọc. Giả sử `const activeUsers = computed(() => users.value.filter((u) => u.active))`. Nếu ở đâu đó bạn viết `activeUsers.value.push(newUser)`, thay đổi đó chỉ nằm tạm trên mảng kết quả trung gian — lần sau `users` đổi, mảng đó bị vứt đi và `newUser` biến mất. Muốn thêm người dùng, luôn sửa state gốc: `users.value.push(newUser)`.
+
+### Gỡ lỗi computed với onTrack và onTrigger
+
+Khi một màn hình lớn có nhiều `computed` nối tiếp nhau và bạn thấy một `computed` tính lại nhiều lần bất thường, đừng đoán mò bằng `console.log` khắp nơi. Vue 3 hỗ trợ sẵn đối số thứ hai chứa hai hook gỡ lỗi cho `computed()`:
+
+- **`onTrack(event)`**: chạy mỗi khi getter đọc một thuộc tính reactive và đăng ký nó làm phụ thuộc.
+- **`onTrigger(event)`**: chạy mỗi khi một trong các phụ thuộc đó thay đổi và khiến `computed` bị đánh dấu bẩn.
+
+```js
+import { computed, ref } from 'vue'
+
+const price = ref(100000)
+const quantity = ref(2)
+
+const total = computed(
+  () => price.value * quantity.value,
+  {
+    onTrack(event) {
+      // Xem chính xác thuộc tính nào đang được computed bám vào
+      console.log('[track]', event.type, event.key)
+    },
+    onTrigger(event) {
+      // Xem thuộc tính nào vừa đổi và kích hoạt tính lại
+      console.log('[trigger]', event.type, event.key, event.oldValue, '->', event.newValue)
+    },
+  },
+)
+```
+
+<Callout type="info" title="Chỉ hoạt động ở môi trường development">
+  Cả `onTrack` và `onTrigger` chỉ chạy trong bản dựng development và tự động bị bỏ qua khi build production. Khi debug một `computed` phức tạp, bạn có thể đặt `debugger` ngay trong `onTrigger` để mở stack trace trên trình duyệt và thấy đúng dòng code nào vừa làm dữ liệu thay đổi.
+</Callout>
+
+## Ví dụ thực tế giỏ hàng có mã giảm giá và chọn nhiều sản phẩm
+
+Bây giờ hãy ghép toàn bộ kiến thức trong bài vào một component thực tế: **Giỏ hàng có chọn nhiều sản phẩm, sắp xếp không làm hỏng mảng gốc, áp mã giảm giá và nút ghi chú độc lập để kiểm chứng cache**.
+
+```vue
+<script setup>
+import { computed, ref } from 'vue'
+
+const items = ref([
+  { id: 'kb', name: 'Bàn phím cơ 75%', price: 1450000, qty: 1, selected: true },
+  { id: 'ms', name: 'Chuột không dây', price: 520000, qty: 2, selected: true },
+  { id: 'pd', name: 'Lót chuột cỡ lớn', price: 180000, qty: 1, selected: false },
+])
+
+const couponInput = ref('')
+const sortBy = ref('default') // 'default' | 'price-asc' | 'price-desc'
+const showPolicyNote = ref(false) // State độc lập để kiểm chứng computed không chạy thừa
+
+// 1. Writable computed cho checkbox "Chọn tất cả"
+const allSelected = computed({
+  get() {
+    return items.value.length > 0 && items.value.every((item) => item.selected)
+  },
+  set(checked) {
+    for (const item of items.value) {
+      item.selected = checked
+    }
+  },
+})
+
+// 2. Sắp xếp bằng bản sao nông [...items.value], không mutate mảng gốc
+const sortedItems = computed(() => {
+  if (sortBy.value === 'default') return items.value
+
+  const copy = [...items.value]
+  if (sortBy.value === 'price-asc') {
+    return copy.sort((a, b) => a.price - b.price)
+  }
+  return copy.sort((a, b) => b.price - a.price)
+})
+
+// 3. Chuỗi computed dẫn xuất nối tiếp nhau
+const selectedItems = computed(() =>
+  items.value.filter((item) => item.selected),
+)
+
+const selectedUnits = computed(() =>
+  selectedItems.value.reduce((sum, item) => sum + item.qty, 0),
+)
+
+const subtotal = computed(() =>
+  selectedItems.value.reduce((sum, item) => sum + item.price * item.qty, 0),
+)
+
+// 4. Trả về object mô tả kết quả áp mã để tránh lặp điều kiện ở template
+const couponResult = computed(() => {
+  const code = couponInput.value.trim().toUpperCase()
+  if (!code) {
+    return { valid: false, discount: 0, message: '' }
+  }
+
+  if (code === 'VUE10') {
+    const discount = Math.round(subtotal.value * 0.1)
+    return { valid: true, discount, message: 'Giảm 10% trên tổng tiền hàng.' }
+  }
+
+  if (code === 'GIAM200K') {
+    if (subtotal.value < 1000000) {
+      return {
+        valid: false,
+        discount: 0,
+        message: 'Mã GIAM200K áp dụng cho đơn từ 1.000.000 đ.',
+      }
+    }
+    return { valid: true, discount: 200000, message: 'Đã trừ thẳng 200.000 đ.' }
+  }
+
+  return { valid: false, discount: 0, message: 'Mã giảm giá không hợp lệ.' }
+})
+
+const finalTotal = computed(() =>
+  Math.max(0, subtotal.value - couponResult.value.discount),
+)
+
+// Hưởng lợi từ tối ưu Vue 3.4+: chỉ kích hoạt khi đổi giữa true và false
+const canCheckout = computed(() => selectedItems.value.length > 0)
+
+// 5. Hàm thường (method): nhận tham số khác nhau ở từng dòng v-for
+function formatVnd(amount) {
+  return `${amount.toLocaleString('vi-VN')} đ`
+}
+
+function updateQty(item, delta) {
+  const nextQty = item.qty + delta
+  if (nextQty >= 1) {
+    item.qty = nextQty
+  }
+}
+</script>
+
+<template>
+  <section class="cart">
+    <header class="cart-toolbar">
+      <label>
+        <input v-model="allSelected" type="checkbox" />
+        Chọn tất cả ({{ selectedItems.length }}/{{ items.length }} sản phẩm)
+      </label>
+
+      <select v-model="sortBy" aria-label="Sắp xếp sản phẩm">
+        <option value="default">Thứ tự mặc định</option>
+        <option value="price-asc">Giá thấp đến cao</option>
+        <option value="price-desc">Giá cao đến thấp</option>
+      </select>
+    </header>
+
+    <ul>
+      <li v-for="item in sortedItems" :key="item.id">
+        <input v-model="item.selected" type="checkbox" />
+        <span>{{ item.name }}</span>
+        <span>{{ formatVnd(item.price) }}</span>
+
+        <button type="button" @click="updateQty(item, -1)">-</button>
+        <span>{{ item.qty }}</span>
+        <button type="button" @click="updateQty(item, 1)">+</button>
+
+        <strong>{{ formatVnd(item.price * item.qty) }}</strong>
+      </li>
+    </ul>
+
+    <div class="coupon-box">
+      <input
+        v-model="couponInput"
+        type="text"
+        placeholder="Nhập mã VUE10 hoặc GIAM200K"
+      />
+      <p v-if="couponResult.message">{{ couponResult.message }}</p>
+    </div>
+
+    <footer class="cart-summary">
+      <p>Số lượng đã chọn: {{ selectedUnits }} món</p>
+      <p>Tạm tính: {{ formatVnd(subtotal) }}</p>
+      <p>Giảm giá: -{{ formatVnd(couponResult.discount) }}</p>
+      <p><strong>Thành tiền: {{ formatVnd(finalTotal) }}</strong></p>
+
+      <button type="button" :disabled="!canCheckout">
+        Thanh toán ({{ selectedUnits }})
+      </button>
+
+      <button type="button" @click="showPolicyNote = !showPolicyNote">
+        {{ showPolicyNote ? 'Ẩn chính sách đổi trả' : 'Xem chính sách đổi trả' }}
+      </button>
+      <p v-if="showPolicyNote">Hỗ trợ đổi trả trong 7 ngày với sản phẩm còn nguyên tem.</p>
+    </footer>
+  </section>
+</template>
+```
+
+Hãy để ý cách phân vai giữa các công cụ trong component trên:
+
+- **Chỉ có 4 state gốc** (`items`, `couponInput`, `sortBy`, `showPolicyNote`). Không có bất kỳ `ref` dư thừa nào lưu trùng `subtotal` hay `finalTotal`, nên bạn không bao giờ sợ tăng số lượng mà quên tính lại tiền giảm giá.
+- **Tách nhỏ chuỗi `computed`** (`selectedItems` -> `subtotal` -> `couponResult` -> `finalTotal`) giúp mỗi hàm ngắn dưới 15 dòng và dễ kiểm soát cache: khi người dùng đổi `sortBy`, chỉ `sortedItems` tính lại, còn `subtotal` và `finalTotal` giữ nguyên cache vì danh sách món được chọn không đổi. Tương tự, bấm nút xem chính sách đổi trả (`showPolicyNote`) không làm chạy lại bất kỳ `computed` nào.
+- **`formatVnd(amount)` là hàm thường** vì nó cần nhận giá trị khác nhau cho từng dòng trong `v-for` và cho từng dòng tổng kết.
+
+## Lỗi hay gặp và cách sửa
+
+### Quên value khi đọc computed trong script setup
+
+Vì `computed()` trả về một đối tượng `ref`, quên `.value` trong `<script setup>` không chỉ trả ra sai kiểu mà còn rất nguy hiểm bên trong câu lệnh `if`: một đối tượng JavaScript luôn có giá trị **truthy** (luôn đúng), kể cả khi bên trong nó đang chứa `false`, `0` hoặc `""`.
+
+```js
+const isCartEmpty = computed(() => items.value.length === 0)
+
+// SAI: isCartEmpty là object ComputedRefImpl nên điều kiện LUÔN ĐÚNG
+if (isCartEmpty) {
+  showEmptyBanner()
+}
+
+// ĐÚNG: luôn truy cập .value trong JavaScript
+if (isCartEmpty.value) {
+  showEmptyBanner()
+}
+```
+
+### Gọi sort hoặc reverse trực tiếp lên mảng gốc
+
+Như đã nói ở phần nguyên tắc, viết `items.value.sort(...)` hay `items.value.reverse()` trong `computed` sẽ thay đổi trực tiếp mảng gốc. Nếu một `computed` khác hoặc chính component đang theo dõi `items`, việc mutate ngay giữa lúc tính toán dễ tạo ra thứ tự hiển thị bị đảo ngược khó hiểu hoặc gây cảnh báo vòng lặp cập nhật.
+
+**Cách sửa:** luôn sao chép mảng trước khi sắp xếp hoặc đảo ngược bằng `[...items.value].sort(...)`, `items.value.slice().reverse()`, hoặc dùng các phương thức không mutate của ES2023 như `toSorted()` và `toReversed()`.
+
+### Chạy tác vụ bất đồng bộ hoặc sửa state khác trong getter
+
+Nhiều bạn muốn lấy dữ liệu từ API dựa theo `userId` rồi thử viết `computed(async () => ...)`:
+
+```js
+// SAI: getter async luôn trả về một Promise, template sẽ in "[object Promise]"
+const userProfile = computed(async () => {
+  const res = await fetch(`/api/users/${userId.value}`)
+  return res.json()
+})
+```
+
+Vue **không** `await` hàm getter của `computed`. Mọi thao tác bất đồng bộ (gọi API, đọc IndexedDB, chờ timer) đều là side effect và phải đặt trong `watch()` / `watchEffect()` (hoặc một composable tải dữ liệu) rồi lưu kết quả vào `ref`.
+
+```js
+import { ref, watch } from 'vue'
+
+const userId = ref(1)
+const userProfile = ref(null)
+
+// ĐÚNG: dùng watch với onCleanup để hủy request cũ nếu userId đổi nhanh
+watch(
+  userId,
+  async (id, _oldId, onCleanup) => {
+    const controller = new AbortController()
+    onCleanup(() => controller.abort())
+
+    const res = await fetch(`/api/users/${id}`, { signal: controller.signal })
+    userProfile.value = await res.json()
+  },
+  { immediate: true },
+)
+```
+
+### Kỳ vọng computed tự cập nhật theo giá trị không reactive
+
+```js
+// SAI: Date.now() không phải state reactive, nên currentTime đứng yên mãi ở thời điểm tạo
+const currentTime = computed(() => new Date(Date.now()).toLocaleTimeString('vi-VN'))
+```
+
+Tương tự, đọc thẳng `localStorage.getItem('theme')` hay `window.innerWidth` bên trong `computed()` cũng sẽ **không** tự cập nhật khi storage hoặc kích thước cửa sổ thay đổi.
+
+**Cách sửa:** chỉ dựa vào nguồn reactive trong `computed`. Nếu cần đồng hồ cập nhật mỗi giây hoặc theo dõi `window.innerWidth`, hãy lưu giá trị đó trong một `ref()` được cập nhật qua `setInterval` hoặc `window.addEventListener('resize', ...)` (nhớ dọn dẹp trong `onUnmounted`), rồi tính `computed` dựa trên `ref` đó.
+
+### Gán vào computed chỉ đọc hoặc lạm dụng watch thay computed
+
+Hai lỗi đối nghịch nhau nhưng đều hay xuất hiện trong cùng một dự án:
+
+- **Gán trực tiếp vào `computed` chỉ đọc:** viết `fullName.value = 'Trần An'` mà không định nghĩa `set()`. Nếu thực sự cần gán ngược, dùng writable `computed({ get, set })`; còn nếu đây là state độc lập cần người dùng chỉnh sửa tự do, hãy khai báo nó bằng `ref()`.
+- **Dùng `watch` để làm việc của `computed`:**
+
+```js
+// KÉM GỌN: dùng thêm ref + watch chỉ để tính phép nhân đồng bộ
+const price = ref(50000)
+const qty = ref(2)
+const total = ref(100000)
+
+watch([price, qty], ([newPrice, newQty]) => {
+  total.value = newPrice * newQty
+})
+
+// CHUẨN: một dòng computed, luôn đồng bộ và tự cache
+const totalClean = computed(() => price.value * qty.value)
+```
+
+Cách viết dùng `watch` bắt bạn phải nhớ đồng bộ giá trị khởi tạo ban đầu, dễ lệch nếu sau này thêm biến phụ thuộc thứ ba (ví dụ `tax`), và tạo thêm một lượt cập nhật thừa.
+
+## Bài tập ngắn
+
+Hãy tự phân tích và thử chạy ba bài tập nhỏ dưới đây (trong project Vite + Vue 3 của bạn hoặc trên [Vue SFC Playground](https://play.vuejs.org/)) trước khi mở phần gợi ý đáp án.
+
+### Bài 1 tìm và sửa bốn lỗi trong component dùng computed
+
+Đoạn `<script setup>` dưới đây có đúng **4 lỗi** liên quan đến `computed`. Hãy chỉ rõ từng lỗi và viết lại phiên bản đúng:
+
+```vue
+<script setup>
+import { computed, ref } from 'vue'
+
+const scores = ref([7, 9, 5, 10])
+const highestScore = ref(0)
+
+const sortedScores = computed(() => {
+  const sorted = scores.value.sort((a, b) => b - a)
+  highestScore.value = sorted[0] ?? 0
+  return sorted
+})
+
+const hasPassingScore = computed(() => scores.value.some((s) => s >= 5))
+
+function resetAll() {
+  if (hasPassingScore) {
+    sortedScores.value = []
+  }
+}
+</script>
+```
+
+<Accordions type="single">
+  <Accordion title="Xem đáp án gợi ý cho Bài 1">
+Bốn lỗi trong đoạn code trên:
+
+1. `scores.value.sort(...)` thay đổi trực tiếp mảng gốc `scores.value` bên trong getter. Phải sao chép trước bằng `[...scores.value].sort(...)`.
+2. `highestScore.value = sorted[0] ?? 0` là side effect ghi vào state khác ngay bên trong getter của `computed`. Hãy biến `highestScore` thành một `computed` riêng đọc từ `sortedScores.value`.
+3. `if (hasPassingScore)` thiếu `.value`, nên biểu thức luôn đúng vì `hasPassingScore` là một object. Phải viết `if (hasPassingScore.value)`.
+4. `sortedScores.value = []` cố gắng gán vào một `computed` chỉ đọc (sẽ gây cảnh báo và không xóa được dữ liệu). Muốn xóa danh sách, phải gán state gốc `scores.value = []`.
+
+Phiên bản viết lại sạch và đúng:
+
+```vue
+<script setup>
+import { computed, ref } from 'vue'
+
+const scores = ref([7, 9, 5, 10])
+
+const sortedScores = computed(() =>
+  [...scores.value].sort((a, b) => b - a),
+)
+
+const highestScore = computed(() => sortedScores.value[0] ?? 0)
+
+const hasPassingScore = computed(() => scores.value.some((s) => s >= 5))
+
+function resetAll() {
+  if (hasPassingScore.value) {
+    scores.value = []
+  }
+}
+</script>
+```
+  </Accordion>
+</Accordions>
+
+### Bài 2 dự đoán số lần chạy của computed và hàm thường
+
+Cho component sau. Không chạy code trước, hãy đếm xem sau chuỗi 4 thao tác của người dùng, dòng log `[computed]` và `[method]` mỗi dòng xuất hiện tổng cộng **bao nhiêu lần**?
+
+```vue
+<script setup>
+import { computed, ref } from 'vue'
+
+const users = ref(['An', 'Bình', 'Chi'])
+const filter = ref('')
+const darkMode = ref(false)
+
+const filteredComputed = computed(() => {
+  console.log('[computed]')
+  return users.value.filter((u) => u.toLowerCase().includes(filter.value.toLowerCase()))
+})
+
+function filteredMethod() {
+  console.log('[method]')
+  return users.value.filter((u) => u.toLowerCase().includes(filter.value.toLowerCase()))
+}
+</script>
+
+<template>
+  <p>Computed: {{ filteredComputed.length }} — {{ filteredComputed.join(', ') }}</p>
+  <p>Method: {{ filteredMethod().length }} — {{ filteredMethod().join(', ') }}</p>
+  <button type="button" @click="darkMode = !darkMode">Đổi giao diện ({{ darkMode }})</button>
+  <input v-model="filter" placeholder="Lọc tên" />
+</template>
+```
+
+Chuỗi thao tác:
+1. Trang vừa tải xong (render lần đầu).
+2. Người dùng bấm nút **Đổi giao diện** lần 1.
+3. Người dùng bấm nút **Đổi giao diện** lần 2.
+4. Người dùng gõ chữ `"a"` vào ô lọc.
+
+<Accordions type="single">
+  <Accordion title="Xem giải thích cho Bài 2">
+Tổng kết quả: **`[computed]` chạy 2 lần**, còn **`[method]` chạy 8 lần**.
+
+Chi tiết từng bước:
+1. **Render lần đầu:** `filteredComputed` được đọc 2 chỗ nhưng chỉ tính **1 lần** rồi dùng cache cho chỗ thứ hai. `filteredMethod()` bị gọi ở 2 chỗ nên chạy **2 lần**.
+2. **Bấm Đổi giao diện lần 1 (`darkMode` đổi):** template render lại vì có đọc `darkMode`. `filteredComputed` chạy **0 lần** (cache vẫn mới vì `users` và `filter` không đổi). `filteredMethod()` chạy thêm **2 lần** (tổng 4).
+3. **Bấm Đổi giao diện lần 2:** tương tự — `filteredComputed` chạy **0 lần**, `filteredMethod()` chạy thêm **2 lần** (tổng 6).
+4. **Gõ `"a"` vào ô lọc (`filter` đổi):** `filteredComputed` bị đánh dấu dirty và tính lại đúng **1 lần** (tổng 2). `filteredMethod()` chạy thêm **2 lần** (tổng 8).
+  </Accordion>
+</Accordions>
+
+### Bài 3 viết writable computed đồng bộ danh sách thẻ bằng chuỗi
+
+Giả sử component của bạn lưu danh sách thẻ bài viết dưới dạng mảng:
+
+```js
+const tags = ref(['vue', 'composition-api', 'computed'])
+```
+
+Hãy viết một **writable `computed`** tên `tagsText` để gắn với `<input v-model="tagsText" />` sao cho:
+- Khi hiển thị trong ô input (`get`), các thẻ được nối thành chuỗi ngăn cách bằng `", "` (ví dụ `"vue, composition-api, computed"`).
+- Khi người dùng nhập chuỗi mới (`set`), chuỗi được tách theo dấu phẩy `,`, cắt khoảng trắng hai đầu mỗi thẻ (`trim()`), loại bỏ các phần tử rỗng và cập nhật lại `tags.value`.
+
+<Accordions type="single">
+  <Accordion title="Xem gợi ý lời giải cho Bài 3">
+```vue
+<script setup>
+import { computed, ref } from 'vue'
+
+const tags = ref(['vue', 'composition-api', 'computed'])
+
+const tagsText = computed({
+  get() {
+    return tags.value.join(', ')
+  },
+  set(rawText) {
+    tags.value = rawText
+      .split(',')
+      .map((tag) => tag.trim())
+      .filter(Boolean)
+  },
+})
+</script>
+
+<template>
+  <label>
+    Thẻ bài viết (ngăn cách bằng dấu phẩy):
+    <input v-model.lazy="tagsText" type="text" />
+  </label>
+  <p>Mảng hiện tại: {{ tags }}</p>
+</template>
+```
+
+Mẹo nhỏ trong phần template: dùng `v-model.lazy` (cập nhật khi `change` / rời ô nhập thay vì mỗi phím bấm) giúp người dùng gõ dấu phẩy và dấu cách thoải mái mà không bị `get()` tự chuẩn hóa chuỗi lại ngay giữa chừng khi đang gõ.
+  </Accordion>
+</Accordions>
+
+## Nguồn chính thức
+
+Toàn bộ hành vi cache, tính lười, tối ưu từ Vue 3.4+, writable computed và hook gỡ lỗi trong bài được đối chiếu từ tài liệu chính thức của Vue 3:
+
+- [Computed Properties — Vue.js Guide](https://vuejs.org/guide/essentials/computed.html): hướng dẫn chính thức về `computed()`, so sánh cache giữa `computed` với method, writable computed, tham số `previous` (Vue 3.4+) và các quy tắc thực hành tốt.
+- [Reactivity API: Core (`computed`) — Vue.js API](https://vuejs.org/api/reactivity-core.html#computed): chữ ký hàm đầy đủ cho `computed` chỉ đọc, writable `computed`, kiểu TypeScript và tùy chọn `onTrack` / `onTrigger`.
+- [Reactivity in Depth — Vue.js Guide](https://vuejs.org/guide/extras/reactivity-in-depth.html#computed-debugging): giải thích cơ chế theo dõi phụ thuộc, tính lười và cách gỡ lỗi `computed` bằng `onTrack` / `onTrigger`.
+
+## Bước tiếp theo
+
+Khi đã làm chủ việc suy ra dữ liệu có cache bằng `computed()`, bước tiếp theo là xử lý các tác vụ phụ (gọi API, dọn dẹp tác vụ cũ) khi state thay đổi và đóng gói logic reactive tái sử dụng:
+
+<Cards>
+  <Card
+    title="watch và watchEffect"
+    href="/docs/reactivity-va-composition-api/watch-va-watcheffect"
+    description="Chọn nguồn theo dõi, xử lý side effect bất đồng bộ và dọn dẹp tác vụ cũ đúng lúc."
+  />
+  <Card
+    title="ref và reactive"
+    href="/docs/reactivity-va-composition-api/ref-va-reactive"
+    description="Ôn lại cách chọn state gốc, quy tắc unwrap và bốn tình huống làm mất liên kết reactivity."
+  />
+  <Card
+    title="Composables"
+    href="/docs/reactivity-va-composition-api/composables"
+    description="Kết hợp ref, computed và watch thành hàm tái sử dụng gọn gàng giữa nhiều component."
+  />
+  <Card
+    title="Lỗi reactivity thường gặp"
+    href="/docs/go-loi/loi-reactivity"
+    description="Khoanh vùng nhanh nguyên nhân khi state đổi nhưng giao diện hoặc computed không cập nhật."
+  />
+</Cards>

@@ -3,8 +3,1315 @@ title: "Props và emits"
 description: "Truyền dữ liệu xuống và báo thay đổi lên qua hợp đồng rõ ràng giữa parent và child."
 ---
 
-Truyền dữ liệu xuống và báo thay đổi lên qua hợp đồng rõ ràng giữa parent và child.
+import { Accordion, Accordions } from 'fumadocs-ui/components/accordion';
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
+import { TypeTable } from 'fumadocs-ui/components/type-table';
+
+Hình dung bạn đang tách một trang quản lý công việc dài hàng trăm dòng thành hai phần: bảng danh sách `TaskBoard.vue` ở ngoài và từng thẻ công việc `TaskCard.vue` ở bên trong. Vừa tách xong, hai câu hỏi lập tức xuất hiện: làm sao đưa tiêu đề, mức ưu tiên, trạng thái hoàn thành từ bảng xuống thẻ; và khi người dùng bấm nút "Hoàn thành" trên thẻ, làm sao báo ngược lên bảng để cập nhật danh sách mà không sửa lung tung dữ liệu của cha?
+
+Vue 3 trả lời câu hỏi đó bằng cặp cơ chế **props** (dữ liệu truyền một chiều từ cha xuống con) và **emits** (sự kiện tùy chỉnh con phát ngược lên cho cha). Ghép lại, chúng tạo thành một **hợp đồng giao diện** (component contract) rõ ràng: nhìn vào đầu file của một component con, bạn biết ngay nó nhận đầu vào gì và có thể phát ra những tín hiệu nào. Bài này đi trọn một ví dụ bảng công việc bằng `<script setup>` để bạn nắm chắc cách khai báo, xác thực, giữ tính một chiều và tránh các lỗi thực tế khi dùng `defineProps` và `defineEmits`.
 
 <Callout type="info">
-  Đây là bài khung. Nội dung, ví dụ và bài thực hành sẽ được bổ sung ở lượt biên soạn chi tiết.
+  Toàn bộ ví dụ trong bài dùng Vue 3 Composition API với `<script setup>`. Bạn nên nắm trước `ref()`, `computed()` và sự kiện DOM từ [ref và reactive](../reactivity-va-composition-api/ref-va-reactive.mdx), [Giá trị dẫn xuất với computed](../reactivity-va-composition-api/computed.mdx) và [Sự kiện và v-model](../template-va-bieu-mau/su-kien-va-v-model.mdx). Liên kết hai chiều với `defineModel()` được trình bày riêng ở [Component v-model](./component-v-model.mdx), còn định kiểu TypeScript sâu và kiểm tra với `vue-tsc` nằm ở [Vue và TypeScript](../typescript-va-kiem-thu/vue-va-typescript.mdx).
 </Callout>
+
+## Mục lục
+
+- [Hợp đồng giữa parent và child trong Vue 3](#hợp-đồng-giữa-parent-và-child-trong-vue-3)
+  - [Luồng dữ liệu một chiều Props Down Events Up](#luồng-dữ-liệu-một-chiều-props-down-events-up)
+  - [Bản đồ ví dụ chính TaskBoard và TaskCard](#bản-đồ-ví-dụ-chính-taskboard-và-taskcard)
+- [Truyền dữ liệu xuống bằng props](#truyền-dữ-liệu-xuống-bằng-props)
+  - [Khai báo defineProps và quy tắc đặt tên](#khai-báo-defineprops-và-quy-tắc-đặt-tên)
+  - [Giá trị tĩnh, giá trị động và boolean casting](#giá-trị-tĩnh-giá-trị-động-và-boolean-casting)
+  - [Xác thực kiểu, giá trị mặc định và kiểm tra phòng thủ](#xác-thực-kiểu-giá-trị-mặc-định-và-kiểm-tra-phòng-thủ)
+  - [Reactive Props Destructure từ Vue 3.5](#reactive-props-destructure-từ-vue-35)
+- [Giữ nguyên tính chỉ đọc của props](#giữ-nguyên-tính-chỉ-đọc-của-props)
+  - [Khi con cần chuyển đổi hoặc tạo bản nháp từ prop](#khi-con-cần-chuyển-đổi-hoặc-tạo-bản-nháp-từ-prop)
+  - [Truyền nhiều prop với v-bind và ranh giới đóng gói](#truyền-nhiều-prop-với-v-bind-và-ranh-giới-đóng-gói)
+- [Báo thay đổi lên bằng emits](#báo-thay-đổi-lên-bằng-emits)
+  - [Khai báo defineEmits và truyền payload](#khai-báo-defineemits-và-truyền-payload)
+  - [Xác thực payload sự kiện và phòng thủ ở component cha](#xác-thực-payload-sự-kiện-và-phòng-thủ-ở-component-cha)
+  - [Không nổi bọt và tác động tới fallthrough listener](#không-nổi-bọt-và-tác-động-tới-fallthrough-listener)
+- [Ví dụ hoàn chỉnh bảng công việc TaskBoard và TaskCard](#ví-dụ-hoàn-chỉnh-bảng-công-việc-taskboard-và-taskcard)
+- [Lỗi hay gặp và cách tránh](#lỗi-hay-gặp-và-cách-tránh)
+  - [Sửa ngầm thuộc tính bên trong object hoặc mảng prop](#sửa-ngầm-thuộc-tính-bên-trong-object-hoặc-mảng-prop)
+  - [Quên dấu hai chấm khi truyền số, boolean hoặc object](#quên-dấu-hai-chấm-khi-truyền-số-boolean-hoặc-object)
+  - [Dùng trực tiếp mảng hoặc object làm default thay vì factory function](#dùng-trực-tiếp-mảng-hoặc-object-làm-default-thay-vì-factory-function)
+  - [Quên khai báo sự kiện trùng tên DOM trong defineEmits](#quên-khai-báo-sự-kiện-trùng-tên-dom-trong-defineemits)
+- [Bài tập ngắn](#bài-tập-ngắn)
+- [Nguồn chính thức](#nguồn-chính-thức)
+- [Bước tiếp theo](#bước-tiếp-theo)
+
+## Hợp đồng giữa parent và child trong Vue 3
+
+### Luồng dữ liệu một chiều Props Down Events Up
+
+Để dễ hình dung, hãy nghĩ đến quầy bếp và nhân viên phục vụ ở quán ăn. Bảng thực đơn và sổ đơn hàng nằm ở quầy (component cha — **parent**). Nhân viên phục vụ (component con — **child**) nhận tờ phiếu ghi sẵn món và bàn từ quầy để phục vụ khách, chứ không tự ý lấy bút gạch sửa thẳng vào sổ tổng của quầy. Khi khách muốn đổi món hoặc hủy món, phục vụ quay lại báo với quầy; quầy kiểm tra bếp còn nguyên liệu không rồi mới cập nhật sổ tổng và in lại phiếu mới.
+
+Điểm mà phép so sánh này dừng lại là trong Vue, mỗi khi state ở cha đổi, Vue tự động đồng bộ lại giá trị prop xuống mọi component con đang đọc nó mà bạn không phải tự "in phiếu" thủ công.
+
+Quy tắc này được gọi là **one-way data flow** (luồng dữ liệu một chiều), hay ngắn gọn hơn là **Props Down, Events Up**:
+
+- **Props đi xuống:** component cha sở hữu state gốc (`tasks`, `locked`) và truyền từng mảnh dữ liệu cần thiết xuống con qua props.
+- **Emits đi lên:** component con không sửa trực tiếp dữ liệu nhận được. Thay vào đó, nó phát sự kiện kèm thông tin cần thiết (**payload**) lên cha để cha quyết định có cập nhật state hay không.
+
+Sơ đồ luồng dưới đây minh họa vòng đời một thao tác giữa `TaskBoard.vue` và `TaskCard.vue`. Bạn có thể chuyển qua lại hai kịch bản để thấy rõ vai trò kiểm soát của component cha: khi hợp lệ, cha mới cập nhật state rồi đẩy prop mới xuống; khi đang khóa chỉnh sửa, cha từ chối ngay tại handler và không chạm vào state.
+
+```d2 mode=flow layout=dagre title="Luồng dữ liệu một chiều giữa TaskBoard (cha) và TaskCard (con)"
+# @flow
+# scenarios:
+#   - id: valid-update
+#     label: Cập nhật hợp lệ (đổi trạng thái hoàn thành)
+#     steps:
+#       - edge: "(user -> card)[0]"
+#         description: Người dùng bấm nút Đánh dấu hoàn thành trên thẻ TaskCard.
+#       - edge: "(card -> board)[0]"
+#         description: TaskCard không tự sửa prop done mà phát sự kiện emit('toggleDone', id) lên TaskBoard.
+#       - edge: "(board -> state)[0]"
+#         description: Handler ở TaskBoard kiểm tra điều kiện hợp lệ (không bị locked) rồi cập nhật mảng tasks.
+#       - edge: "(state -> card)[0]"
+#         description: Vue phát hiện state gốc đổi và tự truyền prop done mới xuống TaskCard.
+#       - edge: "(card -> user)[0]"
+#         description: TaskCard render lại với giao diện đã hoàn thành.
+#   - id: rejected-update
+#     label: Cha từ chối cập nhật (đang bật chế độ locked)
+#     steps:
+#       - edge: "(user -> card)[0]"
+#         description: Người dùng bấm đổi mức ưu tiên khi bảng đang bị khóa chốt sprint.
+#       - edge: "(card -> board)[0]"
+#         description: TaskCard vẫn chỉ báo yêu cầu lên cha qua emit('changePriority', payload).
+#       - edge: "(board -> card)[0]"
+#         description: Handler ở TaskBoard thấy locked = true nên bỏ qua cập nhật, không đụng tới state tasks.
+#       - edge: "(card -> user)[0]"
+#         description: TaskCard giữ nguyên giao diện theo prop cũ do cha truyền xuống.
+# @endflow
+direction: right
+
+user: "Người dùng"
+card: "TaskCard.vue\n(Component con)"
+board: "TaskBoard.vue\n(Handler ở cha)"
+state: "tasks state\n(Nguồn dữ liệu gốc)" {shape: cylinder}
+
+user -> card: "1. Tương tác trên thẻ"
+card -> board: "2. emit(event, payload)"
+board -> state: "3. Kiểm tra & cập nhật state"
+state -> card: "4. Truyền prop mới xuống"
+board -> card: "Từ chối (giữ prop cũ)"
+card -> user: "5. Hiển thị giao diện"
+```
+
+Lợi ích lớn nhất của luồng một chiều hiện ra ngay khi ứng dụng có lỗi dữ liệu. Nếu một đầu việc đột nhiên biến mất hoặc bị đổi mức ưu tiên sai, bạn không phải đi lục tung 15 component con để đoán chỗ nào đã sửa ngầm mảng `tasks`. Mọi thao tác ghi vào `tasks` đều tập trung tại các hàm handler của `TaskBoard.vue`.
+
+### Bản đồ ví dụ chính TaskBoard và TaskCard
+
+Xuyên suốt bài này, bạn sẽ xây dựng từng phần của hai file SFC (Single-File Component):
+
+- **`TaskBoard.vue` (Parent):** giữ danh sách `tasks` (mảng đầu việc) và cờ `locked` (khóa bảng khi đang chốt kế hoạch). Component cha quyết định cách thêm, đổi trạng thái, đổi mức ưu tiên hoặc xóa đầu việc.
+- **`TaskCard.vue` (Child):** chỉ chịu trách nhiệm hiển thị một đầu việc duy nhất và phát sự kiện khi người dùng tương tác.
+
+Trước khi viết code, hãy nhìn nhanh hợp đồng của `TaskCard.vue`. Tách rõ hai chiều dữ liệu ngay trên giấy thế này giúp component gọn và dễ dùng lại ở nhiều màn hình khác nhau:
+
+<TypeTable
+  type={{
+    id: {
+      description: 'Mã định danh duy nhất của đầu việc, dùng kèm trong mọi sự kiện phát lên cha.',
+      type: 'string',
+      required: true,
+    },
+    title: {
+      description: 'Tiêu đề hiển thị của đầu việc.',
+      type: 'string',
+      required: true,
+    },
+    priority: {
+      description: 'Mức ưu tiên, chỉ chấp nhận các giá trị trong tập cho phép.',
+      type: "'low' | 'medium' | 'high'",
+      default: "'medium'",
+    },
+    done: {
+      description: 'Trạng thái đã hoàn thành hay chưa.',
+      type: 'boolean',
+      default: 'false',
+    },
+    tags: {
+      description: 'Danh sách nhãn phân loại của đầu việc.',
+      type: 'string[]',
+      default: '() => []',
+    },
+    dueDate: {
+      description: 'Hạn hoàn thành dạng chuỗi ngắn (ví dụ 2026-05-10), có thể bỏ trống.',
+      type: 'string',
+      default: "''",
+    },
+    locked: {
+      description: 'Khóa các thao tác thay đổi trên thẻ khi bảng đang ở chế độ chỉ đọc.',
+      type: 'boolean',
+      default: 'false',
+    },
+    docUrl: {
+      description: 'Liên kết tài liệu tham khảo tùy chọn; chỉ mở khi giao thức hợp lệ (https/http).',
+      type: 'string',
+      default: "''",
+    },
+  }}
+/>
+
+Về chiều ngược lại, `TaskCard.vue` chỉ phát đúng ba sự kiện lên cha: `toggleDone`, `changePriority`, và `deleteTask`. Nếu sau này bạn cần mở rộng cho phép cha chèn thêm nút hoặc nội dung HTML tùy ý vào trong thẻ, đó là việc của [Slots](./slots.mdx); còn nếu cần đồng bộ hai chiều kiểu ô nhập liệu, bạn sẽ dùng `defineModel()` ở bài [Component v-model](./component-v-model.mdx).
+
+## Truyền dữ liệu xuống bằng props
+
+### Khai báo defineProps và quy tắc đặt tên
+
+Trong `<script setup>`, bạn khai báo danh sách props bằng **`defineProps()`**. Đây là một **compiler macro** (chỉ thị biên dịch riêng của trình biên dịch Vue SFC): bạn không cần `import { defineProps } from 'vue'`, và phải gọi nó ở cấp cao nhất ngay trong `<script setup>` (không đặt bên trong `if` hay bên trong một hàm con).
+
+Vue hỗ trợ hai cách viết `defineProps()`: dạng mảng chuỗi ngắn gọn và dạng object có khai báo kiểu/xác thực. Trong dự án thực tế, mình khuyên **luôn dùng dạng object** (hoặc dạng khai báo kiểu TypeScript nếu dự án dùng `<script setup lang="ts">`) thay vì dạng mảng, vì người đọc nhìn vào là biết ngay kiểu dữ liệu và trường nào bắt buộc.
+
+<Tabs items={['JavaScript (Runtime declaration)', 'TypeScript (Type-based, giới thiệu nhanh)']}>
+  <Tab value="JavaScript (Runtime declaration)">
+```vue
+<!-- TaskCard.vue -->
+<script setup>
+const props = defineProps({
+  id: {
+    type: String,
+    required: true,
+  },
+  title: {
+    type: String,
+    required: true,
+  },
+  dueDate: {
+    type: String,
+    default: '',
+  },
+  done: {
+    type: Boolean,
+    default: false,
+  },
+})
+</script>
+
+<template>
+  <article>
+    <h3>{{ props.title }}</h3>
+    <p v-if="dueDate">Hạn chót: {{ dueDate }}</p>
+  </article>
+</template>
+```
+  </Tab>
+  <Tab value="TypeScript (Type-based, giới thiệu nhanh)">
+```vue
+<!-- TaskCard.vue (Vue 3.5+ hỗ trợ đặt giá trị mặc định ngay khi destructure) -->
+<script setup lang="ts">
+const {
+  id,
+  title,
+  dueDate = '',
+  done = false,
+} = defineProps<{
+  id: string
+  title: string
+  dueDate?: string
+  done?: boolean
+}>()
+</script>
+
+<template>
+  <article>
+    <h3>{{ title }}</h3>
+    <p v-if="dueDate">Hạn chót: {{ dueDate }}</p>
+  </article>
+</template>
+```
+  </Tab>
+</Tabs>
+
+Trong `<template>`, mọi prop đã khai báo trong `defineProps()` đều dùng được trực tiếp theo tên (`{{ dueDate }}`), kể cả khi bạn gán kết quả cho biến `const props = defineProps(...)`. Trong `<script setup>`, nếu gán vào `props`, bạn đọc qua `props.dueDate` để giữ nguyên liên kết reactive.
+
+Về **quy tắc đặt tên**, Vue khuyến nghị một cặp quy ước nhất quán để khớp tự nhiên với cả JavaScript lẫn HTML:
+
+- Trong `<script setup>`, khai báo tên prop theo **`camelCase`** (`dueDate`, `docUrl`). Tên biến JavaScript hợp lệ nên bạn không cần bọc dấu nháy.
+- Trong `<template>` của component cha, truyền prop theo **`kebab-case`** (`:due-date="..."`, `:doc-url="..."`). Vue tự động ánh xạ `due-date` sang `dueDate`, và cách viết này hài hòa với chuẩn thuộc tính HTML vốn không phân biệt hoa thường.
+
+```vue
+<!-- TaskBoard.vue -->
+<template>
+  <TaskCard
+    :id="task.id"
+    :title="task.title"
+    :due-date="task.dueDate"
+    :done="task.done"
+  />
+</template>
+```
+
+### Giá trị tĩnh, giá trị động và boolean casting
+
+Khi truyền prop từ cha xuống con, dấu hai chấm `:` (viết tắt của `v-bind:`) quyết định Vue xem giá trị bên phải là **chuỗi văn bản thuần** hay **biểu thức JavaScript**.
+
+- **Không có `:`** (`title="Viết bài Props"`): Vue luôn truyền một `String` tĩnh.
+- **Có `:`** (`:done="false"`, `:tags="['ui', 'vue']"`, `:priority="task.priority"`): Vue đánh giá biểu thức JavaScript rồi truyền đúng kiểu dữ liệu tương ứng (`Boolean`, `Array`, `Number`, `Object`, hoặc biến reactive).
+
+Một quy tắc đặc biệt rất tiện nhưng cũng hay gây bất ngờ là **boolean casting** (tự ép kiểu boolean). Khi một prop khai báo kiểu `Boolean` (ví dụ `locked: { type: Boolean, default: false }`), bạn có thể viết tên thuộc tính không kèm giá trị giống thuộc tính HTML chuẩn như `disabled`:
+
+```vue
+<!-- Cả hai dòng dưới đều truyền locked = true -->
+<TaskCard id="t-1" title="Chốt kế hoạch" locked />
+<TaskCard id="t-1" title="Chốt kế hoạch" :locked="true" />
+
+<!-- Bỏ qua thuộc tính: locked nhận giá trị mặc định false -->
+<TaskCard id="t-2" title="Cập nhật tài liệu" />
+```
+
+Ngược lại, nếu bạn vô tình viết `locked="false"` (thiếu dấu `:`), Vue sẽ truyền chuỗi `"false"` chứ không phải giá trị boolean `false`. Chuỗi khác rỗng trong JavaScript luôn là truthy, đồng thời Vue sẽ bắn cảnh báo sai kiểu ở môi trường phát triển.
+
+<Callout type="info" title="Khi prop chấp nhận cả Boolean lẫn String">
+  Nếu một prop khai báo mảng kiểu `type: [Boolean, String]`, thứ tự trong mảng quyết định kết quả ép kiểu khi cha viết thuộc tính rỗng (ví dụ `<TaskCard locked />`). Đặt `Boolean` trước `String` sẽ ép chuỗi rỗng thành `true`; đặt `String` trước `Boolean` sẽ giữ nguyên chuỗi rỗng `""`.
+</Callout>
+
+### Xác thực kiểu, giá trị mặc định và kiểm tra phòng thủ
+
+Một hợp đồng component tốt không chỉ liệt kê tên prop mà còn nói rõ ràng buộc của từng giá trị. Với dạng khai báo object của `defineProps()`, bạn có bốn công cụ chính:
+
+1. **`type`:** chấp nhận các hàm khởi tạo gốc của JavaScript (`String`, `Number`, `Boolean`, `Array`, `Object`, `Date`, `Function`, `Symbol`), một class tự định nghĩa, hoặc mảng nhiều kiểu (như `[String, Number]`).
+2. **`required: true`:** báo lỗi cảnh báo ngay trong console lúc phát triển nếu component cha quên truyền prop này.
+3. **`default`:** giá trị dùng khi cha không truyền prop hoặc truyền `undefined`. Với kiểu `Object` hoặc `Array`, bạn **bắt buộc phải viết dưới dạng factory function** (`default: () => []`) để mỗi thẻ `TaskCard` nhận một mảng/object riêng biệt, không dùng chung một tham chiếu duy nhất.
+4. **`validator(value, props)`:** hàm kiểm tra tùy chỉnh trả về `true` nếu hợp lệ và `false` nếu sai. Từ Vue 3.4 trở đi, tham số thứ hai `props` truyền vào toàn bộ đối tượng props hiện tại để bạn kiểm tra ràng buộc liên quan giữa nhiều prop với nhau.
+
+Dưới đây là cách khai báo đầy đủ cho `TaskCard.vue`, kết hợp kiểm tra **allowlist** (danh sách giá trị được phép tường minh) cho `priority` và kiểm tra giao thức an toàn cho liên kết `docUrl`. Vue đưa cấu hình `defineProps()` ra phạm vi module, nên đặt hằng số và hàm dùng trong `validator` ở `<script>` thường, không đặt trong `<script setup>`.
+
+```vue
+<!-- TaskCard.vue -->
+<script>
+const ALLOWED_PRIORITIES = ['low', 'medium', 'high']
+
+function isSafeHttpUrl(rawUrl) {
+  if (!rawUrl) return true
+  try {
+    const parsed = new URL(rawUrl)
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:'
+  } catch {
+    return false
+  }
+}
+</script>
+
+<script setup>
+import { computed } from 'vue'
+
+const props = defineProps({
+  id: {
+    type: String,
+    required: true,
+  },
+  title: {
+    type: String,
+    required: true,
+  },
+  priority: {
+    type: String,
+    default: 'medium',
+    validator(value) {
+      return ALLOWED_PRIORITIES.includes(value)
+    },
+  },
+  done: {
+    type: Boolean,
+    default: false,
+  },
+  tags: {
+    type: Array,
+    // Luôn dùng factory function để mỗi instance TaskCard có mảng riêng
+    default: () => [],
+  },
+  dueDate: {
+    type: String,
+    default: '',
+  },
+  locked: {
+    type: Boolean,
+    default: false,
+  },
+  docUrl: {
+    type: String,
+    default: '',
+    validator(value) {
+      return isSafeHttpUrl(value)
+    },
+  },
+})
+
+// Phòng thủ lúc chạy thực tế: chỉ xuất href khi URL vượt qua kiểm tra giao thức
+const safeDocUrl = computed(() => (isSafeHttpUrl(props.docUrl) ? props.docUrl : ''))
+</script>
+```
+
+Có một chi tiết quan trọng bạn không nên bỏ qua: **hệ thống xác thực runtime của `defineProps` chỉ chạy trong môi trường phát triển và chỉ in cảnh báo ra console**. Ở bản build production, Vue lược bỏ các kiểm tra `type` và `validator` để giảm dung lượng gói tải về; kể cả ở môi trường dev, Vue cũng không ném lỗi để chặn component render.
+
+Nói ngắn gọn: hãy xem `validator` trong `defineProps` là lớp cảnh báo sớm cho lập trình viên, còn với các ranh giới cần phòng thủ thật lúc chạy (như URL bên ngoài đưa vào thuộc tính `:href` của thẻ `<a>`), hãy luôn lọc bằng một `computed` kiểm tra allowlist giao thức `https:`/`http:` như `safeDocUrl` ở trên. Nếu `docUrl` không hợp lệ, thẻ `<a>` đơn giản không được render.
+
+### Reactive Props Destructure từ Vue 3.5
+
+Trước Vue 3.5, nếu bạn viết `const { title, priority } = defineProps(...)`, JavaScript sẽ tách thẳng hai chuỗi tại thời điểm khởi tạo và cắt đứt liên kết reactive. Khi component cha đổi `priority`, biến `priority` bên trong `<script setup>` vẫn giữ giá trị cũ.
+
+Từ **Vue 3.5 trở đi**, tính năng **Reactive Props Destructure** (phân rã props vẫn giữ reactivity) được bật mặc định. Trình biên dịch Vue tự động chuyển các chỗ đọc biến đã phân rã thành `props.priority` ở đầu ra biên dịch. Nhờ đó, code ngắn gọn hơn và bạn đặt giá trị mặc định bằng cú pháp chuẩn JavaScript rất tự nhiên:
+
+```vue
+<!-- Yêu cầu Vue 3.5+ -->
+<script setup>
+import { computed, watch } from 'vue'
+
+const {
+  title,
+  priority = 'medium',
+  done = false,
+} = defineProps({
+  title: { type: String, required: true },
+  priority: String,
+  done: Boolean,
+})
+
+// Hoạt động reactive bình thường vì trình biên dịch tự viết lại thành props.priority
+const priorityLabel = computed(() => {
+  const labels = { low: 'Thấp', medium: 'Trung bình', high: 'Cao' }
+  return labels[priority] ?? 'Trung bình'
+})
+
+// Quan trọng: khi truyền vào watch() hoặc composable, vẫn phải bọc bằng getter
+watch(
+  () => priority,
+  (nextPriority, prevPriority) => {
+    console.log(`Đổi mức ưu tiên của "${title}": ${prevPriority} -> ${nextPriority}`)
+  },
+)
+</script>
+```
+
+Mình khuyên hai quy tắc dễ nhớ nếu bạn dùng Reactive Props Destructure trên Vue 3.5+:
+
+- Khi đọc trong `<template>` hoặc bên trong `computed(() => ...)`, dùng thẳng tên biến `priority` là đủ.
+- Khi truyền vào `watch(...)` hoặc vào một hàm/composable bên ngoài (như `useDeadlineAlert(() => dueDate)`), **luôn bọc trong hàm getter `() => priority`**. Nếu truyền thẳng `watch(priority, ...)`, bạn chỉ đang truyền một chuỗi tĩnh vào `watch`, không phải nguồn reactive.
+
+Nếu dự án của bạn vẫn đang chạy Vue 3.4 trở xuống (chưa bật tính năng này), hãy giữ nguyên cách truy cập `props.priority` thay vì destructure.
+
+## Giữ nguyên tính chỉ đọc của props
+
+Mọi prop nhận vào component con đều có tính **chỉ đọc ở tầng ngoài** (shallow readonly). Nếu bạn viết `props.done = true` trong `TaskCard.vue`, Vue sẽ từ chối gán và bắn cảnh báo ngay trong console. Vậy khi component con thực sự cần biến đổi dữ liệu nhận từ prop thì làm sao?
+
+### Khi con cần chuyển đổi hoặc tạo bản nháp từ prop
+
+Trong thực tế, nhu cầu "muốn sửa prop ở con" gần như luôn rơi vào một trong hai tình huống sau, và mỗi tình huống đều có cách xử lý sạch mà không phá luồng một chiều:
+
+1. **Con chỉ cần hiển thị giá trị dẫn xuất từ prop** (ví dụ đổi `'high'` thành nhãn tiếng Việt `'Cao'`, chuẩn hóa danh sách nhãn, hoặc đếm số nhãn): dùng **`computed()`**. Giá trị mới tự cập nhật mỗi khi prop từ cha thay đổi và hoàn toàn không tạo state dư thừa.
+2. **Con cần giữ bản nháp cục bộ để người dùng sửa tạm** (ví dụ mở chế độ sửa nhanh tiêu đề ngay trên `TaskCard`, gõ xong mới bấm "Lưu" để báo cha): sao chép prop vào một **`ref()` cục bộ** làm giá trị khởi tạo.
+
+```vue
+<!-- Trích đoạn trong TaskCard.vue -->
+<script setup>
+import { computed, ref, watch } from 'vue'
+
+const props = defineProps({
+  id: { type: String, required: true },
+  title: { type: String, required: true },
+  priority: { type: String, default: 'medium' },
+})
+
+const emit = defineEmits(['renameTask'])
+
+// Tình huống 1: giá trị dẫn xuất chỉ đọc -> luôn dùng computed
+const priorityBadgeText = computed(() => {
+  const map = { low: 'Ưu tiên thấp', medium: 'Trung bình', high: 'Ưu tiên cao' }
+  return map[props.priority] ?? 'Trung bình'
+})
+
+// Tình huống 2: bản nháp cục bộ chỉ phục vụ lúc đang sửa
+const isEditing = ref(false)
+const draftTitle = ref(props.title)
+
+// Đồng bộ lại bản nháp nếu cha cập nhật title khi người dùng không đang gõ
+watch(
+  () => props.title,
+  (nextTitle) => {
+    if (!isEditing.value) {
+      draftTitle.value = nextTitle
+    }
+  },
+)
+
+function startEdit() {
+  draftTitle.value = props.title
+  isEditing.value = true
+}
+
+function submitEdit() {
+  const cleaned = draftTitle.value.trim()
+  if (cleaned && cleaned !== props.title) {
+    emit('renameTask', { id: props.id, title: cleaned })
+  }
+  isEditing.value = false
+}
+</script>
+```
+
+Nhìn kỹ vai trò của `draftTitle`: nó chỉ thuộc sở hữu riêng của `TaskCard` trong lúc người dùng đang gõ thử. Khi bấm "Lưu", `TaskCard` không tự sửa `props.title` mà phát `renameTask` kèm `{ id, title: cleaned }` lên cha; nếu người dùng bấm "Hủy", `draftTitle` bị bỏ đi và dữ liệu gốc ở `TaskBoard` không hề bị vấy bẩn.
+
+### Truyền nhiều prop với v-bind và ranh giới đóng gói
+
+Khi dữ liệu ở cha nằm gọn trong một object `task` có tên thuộc tính trùng khớp với props của `TaskCard`, Vue cho phép bạn trải toàn bộ các khóa của object đó bằng `v-bind` không kèm tên thuộc tính:
+
+```vue
+<!-- Cách trải toàn bộ thuộc tính của object task -->
+<TaskCard v-bind="task" :locked="locked" />
+
+<!-- Tương đương với việc truyền rời từng prop -->
+<TaskCard
+  :id="task.id"
+  :title="task.title"
+  :priority="task.priority"
+  :done="task.done"
+  :tags="task.tags"
+  :due-date="task.dueDate"
+  :doc-url="task.docUrl"
+  :locked="locked"
+/>
+```
+
+`v-bind="task"` nhìn gọn mắt, nhưng có một điểm cần cân nhắc: mọi thuộc tính có trong `task` mà **không** được khai báo trong `defineProps` của `TaskCard` (chẳng hạn `internalAuditId` hoặc `createdBy`) sẽ trở thành **fallthrough attributes** và tự động gắn lên thẻ gốc `<article>` dưới dạng thuộc tính HTML ngoài ý muốn.
+
+Mình khuyên mặc định **truyền tường minh từng prop** (hoặc truyền một prop `task` nếu component thực sự gắn chặt với mô hình domain đó) để nhìn vào template của cha là thấy rõ hợp đồng dữ liệu. Chỉ dùng `v-bind="obj"` khi bạn kiểm soát chắc chắn object nguồn chỉ chứa đúng các trường mà component con mong đợi.
+
+## Báo thay đổi lên bằng emits
+
+Nếu props là kênh đọc từ cha xuống con, thì **emits** là kênh báo hiệu từ con lên cha. Component con không cần biết cha lưu dữ liệu trong `ref`, Pinia hay gửi thẳng lên máy chủ — nó chỉ cần phát đúng tên sự kiện kèm payload đã thỏa thuận.
+
+### Khai báo defineEmits và truyền payload
+
+Trong `<script setup>`, bạn khai báo danh sách sự kiện mà component có thể phát bằng compiler macro **`defineEmits()`** (cũng không cần import từ `'vue'`). Macro này trả về hàm `emit` để bạn gọi trong logic `<script setup>`.
+
+```vue
+<!-- TaskCard.vue -->
+<script setup>
+const props = defineProps({
+  id: { type: String, required: true },
+  done: { type: Boolean, default: false },
+  priority: { type: String, default: 'medium' },
+  locked: { type: Boolean, default: false },
+})
+
+const emit = defineEmits(['toggleDone', 'changePriority', 'deleteTask'])
+
+function onToggleClick() {
+  if (props.locked) return
+  // Với 1 tham số đơn giản, truyền trực tiếp id là đủ rõ
+  emit('toggleDone', props.id)
+}
+
+function onPriorityChange(event) {
+  if (props.locked) return
+  // Với từ 2 thông tin trở lên, gom vào một payload object dễ đọc và dễ mở rộng
+  emit('changePriority', {
+    id: props.id,
+    priority: event.target.value,
+  })
+}
+</script>
+
+<template>
+  <div>
+    <button type="button" :disabled="locked" @click="onToggleClick">
+      {{ done ? 'Mở lại' : 'Hoàn thành' }}
+    </button>
+
+    <select :value="priority" :disabled="locked" @change="onPriorityChange">
+      <option value="low">Thấp</option>
+      <option value="medium">Trung bình</option>
+      <option value="high">Cao</option>
+    </select>
+
+    <!-- Có thể gọi trực tiếp $emit trong template cho thao tác một dòng -->
+    <button type="button" :disabled="locked" @click="$emit('deleteTask', id)">
+      Xóa
+    </button>
+  </div>
+</template>
+```
+
+Ở component cha `TaskBoard.vue`, bạn lắng nghe sự kiện tùy chỉnh bằng cú pháp `@ten-su-kien` giống hệt sự kiện DOM:
+
+```vue
+<!-- TaskBoard.vue -->
+<template>
+  <TaskCard
+    v-for="task in tasks"
+    :key="task.id"
+    :id="task.id"
+    :title="task.title"
+    :priority="task.priority"
+    :done="task.done"
+    :locked="locked"
+    @toggle-done="handleToggleDone"
+    @change-priority="handleChangePriority"
+    @delete-task="handleDeleteTask"
+  />
+</template>
+```
+
+Về **quy tắc đặt tên sự kiện**, Vue tự động chuyển đổi từ `camelCase` khi phát (`emit('toggleDone', ...)`) sang `kebab-case` khi lắng nghe trong template (`@toggle-done="..."`). Tuy nhiên, chiều ngược lại không tự chuyển sang listener `camelCase` khi bạn phát bằng `kebab-case` ở một số ngữ cảnh nhất định. Vì vậy, cách nhất quán và ít lỗi nhất là **khai báo và gọi `emit()` bằng `camelCase` trong JavaScript** (`toggleDone`, `changePriority`), còn **trong `<template>` của cha luôn lắng nghe bằng `kebab-case`** (`@toggle-done`, `@change-priority`).
+
+Về **thiết kế payload**, mình khuyên một nguyên tắc gọn: nếu sự kiện chỉ mang đúng một giá trị định danh (như `id` trong `toggleDone` hay `deleteTask`), truyền thẳng một tham số là đẹp nhất. Ngay khi cần mang từ hai thông tin trở lên (như `id` và `priority`), hãy gom thành một object `{ id, priority }` thay vì truyền nhiều tham số rời theo vị trí; sau này bạn thêm trường `reason` cũng không làm vỡ thứ tự tham số ở các component cha đang lắng nghe.
+
+### Xác thực payload sự kiện và phòng thủ ở component cha
+
+Tương tự `defineProps`, `defineEmits` hỗ trợ cú pháp object để gắn hàm kiểm tra payload trước khi phát sự kiện. Gán `null` cho sự kiện không cần kiểm tra, hoặc viết một hàm nhận đúng các đối số của `emit(...)` và trả về `true`/`false`:
+
+```vue
+<!-- TaskCard.vue -->
+<script>
+const ALLOWED_PRIORITIES = ['low', 'medium', 'high']
+</script>
+
+<script setup>
+const emit = defineEmits({
+  toggleDone(id) {
+    return typeof id === 'string' && id.length > 0
+  },
+  changePriority(payload) {
+    if (!payload || typeof payload !== 'object') return false
+    return (
+      typeof payload.id === 'string' &&
+      payload.id.length > 0 &&
+      ALLOWED_PRIORITIES.includes(payload.priority)
+    )
+  },
+  deleteTask: null,
+})
+</script>
+```
+
+Một lần nữa, hãy nhớ đúng bản chất của validator trong `defineEmits`: khi hàm kiểm tra trả về `false`, Vue **chỉ in cảnh báo ở môi trường dev chứ không chặn sự kiện phát lên cha**. Vì vậy, component cha — nơi nắm giữ nguồn dữ liệu gốc — vẫn cần tự kiểm tra điều kiện nghiệp vụ trước khi ghi vào state:
+
+```js
+// Trong TaskBoard.vue
+const ALLOWED_PRIORITIES = new Set(['low', 'medium', 'high'])
+
+function handleChangePriority({ id, priority }) {
+  if (locked.value) return
+  if (!ALLOWED_PRIORITIES.has(priority)) return
+
+  const target = tasks.value.find((item) => item.id === id)
+  if (!target) return
+
+  target.priority = priority
+}
+```
+
+Viết thêm hai dòng guard ở đầu handler giúp trạng thái ở cha luôn nhất quán ngay cả khi sau này một component con khác tái sử dụng cùng handler đó hoặc dữ liệu truyền lên bị thiếu trường.
+
+<Callout type="idea" title="So sánh nhanh khi dự án dùng TypeScript">
+  Trong `<script setup lang="ts">`, bạn có thể khai báo chữ ký sự kiện bằng cú pháp tuple gọn hơn từ Vue 3.3+: `const emit = defineEmits<{ toggleDone: [id: string]; changePriority: [payload: { id: string; priority: Priority }] }>()`. Trình kiểm tra kiểu sẽ báo lỗi ngay lúc gõ code nếu truyền thiếu hoặc sai kiểu payload; xem chi tiết tại [Vue và TypeScript](../typescript-va-kiem-thu/vue-va-typescript.mdx).
+</Callout>
+
+### Không nổi bọt và tác động tới fallthrough listener
+
+Có hai điểm khác biệt rất lớn giữa sự kiện component (`emit`) và sự kiện DOM gốc (`click`, `input`) mà người mới chuyển sang thiết kế component rất dễ nhầm:
+
+**Thứ nhất, sự kiện `emit` không nổi bọt (no bubbling).** Khi `TaskCard` gọi `emit('deleteTask', id)`, chỉ duy nhất component cha trực tiếp đang bọc `<TaskCard>` (tức `TaskBoard`) nghe được sự kiện đó. Component ông nội ở tầng cao hơn hoàn toàn không tự nhận được. Nếu bạn thấy mình phải truyền cùng một prop xuống qua 3–4 tầng component trung gian rồi lại chuyển tiếp cùng một sự kiện `emit` ngược lên 3–4 tầng đó (tình trạng gọi là **prop drilling**), đừng cố nhồi thêm `props`/`emits` nữa — hãy chuyển sang [Provide và inject](./provide-va-inject.mdx) hoặc quản lý state tập trung bằng [Pinia](../routing-va-trang-thai/pinia.mdx).
+
+**Thứ hai, `defineEmits` ảnh hưởng trực tiếp tới fallthrough attributes (`$attrs`).** Ở bài [Class và style](../template-va-bieu-mau/class-va-style.mdx), bạn đã biết các thuộc tính cha truyền xuống nhưng con không khai báo trong `defineProps` sẽ tự động rơi xuống thẻ DOM gốc của component có một thẻ gốc duy nhất. Quy tắc đó **áp dụng cho cả listener sự kiện** như `@click`.
+
+Sơ đồ dưới đây so sánh điều xảy ra khi cha gắn `<TaskCard @click="handleCardClick" />` và bên trong `TaskCard` cũng gọi `emit('click', id)`. Hãy chuyển giữa hai tab để thấy vì sao khai báo đầy đủ sự kiện trong `defineEmits` không chỉ để cho đẹp mắt:
+
+```d2 mode=tabs title="Ảnh hưởng của việc khai báo sự kiện trùng tên DOM trong defineEmits"
+direction: right
+
+parent: "Cha gắn:\n<TaskCard @click='onSelect' />"
+vue: "Vue kiểm tra\ndefineEmits(['click'])"
+attrs: "\$attrs trên thẻ gốc\n<article>"
+emitCall: "Hàm trong con gọi\nemit('click', id)"
+result: "Kết quả:\nonSelect() chạy đúng 1 lần\nvới payload id"
+
+parent -> vue: "onClick listener"
+vue -> attrs: "Đã khai báo -> KHÔNG rơi xuống DOM"
+vue -> emitCall: "Gắn vào kênh emit của component"
+emitCall -> result: "Chỉ chạy khi con chủ động emit"
+
+scenarios: {
+  "Quên khai báo 'click' trong defineEmits": {
+    vue: "Không thấy 'click'\ntrong defineEmits"
+    attrs: "\$attrs gắn thẳng\nnative click vào <article>"
+    emitCall: "Con vẫn gọi\n\$emit('click', id)"
+    result: "Kết quả lỗi:\nonSelect() chạy 2 lần\n(1 lần PointerEvent, 1 lần id)"
+
+    (vue -> attrs)[0]: "Rơi xuống thẻ gốc!"
+    attrs -> result: "Bấm thẻ -> kích hoạt native click"
+    (emitCall -> result)[0]: "Kích hoạt thêm lần 2"
+  }
+}
+```
+
+Do đó, bất cứ sự kiện nào component con phát ra — đặc biệt nếu tên sự kiện trùng với tên sự kiện DOM chuẩn như `click`, `focus`, `change`, `submit` — **bắt buộc phải khai báo trong `defineEmits`**. Còn tốt hơn nữa, hãy đặt tên sự kiện theo **ý định nghiệp vụ** (`selectTask`, `toggleDone`, `changePriority`) thay vì tên thao tác DOM chung chung (`click`, `change`). Vừa tránh trùng tên DOM, vừa làm hợp đồng của component tự giải thích mục đích của nó.
+
+## Ví dụ hoàn chỉnh bảng công việc TaskBoard và TaskCard
+
+Bây giờ hãy ghép tất cả những gì vừa học thành một cặp component hoàn chỉnh. Bạn có thể tạo hai file này trong thư mục `src/components/` của dự án Vue 3 (hoặc dán vào Vue SFC Playground) để chạy thử ngay: đổi trạng thái hoàn thành, đổi mức ưu tiên, sửa nhanh tiêu đề qua bản nháp, bật chế độ khóa bảng để kiểm chứng guard ở cha, và thử mở tài liệu tham khảo.
+
+<Tabs items={['TaskCard.vue (Component con)', 'TaskBoard.vue (Component cha)']}>
+  <Tab value="TaskCard.vue (Component con)">
+```vue
+<script>
+const ALLOWED_PRIORITIES = ['low', 'medium', 'high']
+const PRIORITY_LABELS = {
+  low: 'Thấp',
+  medium: 'Trung bình',
+  high: 'Cao',
+}
+
+function isSafeHttpUrl(rawUrl) {
+  if (!rawUrl) return true
+  try {
+    const parsed = new URL(rawUrl)
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:'
+  } catch {
+    return false
+  }
+}
+</script>
+
+<script setup>
+import { computed, ref, watch } from 'vue'
+
+const props = defineProps({
+  id: {
+    type: String,
+    required: true,
+  },
+  title: {
+    type: String,
+    required: true,
+  },
+  priority: {
+    type: String,
+    default: 'medium',
+    validator(value) {
+      return ALLOWED_PRIORITIES.includes(value)
+    },
+  },
+  done: {
+    type: Boolean,
+    default: false,
+  },
+  tags: {
+    type: Array,
+    default: () => [],
+  },
+  dueDate: {
+    type: String,
+    default: '',
+  },
+  locked: {
+    type: Boolean,
+    default: false,
+  },
+  docUrl: {
+    type: String,
+    default: '',
+    validator(value) {
+      return isSafeHttpUrl(value)
+    },
+  },
+})
+
+const emit = defineEmits({
+  toggleDone(id) {
+    return typeof id === 'string' && id.length > 0
+  },
+  changePriority(payload) {
+    return (
+      Boolean(payload) &&
+      typeof payload.id === 'string' &&
+      payload.id.length > 0 &&
+      ALLOWED_PRIORITIES.includes(payload.priority)
+    )
+  },
+  renameTask(payload) {
+    return (
+      Boolean(payload) &&
+      typeof payload.id === 'string' &&
+      payload.id.length > 0 &&
+      typeof payload.title === 'string' &&
+      payload.title.trim().length > 0
+    )
+  },
+  deleteTask(id) {
+    return typeof id === 'string' && id.length > 0
+  },
+})
+
+const priorityLabel = computed(() => PRIORITY_LABELS[props.priority] ?? 'Trung bình')
+const safeDocUrl = computed(() => (isSafeHttpUrl(props.docUrl) ? props.docUrl : ''))
+
+// Bản nháp cục bộ phục vụ sửa tiêu đề mà không sửa trực tiếp props.title
+const isEditing = ref(false)
+const draftTitle = ref(props.title)
+
+watch(
+  () => props.title,
+  (nextTitle) => {
+    if (!isEditing.value) {
+      draftTitle.value = nextTitle
+    }
+  },
+)
+
+function beginEdit() {
+  if (props.locked) return
+  draftTitle.value = props.title
+  isEditing.value = true
+}
+
+function saveEdit() {
+  if (props.locked) {
+    cancelEdit()
+    return
+  }
+  const cleaned = draftTitle.value.trim()
+  if (cleaned && cleaned !== props.title) {
+    emit('renameTask', { id: props.id, title: cleaned })
+  }
+  isEditing.value = false
+}
+
+function cancelEdit() {
+  draftTitle.value = props.title
+  isEditing.value = false
+}
+
+function onPrioritySelect(event) {
+  if (props.locked) return
+  emit('changePriority', {
+    id: props.id,
+    priority: event.target.value,
+  })
+}
+</script>
+
+<template>
+  <article class="task-card" :class="{ 'is-done': done }">
+    <header class="task-header">
+      <template v-if="isEditing">
+        <input
+          v-model="draftTitle"
+          type="text"
+          aria-label="Sửa tiêu đề đầu việc"
+          @keyup.enter="saveEdit"
+          @keyup.esc="cancelEdit"
+        />
+        <button type="button" @click="saveEdit">Lưu</button>
+        <button type="button" @click="cancelEdit">Hủy</button>
+      </template>
+
+      <template v-else>
+        <h3>{{ title }}</h3>
+        <span class="badge">Ưu tiên: {{ priorityLabel }}</span>
+      </template>
+    </header>
+
+    <p v-if="dueDate" class="meta">Hạn chót: {{ dueDate }}</p>
+
+    <ul v-if="tags.length > 0" class="tag-list">
+      <li v-for="tag in tags" :key="tag">#{{ tag }}</li>
+    </ul>
+
+    <p v-if="safeDocUrl" class="meta">
+      <a :href="safeDocUrl" target="_blank" rel="noopener noreferrer">
+        Xem tài liệu tham khảo
+      </a>
+    </p>
+
+    <footer class="task-actions">
+      <button
+        type="button"
+        :disabled="locked"
+        @click="emit('toggleDone', id)"
+      >
+        {{ done ? 'Đánh dấu chưa xong' : 'Đánh dấu hoàn thành' }}
+      </button>
+
+      <label>
+        Mức ưu tiên:
+        <select :value="priority" :disabled="locked" @change="onPrioritySelect">
+          <option value="low">Thấp</option>
+          <option value="medium">Trung bình</option>
+          <option value="high">Cao</option>
+        </select>
+      </label>
+
+      <button
+        v-if="!isEditing"
+        type="button"
+        :disabled="locked"
+        @click="beginEdit"
+      >
+        Sửa tiêu đề
+      </button>
+
+      <button
+        type="button"
+        :disabled="locked"
+        @click="emit('deleteTask', id)"
+      >
+        Xóa
+      </button>
+    </footer>
+  </article>
+</template>
+
+<style scoped>
+.task-card {
+  border: 1px solid #d4d4d8;
+  border-radius: 8px;
+  padding: 1rem;
+  display: grid;
+  gap: 0.5rem;
+}
+.task-card.is-done {
+  opacity: 0.7;
+}
+.task-card.is-done h3 {
+  text-decoration: line-through;
+}
+.task-header,
+.task-actions,
+.tag-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+.tag-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+</style>
+```
+  </Tab>
+  <Tab value="TaskBoard.vue (Component cha)">
+```vue
+<script setup>
+import { computed, ref } from 'vue'
+import TaskCard from './TaskCard.vue'
+
+const ALLOWED_PRIORITIES = new Set(['low', 'medium', 'high'])
+
+const locked = ref(false)
+const lastNotice = ref('')
+
+const tasks = ref([
+  {
+    id: 'task-1',
+    title: 'Thiết kế hợp đồng props cho TaskCard',
+    priority: 'high',
+    done: false,
+    tags: ['vue3', 'component'],
+    dueDate: '2026-05-10',
+    docUrl: 'https://vuejs.org/guide/components/props.html',
+  },
+  {
+    id: 'task-2',
+    title: 'Kiểm tra validator cho sự kiện changePriority',
+    priority: 'medium',
+    done: false,
+    tags: ['emits'],
+    dueDate: '2026-05-12',
+    docUrl: 'https://vuejs.org/guide/components/events.html',
+  },
+  {
+    id: 'task-3',
+    title: 'Rà soát luồng dữ liệu một chiều trước khi chốt sprint',
+    priority: 'low',
+    done: true,
+    tags: ['review'],
+    dueDate: '',
+    docUrl: '',
+  },
+])
+
+const completedCount = computed(
+  () => tasks.value.filter((task) => task.done).length,
+)
+
+function handleToggleDone(id) {
+  if (locked.value) return
+  const target = tasks.value.find((task) => task.id === id)
+  if (!target) return
+
+  target.done = !target.done
+  lastNotice.value = `Đã cập nhật trạng thái cho "${target.title}".`
+}
+
+function handleChangePriority({ id, priority }) {
+  if (locked.value) return
+  if (!ALLOWED_PRIORITIES.has(priority)) return
+
+  const target = tasks.value.find((task) => task.id === id)
+  if (!target) return
+
+  target.priority = priority
+  lastNotice.value = `Đã đổi ưu tiên của "${target.title}" sang ${priority}.`
+}
+
+function handleRenameTask({ id, title }) {
+  if (locked.value) return
+  const cleaned = title.trim()
+  if (!cleaned) return
+
+  const target = tasks.value.find((task) => task.id === id)
+  if (!target) return
+
+  target.title = cleaned
+  lastNotice.value = `Đã đổi tiêu đề thành "${cleaned}".`
+}
+
+function handleDeleteTask(id) {
+  if (locked.value) return
+  tasks.value = tasks.value.filter((task) => task.id !== id)
+  lastNotice.value = `Đã xóa đầu việc ${id}.`
+}
+</script>
+
+<template>
+  <section class="board">
+    <header class="board-header">
+      <h2>Bảng công việc ({{ completedCount }}/{{ tasks.length }} hoàn thành)</h2>
+      <label>
+        <input v-model="locked" type="checkbox" />
+        Khóa bảng (chế độ chỉ đọc)
+      </label>
+    </header>
+
+    <p v-if="lastNotice" role="status">{{ lastNotice }}</p>
+
+    <div class="board-list">
+      <TaskCard
+        v-for="task in tasks"
+        :key="task.id"
+        :id="task.id"
+        :title="task.title"
+        :priority="task.priority"
+        :done="task.done"
+        :tags="task.tags"
+        :due-date="task.dueDate"
+        :doc-url="task.docUrl"
+        :locked="locked"
+        @toggle-done="handleToggleDone"
+        @change-priority="handleChangePriority"
+        @rename-task="handleRenameTask"
+        @delete-task="handleDeleteTask"
+      />
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.board {
+  display: grid;
+  gap: 1rem;
+  max-width: 720px;
+}
+.board-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+.board-list {
+  display: grid;
+  gap: 0.75rem;
+}
+</style>
+```
+  </Tab>
+</Tabs>
+
+Để ý cách hai component phối hợp trong ví dụ trên: `TaskCard` không hề import dữ liệu hay biết danh sách `tasks` trông ra sao, nên bạn có thể đem `TaskCard` sang một trang kết quả tìm kiếm hoặc hộp thoại xem nhanh mà không sửa một dòng code nào bên trong nó. Ngược lại, `TaskBoard` giữ toàn quyền quyết định: bật `locked` lên là mọi thao tác sửa đều bị chặn sạch ở cả giao diện lẫn handler.
+
+## Lỗi hay gặp và cách tránh
+
+### Sửa ngầm thuộc tính bên trong object hoặc mảng prop
+
+Nếu bạn viết `props.done = true`, Vue phát hiện ngay và cảnh báo vì đối tượng `props` là chỉ đọc ở tầng ngoài. Nhưng nếu component con nhận cả một object `props.task` hoặc mảng `props.tags`, rồi bạn viết `props.task.done = true` hoặc `props.tags.push('gấp')`, JavaScript **vẫn cho phép sửa thẳng vào vùng nhớ của component cha** mà Vue không chặn lại được.
+
+```vue
+<script setup>
+const props = defineProps({
+  task: { type: Object, required: true },
+  tags: { type: Array, default: () => [] },
+})
+
+const emit = defineEmits(['addTag'])
+
+// ❌ Tránh: sửa trực tiếp object/mảng của cha mà cha không hề hay biết
+function addTagWrong(newTag) {
+  props.tags.push(newTag)
+  props.task.done = false
+}
+
+// ✅ Nên làm: báo lên cha để cha tự tạo/cập nhật state theo quy tắc của cha
+function addTagRight(newTag) {
+  emit('addTag', { id: props.task.id, tag: newTag })
+}
+</script>
+```
+
+Cách sửa ngầm này làm mất hoàn toàn lợi ích của luồng một chiều: dữ liệu ở cha tự biến đổi mà không đi qua handler nào, bỏ qua luôn các kiểm tra như `if (locked.value) return`, và cực kỳ khó lần dấu khi gỡ lỗi.
+
+### Quên dấu hai chấm khi truyền số, boolean hoặc object
+
+Đây là lỗi phổ biến nhất khi mới tách component: viết thuộc tính tĩnh thay vì ràng buộc động `v-bind` (`:`).
+
+```vue
+<!-- ❌ Sai: truyền chuỗi "false" (truthy!) và chuỗi "3" thay vì boolean và số -->
+<TaskCard id="t-1" title="Viết test" done="false" />
+<PaginationBar current-page="3" />
+
+<!-- ✅ Đúng: dùng dấu : để Vue đánh giá biểu thức JavaScript -->
+<TaskCard id="t-1" title="Viết test" :done="false" />
+<PaginationBar :current-page="3" />
+```
+
+Khi thấy phép cộng `props.currentPage + 1` ra `"31"` hoặc prop boolean `false` lại khiến nhánh `v-if="done"` hiện ra, chỗ đầu tiên cần kiểm tra chính là dấu `:` ở template của component cha.
+
+### Dùng trực tiếp mảng hoặc object làm default thay vì factory function
+
+Trong `defineProps`, nếu bạn viết `default: []` cho một prop kiểu `Array` hoặc `default: {}` cho kiểu `Object`, Vue sẽ cảnh báo ngay (và trong JavaScript, mọi instance của component sẽ chia sẻ cùng một tham chiếu mảng/object duy nhất).
+
+```js
+// ❌ Sai: mảng mặc định là một tham chiếu tĩnh dùng chung
+defineProps({
+  tags: {
+    type: Array,
+    default: [],
+  },
+})
+
+// ✅ Đúng: factory function trả về một mảng mới cho từng instance
+defineProps({
+  tags: {
+    type: Array,
+    default: () => [],
+  },
+})
+```
+
+Lưu ý nhỏ cho trường hợp đặc biệt: nếu chính kiểu của prop là `type: Function`, thì hàm bạn gán cho `default` được dùng làm **giá trị hàm mặc định**, chứ không phải factory function gọi ra để lấy kết quả.
+
+### Quên khai báo sự kiện trùng tên DOM trong defineEmits
+
+Nếu component con phát `$emit('click', id)` trong template (hoặc `emit('click', id)` trong `<script setup>`) mà quên ghi `'click'` vào `defineEmits`, Vue coi `@click="handleClick"` trên thẻ `<TaskCard>` là một fallthrough listener và gắn nó thẳng lên thẻ DOM gốc.
+
+Hậu quả rất khó chịu: bấm một lần mà `handleClick` chạy hai lần — một lần nhận `PointerEvent` của trình duyệt, một lần nhận `id` do bạn phát ra. Khắc phục bằng hai thói quen: **luôn khai báo mọi sự kiện phát ra trong `defineEmits`** và **ưu tiên đặt tên theo hành động nghiệp vụ** (`selectTask`, `toggleDone`) thay vì tên sự kiện DOM chung chung.
+
+## Bài tập ngắn
+
+Hãy áp dụng trọn bộ nguyên tắc vừa học để xây dựng cặp component quản lý phân quyền thành viên gồm **`MemberRow.vue`** (component con) và **`MemberList.vue`** (component cha) thỏa mãn 4 yêu cầu sau:
+
+1. **`MemberRow.vue` nhận các props:**
+   - `id` (`String`, bắt buộc)
+   - `name` (`String`, bắt buộc)
+   - `role` (`String`, mặc định `'viewer'`, có `validator` chỉ chấp nhận `'viewer'`, `'editor'`, `'admin'`)
+   - `isCurrentUser` (`Boolean`, mặc định `false`)
+   - `disabled` (`Boolean`, mặc định `false`)
+2. **`MemberRow.vue` khai báo và phát 2 sự kiện qua `defineEmits`:**
+   - `changeRole`: payload `{ id, role }`, có validator kiểm tra `id` là chuỗi khác rỗng và `role` thuộc danh sách 3 vai trò cho phép.
+   - `removeMember`: payload `id`.
+   - Không được sửa trực tiếp prop `role`; khi `isCurrentUser` hoặc `disabled` bằng `true`, vô hiệu hóa ô đổi vai trò và nút xóa trên giao diện.
+3. **`MemberList.vue` sở hữu mảng `members` (3 thành viên, trong đó 1 người là `currentUserId`) và lắng nghe `@change-role`, `@remove-member`:**
+   - Chặn ở handler nếu `id === currentUserId` (người dùng không thể tự hạ quyền hoặc tự xóa chính mình) hoặc nếu `role` không nằm trong allowlist.
+4. Hiển thị tổng số quản trị viên (`admin`) hiện có bằng `computed()`.
+
+<Accordions type="single">
+  <Accordion title="Xem đáp án gợi ý (MemberRow.vue và MemberList.vue)">
+
+**`MemberRow.vue` (Component con):**
+
+```vue
+<script>
+const ALLOWED_ROLES = ['viewer', 'editor', 'admin']
+</script>
+
+<script setup>
+import { computed } from 'vue'
+
+const props = defineProps({
+  id: {
+    type: String,
+    required: true,
+  },
+  name: {
+    type: String,
+    required: true,
+  },
+  role: {
+    type: String,
+    default: 'viewer',
+    validator(value) {
+      return ALLOWED_ROLES.includes(value)
+    },
+  },
+  isCurrentUser: {
+    type: Boolean,
+    default: false,
+  },
+  disabled: {
+    type: Boolean,
+    default: false,
+  },
+})
+
+const emit = defineEmits({
+  changeRole(payload) {
+    return (
+      Boolean(payload) &&
+      typeof payload.id === 'string' &&
+      payload.id.length > 0 &&
+      ALLOWED_ROLES.includes(payload.role)
+    )
+  },
+  removeMember(id) {
+    return typeof id === 'string' && id.length > 0
+  },
+})
+
+const isActionLocked = computed(() => props.disabled || props.isCurrentUser)
+
+function onRoleChange(event) {
+  if (isActionLocked.value) return
+  emit('changeRole', {
+    id: props.id,
+    role: event.target.value,
+  })
+}
+
+function onRemoveClick() {
+  if (isActionLocked.value) return
+  emit('removeMember', props.id)
+}
+</script>
+
+<template>
+  <li class="member-row">
+    <span>
+      {{ name }}
+      <strong v-if="isCurrentUser">(Bạn)</strong>
+    </span>
+
+    <select :value="role" :disabled="isActionLocked" @change="onRoleChange">
+      <option value="viewer">Người xem (viewer)</option>
+      <option value="editor">Biên tập (editor)</option>
+      <option value="admin">Quản trị (admin)</option>
+    </select>
+
+    <button type="button" :disabled="isActionLocked" @click="onRemoveClick">
+      Xóa
+    </button>
+  </li>
+</template>
+```
+
+**`MemberList.vue` (Component cha):**
+
+```vue
+<script setup>
+import { computed, ref } from 'vue'
+import MemberRow from './MemberRow.vue'
+
+const ALLOWED_ROLES = new Set(['viewer', 'editor', 'admin'])
+const currentUserId = 'u-1'
+
+const members = ref([
+  { id: 'u-1', name: 'Minh Anh', role: 'admin' },
+  { id: 'u-2', name: 'Quốc Bảo', role: 'editor' },
+  { id: 'u-3', name: 'Thu Hà', role: 'viewer' },
+])
+
+const adminCount = computed(
+  () => members.value.filter((member) => member.role === 'admin').length,
+)
+
+function handleChangeRole({ id, role }) {
+  if (id === currentUserId) return
+  if (!ALLOWED_ROLES.has(role)) return
+
+  const target = members.value.find((member) => member.id === id)
+  if (!target) return
+
+  target.role = role
+}
+
+function handleRemoveMember(id) {
+  if (id === currentUserId) return
+  members.value = members.value.filter((member) => member.id !== id)
+}
+</script>
+
+<template>
+  <section>
+    <h2>Danh sách thành viên (Quản trị viên: {{ adminCount }})</h2>
+    <ul>
+      <MemberRow
+        v-for="member in members"
+        :key="member.id"
+        :id="member.id"
+        :name="member.name"
+        :role="member.role"
+        :is-current-user="member.id === currentUserId"
+        @change-role="handleChangeRole"
+        @remove-member="handleRemoveMember"
+      />
+    </ul>
+  </section>
+</template>
+```
+
+Điểm cần để ý trong lời giải: `MemberRow` truyền `is-current-user` theo `kebab-case` từ cha và khai báo `isCurrentUser` theo `camelCase` ở con; cả giao diện ở con lẫn handler ở cha đều chặn tự sửa/tự xóa `currentUserId` để đảm bảo nguyên tắc phòng thủ nhiều lớp.
+
+  </Accordion>
+</Accordions>
+
+## Nguồn chính thức
+
+Toàn bộ cú pháp `defineProps`, `defineEmits`, quy tắc đặt tên, boolean casting, Reactive Props Destructure (Vue 3.5+) và tương tác với fallthrough attributes trong bài được đối chiếu từ tài liệu chính thức của Vue 3:
+
+- [Props — Vue.js Guide](https://vuejs.org/guide/components/props.html): khai báo props, `camelCase`/`kebab-case`, `v-bind` object, luồng dữ liệu một chiều, xác thực prop (`validator(value, props)` từ Vue 3.4+), boolean casting và Reactive Props Destructure (Vue 3.5+).
+- [Component Events — Vue.js Guide](https://vuejs.org/guide/components/events.html): phát và lắng nghe sự kiện tùy chỉnh, truyền tham số, khai báo `defineEmits`, xác thực payload và quy tắc không nổi bọt.
+- [Fallthrough Attributes — Vue.js Guide](https://vuejs.org/guide/components/attrs.html): cơ chế kế thừa thuộc tính và `v-on` listener khi không khai báo trong `defineProps`/`defineEmits`.
+- [`<script setup>` (`defineProps` và `defineEmits`) — Vue.js API](https://vuejs.org/api/sfc-script-setup.html#defineprops-defineemits): đặc tả compiler macro, hạn chế phạm vi gọi ở cấp cao nhất và cách dùng song song với TypeScript.
+
+## Bước tiếp theo
+
+Khi đã thiết kế thành thạo luồng dữ liệu một chiều giữa cha và con bằng props và emits, bạn có thể mở rộng khả năng tùy biến giao diện và tối ưu cách truyền dữ liệu trong cây component:
+
+<Cards>
+  <Card
+    title="Slots"
+    href="/docs/thiet-ke-component/slots"
+    description="Mở vùng nội dung tùy biến từ component cha với default slots, named slots và scoped slots."
+  />
+  <Card
+    title="Component v-model"
+    href="/docs/thiet-ke-component/component-v-model"
+    description="Xây dựng liên kết dữ liệu hai chiều gọn gàng trên nền props và emits với defineModel()."
+  />
+  <Card
+    title="Provide và inject"
+    href="/docs/thiet-ke-component/provide-va-inject"
+    description="Chia sẻ dependency qua nhiều tầng component mà không rơi vào cảnh prop drilling."
+  />
+  <Card
+    title="Vue và TypeScript"
+    href="/docs/typescript-va-kiem-thu/vue-va-typescript"
+    description="Định kiểu chặt chẽ cho defineProps, defineEmits và kiểm tra toàn dự án với vue-tsc."
+  />
+</Cards>

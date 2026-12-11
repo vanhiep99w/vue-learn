@@ -3,8 +3,1140 @@ title: "Hiệu năng Vue"
 description: "Đo trước khi tối ưu, theo dõi kích thước bundle và giảm công việc render ở danh sách lớn."
 ---
 
-Đo trước khi tối ưu, theo dõi kích thước bundle và giảm công việc render ở danh sách lớn.
+import { Accordion, Accordions } from 'fumadocs-ui/components/accordion';
+import { File, Files, Folder } from 'fumadocs-ui/components/files';
+import { Step, Steps } from 'fumadocs-ui/components/steps';
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
+
+Bạn vừa hoàn thiện một màn hình tra cứu nhật ký với 10.000 dòng dữ liệu bằng Vue 3. Khi test với 20 dòng mẫu thì mọi thứ mượt mà, nhưng vừa nạp dữ liệu lớn lên là rắc rối kéo đến: bấm chọn một dòng thấy giao diện khựng nhẹ, gõ vào ô tìm kiếm thì ký tự hiện chậm nửa nhịp, còn mở trang lần đầu trên mạng di động phải chờ khá lâu mới thấy bảng hiện ra. Phản xạ quen thuộc lúc này là lao ngay vào rải `v-memo`, đổi toàn bộ `ref()` sang `shallowRef()` hoặc tự chia chunk theo cảm tính — nhưng cách làm đó thường khiến mã nguồn khó bảo trì hơn mà điểm nghẽn thật sự lại chưa hề được chạm tới.
+
+Hiệu năng trong Vue 3 gồm hai mặt khác nhau rõ rệt: **hiệu năng tải trang** (trình duyệt tải, phân tích và chạy gói JavaScript ban đầu mất bao lâu) và **hiệu năng cập nhật** (ứng dụng phản hồi thao tác gõ, chọn, cuộn trên màn hình mất bao lâu). Bài này dùng một ví dụ xuyên suốt là **LogScope** — màn hình tra cứu 10.000 dòng log viết bằng Vue 3 (`<script setup>`) và Vite — để đi đúng trình tự từ gốc đến ngọn: đo trên bản build production trước khi sửa, theo dõi và thu gọn kích thước bundle, rồi giảm công việc render ở danh sách lớn từ tối ưu props, `v-memo`, `shallowRef` đến ảo hóa danh sách.
 
 <Callout type="info">
-  Đây là bài khung. Nội dung, ví dụ và bài thực hành sẽ được bổ sung ở lượt biên soạn chi tiết.
+  Bài này giả định bạn đã nắm cơ bản `v-for` và `:key` ([Render có điều kiện, danh sách và key](../template-va-bieu-mau/dieu-kien-danh-sach-key.mdx)), `ref()` / `shallowRef()` ([ref và reactive](../reactivity-va-composition-api/ref-va-reactive.mdx)), `computed()` ([Trạng thái dẫn xuất với computed](../reactivity-va-composition-api/computed.mdx)), `defineAsyncComponent()` ([Component động và bất đồng bộ](../thiet-ke-component/component-dong-va-bat-dong-bo.mdx)), lazy routes ([Navigation guards và lazy routes](../routing-va-trang-thai/guards-va-lazy-routes.mdx)) và quy trình `vite build` ([Build và hosting SPA](./build-va-hosting-spa.mdx)). Phần dùng cây component và timeline trong Vue Devtools nằm ở [Gỡ lỗi với Vue Devtools](../go-loi/vue-devtools.mdx), còn tối ưu SEO và tải trang đầu bằng SSR/SSG nằm ở [SSR và SSG với Nuxt](./ssr-va-ssg-voi-nuxt.mdx).
+
+  **Lưu ý thực hành:** Tạo một dự án Vue 3 + Vite riêng ở thư mục bên ngoài repository tài liệu `vue-learn` để chạy thử và tự đo các mốc trước/sau ngay trên máy của bạn.
 </Callout>
+
+## Mục lục
+
+- [Ví dụ xuyên suốt LogScope với 10.000 dòng nhật ký](#ví-dụ-xuyên-suốt-logscope-với-10000-dòng-nhật-ký)
+  - [Cấu trúc thư mục dự án thực hành](#cấu-trúc-thư-mục-dự-án-thực-hành)
+  - [Bộ sinh dữ liệu mẫu và phiên bản nền chưa tối ưu](#bộ-sinh-dữ-liệu-mẫu-và-phiên-bản-nền-chưa-tối-ưu)
+- [Đo trước khi tối ưu](#đo-trước-khi-tối-ưu)
+  - [Phân biệt hiệu năng tải trang và hiệu năng cập nhật](#phân-biệt-hiệu-năng-tải-trang-và-hiệu-năng-cập-nhật)
+  - [Vì sao luôn phải đo trên bản build production](#vì-sao-luôn-phải-đo-trên-bản-build-production)
+  - [Quy trình đo thực tế với Chrome DevTools và app config performance](#quy-trình-đo-thực-tế-với-chrome-devtools-và-app-config-performance)
+  - [Đọc triệu chứng đo được để chọn đúng hướng xử lý](#đọc-triệu-chứng-đo-được-để-chọn-đúng-hướng-xử-lý)
+- [Theo dõi và kiểm soát kích thước bundle](#theo-dõi-và-kiểm-soát-kích-thước-bundle)
+  - [Đọc báo cáo vite build và soi treemap với rollup-plugin-visualizer](#đọc-báo-cáo-vite-build-và-soi-treemap-với-rollup-plugin-visualizer)
+  - [Đảm bảo tree-shaking và đẩy tính năng phụ khỏi gói khởi động](#đảm-bảo-tree-shaking-và-đẩy-tính-năng-phụ-khỏi-gói-khởi-động)
+  - [Giữ bản Vue runtime gọn và đặt ngân sách bundle](#giữ-bản-vue-runtime-gọn-và-đặt-ngân-sách-bundle)
+- [Giảm công việc render ở danh sách lớn](#giảm-công-việc-render-ở-danh-sách-lớn)
+  - [Ổn định props truyền xuống từng hàng danh sách](#ổn-định-props-truyền-xuống-từng-hàng-danh-sách)
+  - [Bỏ qua nhánh DOM không đổi bằng v-once và v-memo](#bỏ-qua-nhánh-dom-không-đổi-bằng-v-once-và-v-memo)
+  - [Giảm chi phí reactivity cho dữ liệu lớn bằng shallowRef](#giảm-chi-phí-reactivity-cho-dữ-liệu-lớn-bằng-shallowref)
+  - [Giảm lớp component bọc thừa và giữ bộ lọc mượt khi gõ](#giảm-lớp-component-bọc-thừa-và-giữ-bộ-lọc-mượt-khi-gõ)
+  - [Ảo hóa danh sách bằng kỹ thuật windowing](#ảo-hóa-danh-sách-bằng-kỹ-thuật-windowing)
+  - [Phiên bản LogScope sau khi tối ưu hoàn chỉnh](#phiên-bản-logscope-sau-khi-tối-ưu-hoàn-chỉnh)
+- [Bảng quyết định kỹ thuật theo điểm nghẽn đo được](#bảng-quyết-định-kỹ-thuật-theo-điểm-nghẽn-đo-được)
+- [Lỗi hay gặp và cách tránh](#lỗi-hay-gặp-và-cách-tránh)
+  - [Đo hiệu năng trên vite dev rồi kết luận Vue chậm](#đo-hiệu-năng-trên-vite-dev-rồi-kết-luận-vue-chậm)
+  - [Quên liệt kê đủ phần tử phụ thuộc trong v-memo](#quên-liệt-kê-đủ-phần-tử-phụ-thuộc-trong-v-memo)
+  - [Dùng shallowRef nhưng vẫn sửa trực tiếp thuộc tính bên trong](#dùng-shallowref-nhưng-vẫn-sửa-trực-tiếp-thuộc-tính-bên-trong)
+  - [Truyền prop đổi tham chiếu liên tục xuống hàng nghìn component con](#truyền-prop-đổi-tham-chiếu-liên-tục-xuống-hàng-nghìn-component-con)
+  - [Để lọt báo cáo bundle hoặc cờ performance vào bản production công khai](#để-lọt-báo-cáo-bundle-hoặc-cờ-performance-vào-bản-production-công-khai)
+  - [Lạm dụng v-memo cho mọi danh sách thay vì ảo hóa khi DOM quá dày](#lạm-dụng-v-memo-cho-mọi-danh-sách-thay-vì-ảo-hóa-khi-dom-quá-dày)
+- [Bài tập ngắn](#bài-tập-ngắn)
+- [Nguồn chính thức](#nguồn-chính-thức)
+- [Bước tiếp theo](#bước-tiếp-theo)
+
+## Ví dụ xuyên suốt LogScope với 10.000 dòng nhật ký
+
+Muốn thấy rõ tác động của từng kỹ thuật tối ưu, bạn cần một ứng dụng đủ nặng để điểm nghẽn lộ ra trên công cụ đo, nhưng đủ gọn để đọc hiểu trong vài phút. Toàn bộ bài này dùng **LogScope** — công cụ tra cứu 10.000 bản ghi log ngay trên trình duyệt với bốn thao tác quen thuộc:
+
+- Lọc danh sách theo từ khóa và theo mức độ (`all`, `info`, `warn`, `error`).
+- Bấm chọn một dòng để tô sáng hàng đó và xem chi tiết ở khung bên cạnh.
+- Mở ngăn thống kê tổng hợp (`LogSummaryDrawer.vue`) chỉ khi người dùng thực sự bấm nút.
+- Cuộn qua danh sách 10.000 bản ghi một cách mượt mà.
+
+### Cấu trúc thư mục dự án thực hành
+
+Trên một dự án Vue 3 mới tạo bằng `npm create vue@latest` ở thư mục thực hành riêng, tổ chức các tệp như sau:
+
+<Files>
+  <Folder name="log-scope" defaultOpen>
+    <Folder name="reports" defaultOpen>
+      <File name="bundle-stats.html" />
+    </Folder>
+    <Folder name="src" defaultOpen>
+      <Folder name="components" defaultOpen>
+        <File name="LogRow.vue" />
+        <File name="LogSummaryDrawer.vue" />
+      </Folder>
+      <Folder name="composables" defaultOpen>
+        <File name="useVirtualList.js" />
+      </Folder>
+      <Folder name="data" defaultOpen>
+        <File name="generateLogs.js" />
+      </Folder>
+      <File name="App.vue" />
+      <File name="main.js" />
+    </Folder>
+    <File name="package.json" />
+    <File name="vite.config.js" />
+  </Folder>
+</Files>
+
+Thư mục `reports/` chỉ nằm cục bộ để chứa tệp trực quan hóa bundle (nhớ thêm `reports/` vào `.gitignore`), tách hẳn khỏi `dist/` để không bao giờ bị tải lên máy chủ hosting công khai.
+
+### Bộ sinh dữ liệu mẫu và phiên bản nền chưa tối ưu
+
+Trước hết, bạn tạo hàm sinh 10.000 bản ghi log có tính lặp lại (deterministic) để mỗi lần đo đều chạy trên cùng một tập dữ liệu, không bị nhiễu bởi dữ liệu ngẫu nhiên hay độ trễ mạng:
+
+```js
+// src/data/generateLogs.js
+const SERVICES = ['auth-api', 'order-worker', 'billing-sync', 'search-indexer', 'gateway']
+const LEVELS = ['info', 'info', 'info', 'warn', 'error']
+const MESSAGES = [
+  'Hoàn tất xác thực phiên đăng nhập',
+  'Chậm phản hồi khi truy vấn chỉ mục sản phẩm',
+  'Hết thời gian chờ kết nối đến hàng đợi thanh toán',
+  'Đồng bộ hóa trạng thái đơn hàng thành công',
+  'Thử lại tác vụ nền sau lỗi mạng tạm thời',
+]
+
+export function generateLogs(count = 10_000) {
+  const baseTime = Date.UTC(2026, 3, 1, 8, 0, 0)
+  const items = new Array(count)
+
+  for (let i = 0; i < count; i += 1) {
+    const level = LEVELS[i % LEVELS.length]
+    const service = SERVICES[i % SERVICES.length]
+    const message = MESSAGES[i % MESSAGES.length]
+
+    items[i] = {
+      id: `log-${i + 1}`,
+      timestamp: new Date(baseTime + i * 1_500).toISOString(),
+      service,
+      level,
+      message: `${message} (#${i + 1})`,
+      durationMs: 12 + ((i * 37) % 850),
+      meta: {
+        region: i % 2 === 0 ? 'ap-southeast-1' : 'eu-central-1',
+        traceId: `tr-${(100_000 + i).toString(16)}`,
+      },
+    }
+  }
+
+  return items
+}
+```
+
+Tiếp theo là phiên bản nền **cố tình giữ những cách viết phổ biến nhưng kém tối ưu** để bạn có mốc đo ban đầu (baseline). Ở `LogRow.vue`, component nhận nguyên `selectedId` từ cha rồi tự so sánh bên trong:
+
+```vue
+<!-- src/components/LogRow.vue (bản nền chưa tối ưu) -->
+<script setup>
+defineProps({
+  item: { type: Object, required: true },
+  selectedId: { type: String, default: '' },
+})
+
+const emit = defineEmits(['select'])
+</script>
+
+<template>
+  <button
+    type="button"
+    class="log-row"
+    :class="{ 'is-active': item.id === selectedId }"
+    @click="emit('select', item.id)"
+  >
+    <span class="badge">{{ item.level }}</span>
+    <span class="service">{{ item.service }}</span>
+    <span class="message">{{ item.message }}</span>
+    <span class="duration">{{ item.durationMs }} ms</span>
+  </button>
+</template>
+```
+
+Lưu ý chi tiết phòng thủ nhỏ nhưng rất đáng giữ thành thói quen: mọi chuỗi log (`item.message`, `item.service`) đều hiển thị bằng nội suy văn bản `{{ ... }}` thay vì `v-html`, nhờ vậy Vue tự mã hóa ký tự đặc biệt thành text thuần và không bao giờ diễn giải dữ liệu nhật ký như HTML thô.
+
+Còn ở `App.vue` bản nền, ta đặt cả 10.000 phần tử vào `ref()` (bọc deep Proxy cho toàn bộ 10.000 object cùng nhánh `meta` bên trong), render trực tiếp toàn bộ danh sách ra DOM, và nhập tĩnh ngăn thống kê dù người dùng chưa mở:
+
+```vue
+<!-- src/App.vue (bản nền chưa tối ưu để lấy mốc đo) -->
+<script setup>
+import { computed, ref } from 'vue'
+import { generateLogs } from './data/generateLogs'
+import LogRow from './components/LogRow.vue'
+import LogSummaryDrawer from './components/LogSummaryDrawer.vue'
+
+const logs = ref(generateLogs(10_000))
+const query = ref('')
+const levelFilter = ref('all')
+const selectedId = ref('')
+const showSummary = ref(false)
+
+const filteredLogs = computed(() => {
+  const keyword = query.value.trim().toLowerCase()
+  return logs.value.filter((item) => {
+    const matchLevel = levelFilter.value === 'all' || item.level === levelFilter.value
+    if (!matchLevel) return false
+    if (!keyword) return true
+    return (
+      item.message.toLowerCase().includes(keyword) ||
+      item.service.toLowerCase().includes(keyword)
+    )
+  })
+})
+
+const selectedLog = computed(() =>
+  logs.value.find((item) => item.id === selectedId.value) ?? null
+)
+</script>
+
+<template>
+  <main class="layout">
+    <header class="toolbar">
+      <input v-model="query" type="search" placeholder="Tìm theo service hoặc nội dung..." />
+      <select v-model="levelFilter">
+        <option value="all">Tất cả mức độ</option>
+        <option value="info">info</option>
+        <option value="warn">warn</option>
+        <option value="error">error</option>
+      </select>
+      <button type="button" @click="showSummary = !showSummary">
+        {{ showSummary ? 'Ẩn thống kê' : 'Xem thống kê' }}
+      </button>
+    </header>
+
+    <section class="content">
+      <div class="log-list">
+        <LogRow
+          v-for="item in filteredLogs"
+          :key="item.id"
+          :item="item"
+          :selected-id="selectedId"
+          @select="selectedId = $event"
+        />
+      </div>
+
+      <aside v-if="selectedLog" class="detail">
+        <h3>{{ selectedLog.id }}</h3>
+        <p>{{ selectedLog.message }}</p>
+        <p>Trace: {{ selectedLog.meta.traceId }} ({{ selectedLog.meta.region }})</p>
+      </aside>
+    </section>
+
+    <LogSummaryDrawer v-if="showSummary" :logs="filteredLogs" />
+  </main>
+</template>
+```
+
+Bây giờ bạn đã có một màn hình hoạt động đúng chức năng nhưng nặng thấy rõ khi chạy thật. Thay vì đoán xem chỗ nào tốn thời gian nhất, bước đầu tiên là **đo**.
+
+## Đo trước khi tối ưu
+
+Mọi chỉnh sửa hiệu năng đều có giá của nó: mã phức tạp hơn, dễ phát sinh bug lệch dữ liệu hơn, hoặc buộc nhóm phải bảo trì thêm cấu hình build. Nếu bạn không có số đo trước khi sửa, bạn không biết mình vừa giải quyết điểm nghẽn chiếm 70% thời gian hay chỉ tiết kiệm được 0,2 ms ở một hàm không ai cảm nhận thấy.
+
+### Phân biệt hiệu năng tải trang và hiệu năng cập nhật
+
+Tài liệu hiệu năng chính thức của Vue tách bài toán thành hai nhóm hoàn toàn khác nhau, tương ứng với hai nhóm chỉ số **Core Web Vitals** (bộ chỉ số chuẩn của Google phản ánh trải nghiệm thực của người dùng trên trình duyệt):
+
+- **Hiệu năng tải trang (Page Load Performance):** Ứng dụng hiện nội dung chính và sẵn sàng tương tác nhanh cỡ nào ở lần mở đầu. Chỉ số trọng tâm là **LCP** (*Largest Contentful Paint* — thời điểm phần tử nội dung lớn nhất hiển thị xong) và **CLS** (*Cumulative Layout Shift* — mức độ xô lệch bố cục khi trang đang tải). Với SPA chạy bằng Vue + Vite, thủ phạm phổ biến nhất là gói JavaScript khởi động quá lớn, chuỗi tải tài nguyên nối tiếp, hoặc tài sản (ảnh, font) chưa tối ưu.
+- **Hiệu năng cập nhật (Update Performance):** Ứng dụng phản hồi nhanh cỡ nào sau khi đã tải xong, ví dụ khi người dùng bấm chọn dòng log, gõ lọc hoặc cuộn danh sách. Chỉ số trọng tâm là **INP** (*Interaction to Next Paint* — độ trễ từ lúc người dùng bấm/gõ đến khung hình kế tiếp được vẽ ra). Để cuộn mượt ở 60 khung hình/giây, mỗi khung hình chỉ có ngân sách xấp xỉ **16,6 ms** cho cả JavaScript, tính bố cục (Layout) và vẽ pixel (Paint).
+
+Sơ đồ dưới đây tóm tắt vòng lặp làm việc chuẩn: bắt đầu bằng đo trên bản build production, tách đúng nhánh điểm nghẽn rồi mới chọn kỹ thuật, cuối cùng đo lại để xác nhận thay đổi thực sự có ích.
+
+```d2 title="Vòng lặp đo, khoanh vùng và kiểm chứng hiệu năng Vue"
+direction: right
+
+measure: "1. Đo trên bản build production\n(vite build + vite preview,\nIncognito, CPU throttle 4x)"
+
+classify: "2. Phân loại điểm nghẽn" {
+  load: "Tải trang chậm\n(LCP cao, JS tải/parse lâu)"
+  update: "Tương tác / cuộn chậm\n(INP cao, Long Task > 50 ms)"
+}
+
+fix_load: "3a. Nhóm tối ưu Bundle\n• Soi treemap bundle\n• Sửa import để tree-shaking\n• Tách tính năng nặng (lazy)"
+fix_update: "3b. Nhóm tối ưu Render\n• Props ổn định & v-memo\n• shallowRef cho dữ liệu lớn\n• Ảo hóa danh sách (windowing)"
+
+verify: "4. Đo lại trên cùng kịch bản\nSo sánh trước / sau;\ngiữ thay đổi nếu cải thiện rõ"
+
+measure -> classify.load: "Lighthouse / Network"
+measure -> classify.update: "Performance / Timings"
+classify.load -> fix_load: "Khoanh vùng module nặng"
+classify.update -> fix_update: "Khoanh vùng Scripting vs Layout"
+fix_load -> verify: "Kiểm tra kích thước & LCP"
+fix_update -> verify: "Kiểm tra INP & frame time"
+verify -> measure: "Còn nghẽn khác? Lặp lại"
+```
+
+Nói ngắn gọn: tối ưu bundle không làm thao tác bấm chọn trên 10.000 dòng nhanh hơn, và rải `v-memo` không làm giảm một byte nào của gói JavaScript khởi động. Khoanh sai nhánh nghĩa là bỏ công vô ích.
+
+### Vì sao luôn phải đo trên bản build production
+
+Một sai lầm rất hay gặp là mở Chrome DevTools Performance ngay trên `npm run dev` (`vite dev`), thấy khung hình đỏ rực rồi vội viết lại cả component. Kết quả đo trên môi trường dev **không phản ánh hiệu năng thật**, vì ít nhất ba lý do:
+
+1. **Vue chạy bản phát triển nặng hơn bản production:** bản dev gánh thêm cảnh báo kiểm tra props, gắn siêu dữ liệu cho DevTools và chạy nhiều bước xác thực nội bộ mà bản production đã lược bỏ hoàn toàn khi đóng gói.
+2. **Vite phục vụ hàng trăm module rời thay vì bundle nén:** trên `vite dev`, trình duyệt tải từng tệp ES module riêng lẻ chưa minify và chưa tree-shaking, làm sai lệch hoàn toàn thời gian tải và parse.
+3. **Extension trình duyệt gây nhiễu:** các tiện ích mở rộng cài sẵn trong hồ sơ Chrome hằng ngày thường chèn script vào mọi trang web và làm lệch biểu đồ CPU.
+
+Vì vậy, quy tắc cứng mình khuyên bạn giữ xuyên suốt: **luôn đo trên `npm run build` + `npm run preview` trong cửa sổ ẩn danh (Incognito) và bật giới hạn CPU (CPU 4x slowdown)** để mô phỏng thiết bị tầm trung thay vì máy lập trình cấu hình cao.
+
+### Quy trình đo thực tế với Chrome DevTools và app config performance
+
+Để nhìn thấy Vue đang tốn thời gian ở pha `init`, `render` hay `patch` của đúng component nào ngay trong biểu đồ CPU của Chrome DevTools, Vue cung cấp cờ `app.config.performance = true`. Khi bật cờ này, Vue ghi các mốc thời gian chuẩn qua **User Timing API** (API đo mốc thời gian tích hợp sẵn của trình duyệt) để Chrome DevTools hiển thị trực tiếp trong dải **Timings**.
+
+Tuy nhiên, bạn **không nên gán cứng `app.config.performance = true`** cho mọi bản build production công khai vì nó tạo thêm một chút chi phí ghi mốc cho từng component. Cách gọn gàng là điều khiển qua một biến môi trường build-time riêng dành cho lượt đo cục bộ (ví dụ `VITE_ENABLE_PERF_MARKS=true`):
+
+```js
+// src/main.js
+import { createApp } from 'vue'
+import App from './App.vue'
+
+const app = createApp(App)
+
+// Chỉ bật khi chủ động chạy bản build đo đạc cục bộ hoặc staging
+if (import.meta.env.VITE_ENABLE_PERF_MARKS === 'true') {
+  app.config.performance = true
+}
+
+app.mount('#app')
+```
+
+Thực hiện đo mốc ban đầu cho `LogScope` theo bốn bước sau:
+
+<Steps>
+<Step>
+
+#### Tạo bản build đo đạc và chạy preview cục bộ
+
+```bash
+VITE_ENABLE_PERF_MARKS=true npm run build
+npm run preview
+```
+
+Lệnh này tạo bản build production thật (đã minify, đã tree-shaking, không có dev warnings của Vue) nhưng vẫn bật dải mốc User Timing để bạn soi chi tiết từng component.
+
+</Step>
+<Step>
+
+#### Mở Chrome ẩn danh và cấu hình tab Performance
+
+Mở URL của `vite preview` (mặc định `http://localhost:4173`) trong cửa sổ Incognito. Mở Chrome DevTools → tab **Performance** → bấm biểu tượng bánh răng và chọn **CPU: 4x slowdown**.
+
+</Step>
+<Step>
+
+#### Ghi lại từng kịch bản thao tác tách biệt
+
+Đừng gom mọi thao tác vào một bản ghi dài khó đọc. Hãy ghi ba lượt ngắn riêng biệt:
+
+1. **Tải trang đầu:** bấm *Record and reload page* để đo thời gian tải JS, khởi tạo 10.000 object và mount toàn bộ DOM.
+2. **Bấm chọn một dòng log:** bấm *Record*, click vào dòng thứ 5, chờ một nhịp rồi bấm *Stop*.
+3. **Gõ vào ô tìm kiếm:** bấm *Record*, gõ nhanh chuỗi `billing`, rồi bấm *Stop*.
+
+</Step>
+<Step>
+
+#### Đọc Long Tasks, dải Timings và tổng số DOM node
+
+Trong bản ghi vừa thu, hãy nhìn ba vị trí theo đúng thứ tự:
+
+- **Main thread / Long Tasks:** tìm các thanh tác vụ màu đỏ (tác vụ chạy lâu hơn **50 ms**, là ngưỡng trình duyệt coi là chặn luồng chính và làm người dùng thấy khựng).
+- **Summary (Biểu đồ tròn Scripting / Rendering / Painting):** xem phần lớn thời gian nằm ở **Scripting** (JavaScript, reactivity, diff VNode) hay **Rendering / Painting** (trình duyệt tính toán bố cục và vẽ hàng chục nghìn thẻ DOM).
+- **Timings:** mở dải *User Timing* (xuất hiện nhờ `app.config.performance = true`) để xem component nào đang tốn nhiều ms nhất ở pha `patch` hay `init`.
+
+</Step>
+</Steps>
+
+Nếu trong lúc gỡ lỗi ở môi trường dev bạn muốn biết chính xác *thuộc tính reactive nào* đã đánh thức component `LogRow` chạy lại render, bạn có thể tạm gắn hook `onRenderTriggered` (hook chỉ chạy ở chế độ dev, tự động bị loại ở production):
+
+```vue
+<script setup>
+import { onRenderTriggered } from 'vue'
+
+// Chỉ dùng tạm trong quá trình điều tra nguyên nhân re-render oan ở chế độ dev
+onRenderTriggered((event) => {
+  console.debug('[LogRow triggered]', event.key, event.type, event.newValue)
+})
+</script>
+```
+
+Hãy nhớ rõ vai trò của từng công cụ: `onRenderTriggered` và Vue Devtools giúp trả lời câu hỏi **"cái gì kích hoạt re-render?"**, còn Chrome DevTools Performance trên bản `vite preview` trả lời câu hỏi **"nó chậm bao nhiêu mili-giây trên thực tế?"**.
+
+### Đọc triệu chứng đo được để chọn đúng hướng xử lý
+
+Sau khi ghi lại các lượt đo ở trên cho `LogScope` bản nền, đối chiếu nhanh với bảng sau để biết mình nên mở phần nào trước:
+
+| Triệu chứng quan sát trong DevTools | Nhóm nguyên nhân chính | Kỹ thuật ưu tiên |
+| --- | --- | --- |
+| Tệp JS trong tab Network lớn, thời gian tải + Evaluate Script cao, Lighthouse cảnh báo *Reduce unused JavaScript* | Gói bundle phình to, import sai làm hỏng tree-shaking hoặc nhồi tính năng phụ vào gói khởi động | Soi bundle bằng `rollup-plugin-visualizer`, đổi sang ESM tree-shakeable, tách bằng dynamic `import()` |
+| Khi bấm chọn 1 dòng log, xuất hiện Long Task chủ yếu là **Scripting**, dải Timings báo hàng nghìn lượt `LogRow` patch | Prop không ổn định (`selectedId` đổi kéo toàn bộ danh sách re-render) hoặc thiếu `v-memo` | Đổi sang prop boolean ổn định (`:active`), kết hợp `v-memo` khi danh sách dài |
+| Khi nạp dữ liệu mới hoặc gõ lọc, **Scripting** tăng mạnh ngay ở bước gán mảng / lọc | Deep reactivity bọc Proxy cho hàng chục nghìn object bất biến, hoặc lọc chạy trên từng phím gõ | Dùng `shallowRef()` cho mảng dữ liệu lớn và debounce ô nhập tìm kiếm |
+| Khi mount lần đầu hoặc cuộn trang, **Rendering / Layout / Paint** chiếm phần lớn Long Task, DOM node count lên hàng chục nghìn | Quá nhiều thẻ DOM thực tồn tại cùng lúc trên trang | Ảo hóa danh sách (windowing) để chỉ mount các dòng trong viewport |
+
+## Theo dõi và kiểm soát kích thước bundle
+
+Quay lại nhánh thứ nhất: hiệu năng tải trang. Ở bài [Build và hosting SPA](./build-va-hosting-spa.mdx), bạn đã biết `vite build` sinh ra các tệp có content hash trong `dist/assets/`. Nhưng nhìn danh sách tệp không thôi chưa đủ — bạn cần biết **bên trong mỗi chunk có gói nào đang chiếm chỗ** để cắt đúng phần thừa.
+
+### Đọc báo cáo vite build và soi treemap với rollup-plugin-visualizer
+
+Mỗi lần chạy `npm run build`, Vite in ra hai cột kích thước cho từng chunk:
+
+- **Kích thước thô (raw):** dung lượng mã JavaScript sau khi nén cú pháp (minify) nhưng chưa nén truyền tải. Con số này quyết định **chi phí phân tích cú pháp và biên dịch (parse & compile)** trên CPU trình duyệt — đặc biệt đáng kể trên điện thoại tầm trung.
+- **Kích thước gzip:** dung lượng ước lượng khi truyền qua mạng (nếu máy chủ bật Brotli thì thường còn nhỏ hơn gzip một chút). Con số này quyết định **thời gian tải qua mạng**.
+
+Một lỗi đánh giá khá phổ biến là chỉ nhìn con số `gzip` thấy "chỉ khoảng 120 kB" rồi yên tâm, trong khi bản `raw` lên tới hơn 500 kB JSON/JS khiến CPU di động mất hàng trăm mili-giây chỉ để parse. Vì vậy, hãy luôn theo dõi cả hai cột.
+
+Khi một chunk phình bất thường, đừng đoán bằng mắt. Cài **`rollup-plugin-visualizer`** làm devDependency để sinh biểu đồ **treemap** (bản đồ hình chữ nhật có diện tích tỷ lệ với dung lượng từng module bên trong bundle):
+
+```bash
+npm install -D rollup-plugin-visualizer
+```
+
+Cấu hình `vite.config.js` sao cho plugin chỉ chạy khi bạn chủ động truyền biến môi trường `ANALYZE=true`, và **ghi báo cáo ra thư mục `reports/` nằm ngoài `dist/`**:
+
+```js
+// vite.config.js
+import { defineConfig } from 'vite'
+import vue from '@vitejs/plugin-vue'
+import { visualizer } from 'rollup-plugin-visualizer'
+
+export default defineConfig(() => {
+  const shouldAnalyze = process.env.ANALYZE === 'true'
+
+  return {
+    plugins: [
+      vue(),
+      shouldAnalyze &&
+        visualizer({
+          filename: 'reports/bundle-stats.html',
+          template: 'treemap',
+          gzipSize: true,
+          brotliSize: true,
+          open: false,
+        }),
+    ].filter(Boolean),
+    build: {
+      // Giữ sourcemap ẩn nếu cần đối chiếu stack trace nội bộ mà không công khai mã nguồn
+      sourcemap: 'hidden',
+      // Đặt ngưỡng cảnh báo rõ ràng cho từng chunk (kB raw)
+      chunkSizeWarningLimit: 350,
+    },
+  }
+})
+```
+
+Thêm một script ngắn vào `package.json`:
+
+```json
+{
+  "scripts": {
+    "build": "vite build",
+    "build:analyze": "ANALYZE=true vite build"
+  }
+}
+```
+
+Chạy `npm run build:analyze`, sau đó mở `reports/bundle-stats.html` bằng trình duyệt. Bạn sẽ thấy ngay khối nào chiếm diện tích lớn nhất trong entry chunk: mã của Vue runtime, thư viện tiện ích, hay một màn hình phụ vô tình bị `import` tĩnh.
+
+<Callout type="warn" title="Không bao giờ xuất báo cáo bundle vào thư mục dist/">
+  Nhiều hướng dẫn mẫu đặt `filename: 'dist/stats.html'`. Nếu bạn deploy toàn bộ thư mục `dist/` lên hosting tĩnh, tệp đó sẽ công khai toàn bộ cấu trúc thư mục nội bộ, phiên bản dependency và đồ thị module của ứng dụng cho bất kỳ ai truy cập đúng URL. Luôn xuất báo cáo ra thư mục cục bộ như `reports/` đã khai báo trong `.gitignore`.
+</Callout>
+
+### Đảm bảo tree-shaking và đẩy tính năng phụ khỏi gói khởi động
+
+**Tree-shaking** là bước Rollup phân tích tĩnh các câu lệnh `import`/`export` chuẩn ES module để loại bỏ những hàm không hề được gọi khỏi bundle cuối. Tree-shaking nghe có vẻ tự động, nhưng chỉ cần viết sai kiểu `import` hoặc chọn nhầm gói đóng gói dạng CommonJS là toàn bộ thư viện sẽ chui trọn vào chunk chính.
+
+Giả sử trong `LogScope`, bạn cần hàm `debounce` cho ô tìm kiếm và một thư viện xử lý ngày tháng hoặc biểu đồ cho `LogSummaryDrawer.vue`. So sánh hai cách viết sau:
+
+<Tabs items={['Tránh (phá tree-shaking)', 'Nên dùng (gọn & tree-shakeable)']}>
+  <Tab value="Tránh (phá tree-shaking)">
+    ```js
+    // Kéo cả gói lodash CommonJS (~70 kB raw) chỉ để lấy một hàm debounce
+    import _ from 'lodash'
+
+    // Nhập tĩnh ngăn thống kê nặng dù 90% phiên làm việc người dùng không mở
+    import LogSummaryDrawer from './components/LogSummaryDrawer.vue'
+
+    const onSearch = _.debounce((value) => {
+      debouncedQuery.value = value
+    }, 150)
+    ```
+  </Tab>
+  <Tab value="Nên dùng (gọn & tree-shakeable)">
+    ```js
+    import { defineAsyncComponent } from 'vue'
+    // Nếu thật sự cần hệ sinh thái lodash, dùng bản ESM: import { debounce } from 'lodash-es'
+    // Còn nếu chỉ cần mỗi debounce, tự viết helper 8 dòng nhẹ 0 kB dependency!
+    function debounce(fn, delayMs) {
+      let timerId
+      return (...args) => {
+        clearTimeout(timerId)
+        timerId = setTimeout(() => fn(...args), delayMs)
+      }
+    }
+
+    // Chỉ tải chunk của ngăn thống kê khi người dùng bấm "Xem thống kê"
+    const LogSummaryDrawer = defineAsyncComponent(() =>
+      import('./components/LogSummaryDrawer.vue')
+    )
+    ```
+  </Tab>
+</Tabs>
+
+Quan sát hai nguyên tắc đằng sau thay đổi nhỏ đó:
+
+1. **Ưu tiên gói phát hành chuẩn ES module (`module` / `exports` trong `package.json` của thư viện) hoặc hàm thuần gọn nhẹ** khi bạn chỉ dùng một hai tiện ích. Tránh kéo một thư viện tiện ích lớn hay toàn bộ bộ locale ngày giờ vào chỉ để định dạng một dòng thời gian.
+2. **Giữ gói khởi động chỉ chứa những gì màn hình đầu tiên cần để hiển thị.** Các thành phần chỉ xuất hiện sau tương tác người dùng (modal xuất báo cáo, ngăn biểu đồ `LogSummaryDrawer`, trình soạn thảo nâng cao) nên tách bằng `defineAsyncComponent(() => import(...))` (cách xử lý loading/error chi tiết đã có ở bài [Component động và bất đồng bộ](../thiet-ke-component/component-dong-va-bat-dong-bo.mdx)), còn từng màn hình khác nhau theo URL thì tách bằng lazy route (đã có ở bài [Navigation guards và lazy routes](../routing-va-trang-thai/guards-va-lazy-routes.mdx)).
+
+### Giữ bản Vue runtime gọn và đặt ngân sách bundle
+
+Một chi tiết đặc thù của Vue đáng kiểm tra khi soi treemap: với dự án Vite dùng `@vitejs/plugin-vue`, toàn bộ `<template>` trong tệp `.vue` đã được **biên dịch trước lúc build** thành hàm `render` JavaScript. Nhờ vậy, Vite tự đóng gói bản **`vue.runtime.esm-bundler.js`** — lược bỏ hoàn toàn trình biên dịch template (template compiler) khỏi bundle gửi xuống trình duyệt, tiết kiệm đáng kể dung lượng và tránh biên dịch chuỗi template lúc runtime.
+
+Chỉ khi bạn tự thêm alias `vue: 'vue/dist/vue.esm-bundler.js'` trong `vite.config.js` thì compiler mới bị kéo vào bundle. Nếu không thật sự cần biên dịch template chuỗi ở trình duyệt (hầu hết ứng dụng SFC không cần), đừng thêm alias đó.
+
+Cuối cùng, hiệu năng bundle rất dễ "phình ngầm" sau vài tuần phát triển khi ai đó thêm một package mới. Cách giữ kỷ luật đơn giản mà hiệu quả là đặt **ngân sách bundle (bundle budget)**:
+
+- Giữ `build.chunkSizeWarningLimit` ở mức hợp lý (ví dụ 300–350 kB raw) thay vì tăng trần lên 2000 kB để tắt cảnh báo.
+- Khi thấy một PR làm tăng mạnh kích thước chunk khởi động trong output `vite build`, chạy `npm run build:analyze` ngay trong PR đó để kiểm tra trước khi gộp mã.
+- Không vội viết cấu hình `rollupOptions.output.manualChunks` quá chi li khi chưa có bằng chứng từ treemap: Rollup đã tự tách theo dynamic `import()`, còn tự chia vụn quá nhiều chunk nhỏ có thể làm phát sinh vòng phụ thuộc hoặc tăng số request tải đầu.
+
+## Giảm công việc render ở danh sách lớn
+
+Bây giờ ta chuyển sang nhánh thứ hai: **hiệu năng cập nhật** trên `LogScope` với 10.000 dòng log. Nếu bạn đã chạy bước đo trên phiên bản nền, bạn sẽ thấy hai hiện tượng rõ ràng:
+
+1. **Bấm chọn một dòng log gây Long Task ở Scripting:** chỉ đổi `selectedId` từ `'log-5'` sang `'log-6'`, nhưng cả 10.000 `LogRow` đều bị kích hoạt cập nhật.
+2. **Mount lần đầu và cuộn trang nặng ở Rendering/Layout:** trình duyệt phải tạo và duy trì 10.000 nút `<button>` cùng 40.000 thẻ `<span>` bên trong DOM dù màn hình tại một thời điểm chỉ nhìn thấy khoảng 15–20 dòng.
+
+Hãy xem sơ đồ ba tab bên dưới để hình dung sự khác biệt về phạm vi công việc giữa ba mức tối ưu. Chuyển qua từng tab để đối chiếu số component cập nhật và số DOM node thực tế trên trang:
+
+```d2 mode=tabs title="So sánh phạm vi cập nhật khi chọn một dòng trong danh sách 10.000 mục"
+direction: right
+
+state: "selectedId đổi:\n'log-5' -> 'log-6'"
+rows: "10.000 component LogRow\n(Nhận :selected-id='selectedId')"
+dom: "10.000 DOM node trên trang\n(10.000 hàng chạy patch)"
+
+state -> rows: "Prop selectedId mới\ncho MỌI hàng"
+rows -> dom: "Vue diff cả 10.000 hàng\n-> Scripting chậm"
+
+scenarios: {
+  "Props ổn định + v-memo": {
+    state: "selectedId đổi:\n'log-5' -> 'log-6'"
+    rows: "10.000 hàng nhận\n:active='item.id === selectedId'\n+ v-memo"
+    dom: "10.000 DOM node trên trang\n(Chỉ 2 hàng cập nhật,\n9.998 hàng bỏ qua)"
+
+    (state -> rows)[0]: "Chỉ log-5 (true->false)\nvà log-6 (false->true) đổi"
+    (rows -> dom)[0]: "Patch 2 hàng (O(1));\nnhưng DOM vẫn còn 10.000 nút"
+  }
+  "Ảo hóa danh sách (Windowing)": {
+    state: "selectedId đổi hoặc\nngười dùng cuộn (scrollTop)"
+    rows: "useVirtualList tính lát cắt\n~20 hàng trong viewport\n(+ overscan)"
+    dom: "~20 DOM node thật\n(Định vị bằng translateY\ntrong khung spacer)"
+
+    (state -> rows)[0]: "Chỉ xử lý lát cắt nhìn thấy"
+    (rows -> dom)[0]: "Mount & Layout cố định O(viewport)\ndù dữ liệu 10.000 hay 50.000 dòng"
+  }
+}
+```
+
+Đi từ kỹ thuật rẻ nhất (ít sửa mã nhất) đến kỹ thuật mạnh nhất (ảo hóa danh sách), bạn sẽ biết chính xác khi nào dừng lại là đủ.
+
+### Ổn định props truyền xuống từng hàng danh sách
+
+Trong `Vue 3`, khi state của component cha thay đổi, Vue chỉ re-render một component con nếu ít nhất một prop truyền xuống con đó thực sự thay đổi theo phép so sánh nông (`===`).
+
+Nhìn lại `App.vue` bản nền:
+
+```vue
+<!-- Chưa tối ưu: mỗi lần selectedId đổi, cả 10.000 LogRow đều nhận prop mới -->
+<LogRow
+  v-for="item in filteredLogs"
+  :key="item.id"
+  :item="item"
+  :selected-id="selectedId"
+  @select="selectedId = $event"
+/>
+```
+
+Khi `selectedId` đổi từ `'log-5'` sang `'log-6'`, giá trị prop `selectedId` truyền vào dòng `#1`, `#2`, `#9.999`... đều khác trước! Vì vậy Vue buộc phải chạy lại hàm render của cả 10.000 `LogRow`, dù 9.998 dòng trong số đó kết quả hiển thị không đổi một pixel nào.
+
+Chỉ cần đổi hợp đồng prop từ "truyền cả `selectedId`" sang "truyền kết quả boolean `active` đã tính ngay ở cha":
+
+```vue
+<!-- src/components/LogRow.vue (prop ổn định) -->
+<script setup>
+defineProps({
+  item: { type: Object, required: true },
+  active: { type: Boolean, default: false },
+})
+
+const emit = defineEmits(['select'])
+</script>
+
+<template>
+  <button
+    type="button"
+    class="log-row"
+    :class="{ 'is-active': active }"
+    @click="emit('select', item.id)"
+  >
+    <span class="badge">{{ item.level }}</span>
+    <span class="service">{{ item.service }}</span>
+    <span class="message">{{ item.message }}</span>
+    <span class="duration">{{ item.durationMs }} ms</span>
+  </button>
+</template>
+```
+
+Và ở `App.vue`:
+
+```vue
+<LogRow
+  v-for="item in filteredLogs"
+  :key="item.id"
+  :item="item"
+  :active="item.id === selectedId"
+  @select="handleSelect"
+/>
+```
+
+Chú ý thêm `@select="handleSelect"` thay vì tạo mới biểu thức inline nếu bạn đang kết hợp với các prop phức tạp, và tuyệt đối tránh truyền object mới tạo tại chỗ kiểu `:config="{ compact: true }"` xuống hàng nghìn component con — vì mỗi lần cha render, `{ compact: true }` là một tham chiếu object mới tinh làm Vue tưởng prop vừa thay đổi.
+
+Sau thay đổi nhỏ này, khi bạn bấm từ `log-5` sang `log-6`, chỉ duy nhất `log-5` (`true -> false`) và `log-6` (`false -> true`) thay đổi prop `active`. Toàn bộ 9.998 `LogRow` còn lại giữ nguyên `active: false` nên Vue bỏ qua không gọi lại render của chúng.
+
+### Bỏ qua nhánh DOM không đổi bằng v-once và v-memo
+
+Đôi khi ngay cả việc tạo lại VNode ở component cha cho vòng lặp `v-for` cũng trở nên đáng kể nếu mỗi hàng chứa cấu trúc template dày đặc. Vue 3 cung cấp hai directive đánh dấu bỏ qua diff:
+
+- **`v-once`**: chỉ render phần tử hoặc component **đúng một lần duy nhất** lúc mount rồi cache mãi mãi, bỏ qua mọi lần cập nhật về sau. Thích hợp cho tiêu đề cột tĩnh, chú giải màu sắc cố định hoặc khối hướng dẫn không phụ thuộc state reactive.
+- **`v-memo="[...deps]"`** (từ Vue 3.2+): nhận một mảng giá trị phụ thuộc. Ở mỗi lần cha re-render, Vue so sánh từng phần tử trong mảng với lần render trước; nếu tất cả đều bằng nhau (`===`), Vue **bỏ qua hoàn toàn cả việc tạo VNode lẫn diff cây con** của phần tử đó.
+
+Khi kết hợp `v-memo` với `v-for`, bắt buộc phải đặt `v-memo` **trên cùng phần tử chứa `v-for`** (đặt bên trong con của `v-for` sẽ không có tác dụng):
+
+```vue
+<template>
+  <!-- Tiêu đề bảng tĩnh hoàn toàn -> render một lần duy nhất -->
+  <div v-once class="log-header">
+    <span>Mức độ</span>
+    <span>Dịch vụ</span>
+    <span>Nội dung nhật ký</span>
+    <span>Thời gian</span>
+  </div>
+
+  <!-- Chỉ cập nhật hàng khi trạng thái chọn hoặc dữ liệu hàng thực sự đổi -->
+  <div
+    v-for="item in filteredLogs"
+    :key="item.id"
+    v-memo="[item.id === selectedId, item.level, item.message]"
+    class="log-row"
+    :class="{ 'is-active': item.id === selectedId }"
+    @click="handleSelect(item.id)"
+  >
+    <span class="badge">{{ item.level }}</span>
+    <span class="service">{{ item.service }}</span>
+    <span class="message">{{ item.message }}</span>
+    <span class="duration">{{ item.durationMs }} ms</span>
+  </div>
+</template>
+```
+
+**Khi nào nên dùng `v-memo` và khi nào không?** Với danh sách thông thường vài chục đến vài trăm mục, đừng thêm `v-memo` — bản thân cơ chế diff của Vue 3 đã rất nhanh, thêm `v-memo` chỉ làm tăng nguy cơ quên dependency và gây bug giao diện cũ. Chỉ dùng `v-memo` cho danh sách cỡ trên 1.000 mục có cấu trúc hàng phức tạp sau khi bạn đã đo thấy chi phí update VNode lớn. Và hãy nhớ giới hạn cứng: `v-memo` **chỉ tăng tốc lúc cập nhật**, không hề làm giảm thời gian mount lần đầu hay số lượng DOM node.
+
+### Giảm chi phí reactivity cho dữ liệu lớn bằng shallowRef
+
+Ở bài [ref và reactive](../reactivity-va-composition-api/ref-va-reactive.mdx), bạn đã biết `ref()` mặc định theo dõi sâu (deep reactivity) bằng cách bọc JavaScript `Proxy` quanh mọi object và mảng lồng bên trong. Với form 10 trường hay giỏ hàng 20 món, chi phí đó gần như bằng không.
+
+Nhưng ở `LogScope`, `logs` chứa 10.000 bản ghi log chỉ đọc, mỗi bản ghi lại lồng thêm object `meta`. Mỗi lần bạn đọc sâu vào từng phần tử khi lọc và render, Vue phải đi qua hàng chục nghìn lớp Proxy không cần thiết, tốn thêm RAM và CPU.
+
+Giải pháp chuẩn từ tài liệu hiệu năng của Vue là chuyển sang **`shallowRef()`** cho tập dữ liệu lớn có tính bất biến (cập nhật bằng cách thay cả mảng thay vì sửa từng thuộc tính con):
+
+```js
+import { shallowRef } from 'vue'
+import { generateLogs } from './data/generateLogs'
+
+// Vue chỉ theo dõi khi logs.value được gán mảng mới, không bọc Proxy 10.000 phần tử con
+const logs = shallowRef(generateLogs(10_000))
+
+// Cập nhật đúng cách: tạo tham chiếu mảng mới khi tải thêm hoặc đổi dữ liệu
+function appendLogs(batch) {
+  logs.value = [...logs.value, ...batch]
+}
+```
+
+Tương tự, nếu bạn lưu một instance phức tạp của thư viện bên thứ ba (ví dụ đối tượng biểu đồ Chart.js, bản đồ Leaflet hay một bộ máy tìm kiếm cục bộ) vào state, hãy đánh dấu bằng `markRaw(instance)` hoặc giữ trong `shallowRef` để Vue không cố gắng biến nội bộ thư viện đó thành Proxy.
+
+**Khi nào không nên dùng `shallowRef()`?** Đừng dùng cho form nhập liệu, bảng chỉnh sửa trực tiếp từng ô, hoặc state cỡ nhỏ có nhiều thao tác sửa thuộc tính lồng nhau. Ở những nơi đó, `ref()` giúp mã đơn giản, an toàn và không bao giờ dính lỗi quên gọi `triggerRef()` hay quên tạo mảng mới.
+
+### Giảm lớp component bọc thừa và giữ bộ lọc mượt khi gõ
+
+Có hai nguồn chi phí âm thầm khác thường lộ ra khi soi Chrome DevTools Performance trên `LogScope`:
+
+1. **Chi phí tạo instance component dư thừa (Component Abstraction Overhead):** Trong Vue, một component instance luôn nặng hơn một thẻ HTML thuần (`<div>`, `<span>`) vì Vue phải cấp phát scope `setup`, hiệu ứng reactive, chuẩn hóa props và các mốc lifecycle cho từng instance. Nếu mỗi hàng của danh sách 10.000 dòng bị chia thành 4–5 component nhỏ lồng nhau (`<LogRow>` → `<LogBadge>` + `<LogServiceTag>` + `<LogMessageText>` + `<LogDuration>`), trình duyệt phải khởi tạo **50.000 component instance**! Với danh sách lớn, hãy làm phẳng mẫu template của hàng: dùng thẻ HTML thuần cho các cột bên trong, giữ tối đa một component hàng gọn gàng (hoặc render trực tiếp trong vòng lặp khi kết hợp `v-memo`).
+2. **Lọc 10.000 phần tử trên từng phím gõ:** Ở bản nền, `v-model="query"` gắn thẳng vào `computed` duyệt 10.000 chuỗi mỗi lần bạn bấm một phím. Nếu bạn gõ nhanh từ `billing` (7 phím), hàm lọc và cập nhật DOM chạy 7 lần liên tiếp, làm chỉ số **INP** xấu đi rõ rệt. Giải pháp rất nhẹ: tách `rawQuery` (gắn trực tiếp với `<input>` để con trỏ gõ luôn tức thì) khỏi `debouncedQuery` (cập nhật sau 150 ms ngừng gõ, dùng để tính `filteredLogs`).
+
+Ngoài ra, từ Vue 3.4 trở đi, `computed()` tự tối ưu tính ổn định: nếu getter trả về cùng một giá trị nguyên thủy (như số lượng `errorCount` hoặc cờ boolean `hasErrors`), các hiệu ứng phụ thuộc sẽ không bị đánh thức lại (chi tiết xem thêm ở bài [Trạng thái dẫn xuất với computed](../reactivity-va-composition-api/computed.mdx)).
+
+### Ảo hóa danh sách bằng kỹ thuật windowing
+
+Nếu bạn đã áp dụng đủ `shallowRef`, ổn định props và làm phẳng component mà `LogScope` vẫn mất vài trăm mili-giây khi mở trang hoặc cuộn vẫn hơi giật trên CPU 4x slowdown, hãy nhìn sang phần **Rendering / Layout** trong Chrome DevTools: thủ phạm lúc này không còn là Vue nữa, mà là chính trình duyệt đang phải gánh **10.000 DOM node thật** trên màn hình.
+
+**Ảo hóa danh sách (List Virtualization / Windowing)** giải quyết tận gốc vấn đề này bằng một ý tưởng trực quan giống như nhìn qua một khung cửa sổ: dù danh sách có 10.000 dòng, khung cuộn cao 480 px với mỗi dòng cao 40 px tại một thời điểm chỉ hiển thị tối đa **12 dòng**. Thay vì vẽ cả 10.000 thẻ DOM, bạn chỉ render đúng 12 dòng đang nằm trong khung nhìn cộng thêm một vùng đệm nhỏ phía trên và phía dưới gọi là **overscan** (ví dụ 6 dòng mỗi đầu để người dùng cuộn nhanh không thấy khoảng trắng).
+
+Toàn bộ chiều cao giả của danh sách (`10.000 × 40 px = 400.000 px`) được giữ bằng một thẻ bao rỗng (spacer) để thanh cuộn của trình duyệt có kích thước chính xác, còn nhóm ~24 dòng đang mount được đẩy tới đúng vị trí theo trục dọc bằng CSS `transform: translateY(...)` (chạy trên compositor của GPU, không gây tính lại Layout của cả danh sách).
+
+Dưới đây là một composable `useVirtualList.js` gọn nhẹ cho danh sách **chiều cao dòng cố định** để bạn thấy toàn bộ cơ chế hoạt động chỉ trong khoảng 40 dòng mã:
+
+```js
+// src/composables/useVirtualList.js
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+
+export function useVirtualList(itemsRef, { itemHeight = 40, overscan = 6 } = {}) {
+  const containerRef = ref(null)
+  const scrollTop = ref(0)
+  const viewportHeight = ref(480)
+  let rafId = 0
+
+  function syncViewport() {
+    if (!containerRef.value) return
+    viewportHeight.value = containerRef.value.clientHeight || 480
+  }
+
+  function onScroll() {
+    if (!containerRef.value) return
+    // Gộp nhiều sự kiện scroll trong cùng một khung hình về tối đa 1 lần cập nhật/frame
+    if (rafId) return
+    rafId = requestAnimationFrame(() => {
+      rafId = 0
+      if (containerRef.value) {
+        scrollTop.value = containerRef.value.scrollTop
+      }
+    })
+  }
+
+  let resizeObserver = null
+  onMounted(() => {
+    syncViewport()
+    if (containerRef.value && typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(syncViewport)
+      resizeObserver.observe(containerRef.value)
+    }
+  })
+
+  onUnmounted(() => {
+    if (rafId) cancelAnimationFrame(rafId)
+    resizeObserver?.disconnect()
+  })
+
+  const totalHeight = computed(() => itemsRef.value.length * itemHeight)
+
+  const range = computed(() => {
+    const total = itemsRef.value.length
+    const start = Math.max(0, Math.floor(scrollTop.value / itemHeight) - overscan)
+    const visibleCount = Math.ceil(viewportHeight.value / itemHeight) + overscan * 2
+    const end = Math.min(total, start + visibleCount)
+    return { start, end }
+  })
+
+  const visibleItems = computed(() =>
+    itemsRef.value.slice(range.value.start, range.value.end)
+  )
+
+  const offsetY = computed(() => range.value.start * itemHeight)
+
+  function resetScroll() {
+    scrollTop.value = 0
+    if (containerRef.value) {
+      containerRef.value.scrollTop = 0
+    }
+  }
+
+  return {
+    containerRef,
+    visibleItems,
+    totalHeight,
+    offsetY,
+    onScroll,
+    resetScroll,
+  }
+}
+```
+
+**Nên tự viết hay dùng thư viện cho sản phẩm thật?** Đoạn composable trên rất tốt để hiểu đúng bản chất windowing và dùng ngay cho bảng nhật ký có chiều cao mỗi dòng cố định. Nhưng ngay khi bạn cần **chiều cao dòng thay đổi theo nội dung**, đo lại chiều cao khi đổi cỡ chữ, tiêu đề nhóm dính trên đầu (sticky headers) hoặc hỗ trợ điều hướng bàn phím/accessibility đầy đủ, mình khuyên dùng thẳng thư viện đã được kiểm chứng như **`@tanstack/vue-virtual`** hoặc **`vue-virtual-scroller`** thay vì tự vá các trường hợp biên.
+
+### Phiên bản LogScope sau khi tối ưu hoàn chỉnh
+
+Ghép toàn bộ những mảnh ghép vừa đo và chọn vào `src/App.vue` (cùng `LogRow.vue` nhận prop `:active` ở mục trước), bạn có bản `LogScope` hoàn chỉnh:
+
+```vue
+<!-- src/App.vue (phiên bản đã tối ưu) -->
+<script setup>
+import { computed, defineAsyncComponent, onUnmounted, ref, shallowRef, watch } from 'vue'
+import { generateLogs } from './data/generateLogs'
+import { useVirtualList } from './composables/useVirtualList'
+import LogRow from './components/LogRow.vue'
+
+// 1. Tách chunk cho phần thống kê phụ để gói khởi động nhẹ hơn
+const LogSummaryDrawer = defineAsyncComponent(() =>
+  import('./components/LogSummaryDrawer.vue')
+)
+
+// 2. Dùng shallowRef cho 10.000 bản ghi log bất biến
+const logs = shallowRef(generateLogs(10_000))
+
+// 3. Tách ô nhập gõ tức thì khỏi từ khóa lọc đã debounce
+const rawQuery = ref('')
+const debouncedQuery = ref('')
+const levelFilter = ref('all')
+const selectedId = ref('')
+const showSummary = ref(false)
+
+let debounceTimer = 0
+watch(rawQuery, (next) => {
+  clearTimeout(debounceTimer)
+  debounceTimer = setTimeout(() => {
+    debouncedQuery.value = next.trim().toLowerCase()
+  }, 150)
+})
+
+onUnmounted(() => {
+  clearTimeout(debounceTimer)
+})
+
+const filteredLogs = computed(() => {
+  const keyword = debouncedQuery.value
+  const level = levelFilter.value
+
+  if (level === 'all' && !keyword) {
+    return logs.value
+  }
+
+  return logs.value.filter((item) => {
+    if (level !== 'all' && item.level !== level) return false
+    if (!keyword) return true
+    return (
+      item.message.toLowerCase().includes(keyword) ||
+      item.service.toLowerCase().includes(keyword)
+    )
+  })
+})
+
+// 4. Ảo hóa danh sách: chỉ mount ~20 dòng nằm trong viewport
+const ITEM_HEIGHT = 40
+const {
+  containerRef,
+  visibleItems,
+  totalHeight,
+  offsetY,
+  onScroll,
+  resetScroll,
+} = useVirtualList(filteredLogs, { itemHeight: ITEM_HEIGHT, overscan: 6 })
+
+watch([debouncedQuery, levelFilter], () => {
+  resetScroll()
+})
+
+// Tra cứu nhanh chi tiết dòng đang chọn bằng Map lập chỉ mục 1 lần theo logs
+const logById = computed(() => {
+  const map = new Map()
+  for (const item of logs.value) {
+    map.set(item.id, item)
+  }
+  return map
+})
+
+const selectedLog = computed(() =>
+  selectedId.value ? logById.value.get(selectedId.value) ?? null : null
+)
+
+function handleSelect(id) {
+  selectedId.value = id
+}
+</script>
+
+<template>
+  <main class="layout">
+    <header class="toolbar">
+      <input
+        v-model="rawQuery"
+        type="search"
+        placeholder="Tìm theo service hoặc nội dung..."
+      />
+      <select v-model="levelFilter">
+        <option value="all">Tất cả mức độ</option>
+        <option value="info">info</option>
+        <option value="warn">warn</option>
+        <option value="error">error</option>
+      </select>
+      <span class="count">{{ filteredLogs.length.toLocaleString('vi-VN') }} dòng</span>
+      <button type="button" @click="showSummary = !showSummary">
+        {{ showSummary ? 'Ẩn thống kê' : 'Xem thống kê' }}
+      </button>
+    </header>
+
+    <section class="content">
+      <div
+        ref="containerRef"
+        class="virtual-viewport"
+        @scroll.passive="onScroll"
+      >
+        <div class="virtual-spacer" :style="{ height: `${totalHeight}px` }">
+          <div
+            class="virtual-window"
+            :style="{ transform: `translateY(${offsetY}px)` }"
+          >
+            <!-- 5. Prop boolean ổn định :active thay cho :selected-id -->
+            <LogRow
+              v-for="item in visibleItems"
+              :key="item.id"
+              :item="item"
+              :active="item.id === selectedId"
+              @select="handleSelect"
+            />
+          </div>
+        </div>
+      </div>
+
+      <aside v-if="selectedLog" class="detail">
+        <h3>{{ selectedLog.id }}</h3>
+        <p>{{ selectedLog.message }}</p>
+        <p>Trace: {{ selectedLog.meta.traceId }} ({{ selectedLog.meta.region }})</p>
+      </aside>
+    </section>
+
+    <LogSummaryDrawer v-if="showSummary" :logs="filteredLogs" />
+  </main>
+</template>
+
+<style scoped>
+.virtual-viewport {
+  height: 480px;
+  overflow-y: auto;
+  border: 1px solid #d4d4d8;
+}
+
+.virtual-spacer {
+  position: relative;
+  width: 100%;
+}
+
+.virtual-window {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+}
+
+:deep(.log-row) {
+  display: grid;
+  grid-template-columns: 72px 140px 1fr 84px;
+  align-items: center;
+  width: 100%;
+  height: 40px;
+  padding-inline: 12px;
+  text-align: left;
+  border: 0;
+  border-bottom: 1px solid #e4e4e7;
+  background: transparent;
+}
+
+:deep(.log-row.is-active) {
+  background: #e0f2fe;
+}
+</style>
+```
+
+Một chi tiết nhỏ rất đáng để ý ở đoạn mã trên là `logById`: ở bản nền, mỗi lần đổi `selectedId`, `logs.value.find(...)` duyệt tuyến tính qua tối đa 10.000 phần tử. Đổi sang `Map` chỉ lập chỉ mục một lần khi `logs` thay đổi giúp tra cứu `selectedLog` đạt **O(1)** ngay lập tức.
+
+Bây giờ hãy chạy lại đúng 4 bước đo trên `npm run build && npm run preview` (Incognito, CPU 4x slowdown) và so sánh với mốc ban đầu:
+
+- Tổng số DOM node trong bảng giảm từ hàng chục nghìn xuống chỉ còn khoảng vài trăm (tương ứng ~24 hàng đang hiển thị).
+- Thời gian mount ban đầu và thời gian `patch` khi bấm chọn một dòng giảm rõ rệt, không còn Long Task do hàng nghìn `LogRow` cập nhật đồng thời.
+- Kích thước gói khởi động không còn kéo theo mã nguồn của `LogSummaryDrawer`.
+
+<Callout type="idea" title="Nhớ kiểm tra lại trải nghiệm bàn phím sau khi ảo hóa">
+  Khi bật ảo hóa danh sách, lệnh tìm kiếm `Ctrl+F` của trình duyệt chỉ tìm thấy các dòng đang nằm trong DOM, và thanh điều hướng bàn phím cần chú ý vị trí focus nếu dòng đang chọn cuộn khỏi viewport. Nếu màn hình yêu cầu chuẩn truy cập bàn phím chặt chẽ, kết hợp thêm hướng dẫn ở bài [Accessibility và an toàn khi render](./accessibility-va-an-toan-render.mdx) hoặc dùng thư viện ảo hóa có hỗ trợ focus/aria đầy đủ.
+</Callout>
+
+## Bảng quyết định kỹ thuật theo điểm nghẽn đo được
+
+Để tránh nhớ máy móc mọi mẹo tối ưu cùng lúc, bạn có thể dùng bảng sau như danh sách đối chiếu mỗi khi có số đo từ DevTools hoặc `vite build`:
+
+| Kỹ thuật | Điểm nghẽn giải quyết | Chi phí / đánh đổi | Khi nào **không** nên dùng |
+| --- | --- | --- | --- |
+| `rollup-plugin-visualizer` + đổi import ESM | Gói khởi động lớn, thời gian tải/parse cao | Cần kiểm tra treemap và đổi cách import hoặc thay thư viện | Không có nhược điểm lớn — nên đo định kỳ trước khi phát hành |
+| `defineAsyncComponent` / lazy route | Tính năng phụ làm phình chunk ban đầu | Phát sinh thêm 1 lượt tải chunk khi người dùng mở tính năng | Thành phần xuất hiện ngay ở màn hình đầu tiên (gây trễ LCP) |
+| Ổn định props (`:active` thay `:selected-id`) | Hàng nghìn component con re-render oan khi 1 giá trị đổi | Gần như bằng không; mã còn rõ ràng hơn | Không cần tránh — nên viết thành thói quen mặc định |
+| `v-memo` | Chi phí diff VNode lặp lại trên danh sách lớn | Dễ hiển thị dữ liệu cũ nếu quên liệt kê dependency | Danh sách nhỏ (&lt; 500 mục) hoặc cần giảm số DOM node mount ban đầu |
+| `v-once` | Phần tử tĩnh bị đưa vào lượt diff không cần thiết | Nội dung đóng băng hoàn toàn sau lần render đầu | Bất kỳ phần tử nào có khả năng đổi theo state, i18n hoặc props |
+| `shallowRef()` / `markRaw()` | Chi phí deep Proxy trên dữ liệu lớn hoặc instance thư viện | Phải cập nhật bất biến (gán `.value` mới) hoặc gọi `triggerRef()` | Form chỉnh sửa từng trường hoặc state nhỏ cần sửa lồng nhau tiện lợi |
+| Làm phẳng component hàng | Quá nhiều component instance trên danh sách nghìn dòng | Tách nhỏ UI ít hơn trong phạm vi một hàng | Component độc lập xuất hiện ít lần trên trang (tách nhỏ dễ bảo trì hơn) |
+| Ảo hóa danh sách (windowing) | Hàng nghìn DOM node làm chậm Mount, Layout và Paint | Mất `Ctrl+F` mặc định cho dòng ngoài viewport; khó hơn khi chiều cao dòng động | Danh sách ngắn vài chục đến vài trăm dòng hoặc cần in toàn trang |
+
+## Lỗi hay gặp và cách tránh
+
+### Đo hiệu năng trên vite dev rồi kết luận Vue chậm
+
+Chạy profiler ngay trên `npm run dev` thường cho ra thời gian Scripting cao gấp nhiều lần bản thật vì Vue đang chạy chế độ dev có đầy đủ cảnh báo và kiểm tra nội bộ, còn trình duyệt phải nạp từng module ES rời rạc.
+
+**Cách tránh:** Mọi kết luận về tốc độ và mọi lần so sánh trước/sau đều phải thực hiện trên `npm run build && npm run preview` trong cửa sổ ẩn danh với cấu hình CPU throttling cố định.
+
+### Quên liệt kê đủ phần tử phụ thuộc trong v-memo
+
+Bạn viết `v-memo="[item.id === selectedId]"` nhưng bên trong hàng còn hiển thị `item.status` vốn có thể thay đổi sau một lượt cập nhật dữ liệu. Vì `item.status` không nằm trong mảng `v-memo`, Vue bỏ qua việc cập nhật hàng đó và người dùng nhìn mãi trạng thái cũ.
+
+**Cách tránh:** Mỗi khi đặt `v-memo`, rà soát từng biểu thức reactive được đọc bên trong nhánh template đó và đưa đủ vào mảng phụ thuộc. Nếu danh sách giá trị cần theo dõi quá nhiều, bỏ `v-memo` và ưu tiên ổn định props hoặc ảo hóa danh sách.
+
+### Dùng shallowRef nhưng vẫn sửa trực tiếp thuộc tính bên trong
+
+Sau khi đổi `logs` sang `shallowRef()`, bạn viết `logs.value[0].pinned = true` hoặc `logs.value.push(newLog)`. Cả hai thao tác này đều sửa trực tiếp bên trong mảng mà không đổi tham chiếu `logs.value`, nên giao diện đứng im không cập nhật.
+
+**Cách tránh:** Luôn cập nhật dữ liệu trong `shallowRef` bằng cách gán tham chiếu mới (`logs.value = [...logs.value, newLog]` hoặc `logs.value = logs.value.map(...)`). Chỉ gọi `triggerRef(logs)` khi thật sự không muốn cấp phát lại mảng lớn và hiểu rõ mọi nơi đang phụ thuộc vào nó.
+
+### Truyền prop đổi tham chiếu liên tục xuống hàng nghìn component con
+
+Ngoài lỗi truyền `:selected-id="selectedId"`, một lỗi kín đáo hơn là tạo object hoặc mảng ngay trong template của vòng lặp `v-for`:
+
+```vue
+<!-- Tránh: mỗi lần cha render đều tạo object mới -> mọi LogRow re-render -->
+<LogRow
+  v-for="item in visibleItems"
+  :key="item.id"
+  :item="item"
+  :options="{ dense: isDense, showTrace: true }"
+/>
+```
+
+Vì `{ dense: isDense, showTrace: true }` tạo ra một tham chiếu mới ở mỗi lần render, Vue thấy prop `options` luôn khác lần trước.
+
+**Cách tránh:** Truyền trực tiếp các prop nguyên thủy (`:dense="isDense" :show-trace="true"`) hoặc gom vào một `computed` ổn định bên ngoài vòng lặp nếu các hàng dùng chung cùng một cấu hình.
+
+### Để lọt báo cáo bundle hoặc cờ performance vào bản production công khai
+
+Một số dự án gán cứng `app.config.performance = true` trong `main.js` hoặc đặt `visualizer({ filename: 'dist/stats.html' })` trong `vite.config.js` rồi quên gỡ ra trước khi phát hành. Hậu quả là vừa gánh thêm chi phí ghi mốc User Timing trên máy mọi người dùng, vừa vô tình phát hành tệp bản đồ mã nguồn nội bộ ra internet công khai.
+
+**Cách tránh:** Giữ cả `app.config.performance` lẫn `rollup-plugin-visualizer` sau các biến môi trường chuyên dụng cho lượt đo cục bộ/staging, xuất báo cáo vào thư mục `reports/` nằm trong `.gitignore`, và đặt `build.sourcemap: 'hidden'` khi không muốn công khai sourcemap.
+
+### Lạm dụng v-memo cho mọi danh sách thay vì ảo hóa khi DOM quá dày
+
+Có những màn hình 15.000 dòng đã gắn `v-memo` đầy đủ nên bấm chọn dòng rất nhanh, nhưng mở trang lần đầu vẫn treo hơn 1 giây và cuộn vẫn giật vì 15.000 phần tử DOM thật đang đè nặng lên bộ máy Layout/Paint của trình duyệt.
+
+**Cách tránh:** Kiểm tra mục **Rendering / Layout** và tổng số DOM node trong Chrome DevTools. Khi số lượng hàng vượt quá vài nghìn và DOM node trở thành nút thắt chính, chuyển sang ảo hóa danh sách thay vì cố tinh chỉnh `v-memo` thêm.
+
+## Bài tập ngắn
+
+Thực hành trọn vòng đo và tối ưu trên bản mở rộng của **LogScope** với yêu cầu thêm tính năng **ghim dòng log (pin)**:
+
+1. Từ phiên bản nền `LogScope` (5.000 dòng, chưa ảo hóa), chạy `npm run build && npm run preview` ở chế độ Incognito + CPU 4x slowdown. Ghi lại ba con số mốc ban đầu: kích thước chunk chính (raw & gzip), thời gian tác vụ khi bấm chọn một dòng log, và tổng số DOM node của danh sách.
+2. Thêm nút **"Ghim"** trên mỗi hàng để đánh dấu dòng log quan trọng (`pinnedIds` lưu bằng `Set` hoặc `shallowRef` chứa mảng ID). Sửa `LogRow.vue` sao cho khi bấm ghim hoặc bấm chọn một dòng, **chỉ tối đa 1–2 hàng bị re-render** thay vì cả 5.000 hàng.
+3. Thử nghiệm `v-memo` trên phiên bản chưa ảo hóa (với đầy đủ phụ thuộc cho cả trạng thái `active` và `pinned`), sau đó cố tình xóa `pinned` khỏi mảng `v-memo` để tự quan sát lỗi giao diện bị đóng băng, rồi khôi phục lại đúng.
+4. Bật script `npm run build:analyze`, mở `reports/bundle-stats.html`, xác nhận `LogSummaryDrawer` đã tách thành chunk riêng và kiểm tra xem tệp `bundle-stats.html` có lọt vào thư mục `dist/` hay không.
+
+<Accordions type="single">
+  <Accordion title="Gợi ý và lời giải đối chiếu">
+    **1. Điểm cần thấy ở lượt đo ban đầu (trước tối ưu):**
+
+    - Khi bấm chọn một dòng ở bản nền (`:selected-id="selectedId"`), dải *Timings* (nếu bật `VITE_ENABLE_PERF_MARKS=true`) và biểu đồ CPU cho thấy hàng nghìn lượt `LogRow` chạy `patch` cùng lúc.
+    - Số DOM node tỷ lệ tuyến tính với 5.000 dòng (khoảng trên 25.000 node nếu mỗi hàng có 1 button + 4 span).
+
+    **2. Giữ props ổn định cho cả chọn dòng và ghim dòng:**
+
+    Dùng `shallowRef(new Set())` và tạo `Set` mới khi bật/tắt ghim để vừa giữ tốc độ tra cứu O(1), vừa kích hoạt reactivity chuẩn với `shallowRef`:
+
+    ```js
+    // Trong script setup của App.vue
+    import { shallowRef } from 'vue'
+
+    const pinnedIds = shallowRef(new Set())
+
+    function togglePin(id) {
+      const next = new Set(pinnedIds.value)
+      if (next.has(id)) {
+        next.delete(id)
+      } else {
+        next.add(id)
+      }
+      pinnedIds.value = next
+    }
+    ```
+
+    Truyền xuống `LogRow.vue` hai prop boolean độc lập:
+
+    ```vue
+    <LogRow
+      v-for="item in visibleItems"
+      :key="item.id"
+      :item="item"
+      :active="item.id === selectedId"
+      :pinned="pinnedIds.has(item.id)"
+      @select="handleSelect"
+      @toggle-pin="togglePin"
+    />
+    ```
+
+    Khi bấm ghim dòng `#12`, chỉ duy nhất hàng `#12` đổi `pinned` từ `false` sang `true`. Mọi hàng khác giữ nguyên cả `active` lẫn `pinned` nên Vue bỏ qua render của chúng.
+
+    **3. Mảng phụ thuộc đầy đủ khi dùng `v-memo` ở bản chưa ảo hóa:**
+
+    ```vue
+    <div
+      v-for="item in filteredLogs"
+      :key="item.id"
+      v-memo="[item.id === selectedId, pinnedIds.has(item.id), item.message]"
+      class="log-row"
+    >
+      <!-- Nội dung hàng -->
+    </div>
+    ```
+
+    Nếu bạn bỏ `pinnedIds.has(item.id)` khỏi mảng `v-memo`, bấm nút ghim sẽ không làm đổi trạng thái hiển thị của nút cho đến khi trạng thái chọn dòng đó thay đổi.
+
+    **4. Kiểm tra đầu ra bundle an toàn:**
+
+    - Chạy `npm run build:analyze`, xác nhận trong `dist/assets/` xuất hiện một tệp riêng dạng `LogSummaryDrawer-[hash].js` tách khỏi `index-[hash].js`.
+    - Kiểm tra cây thư mục `dist/`: chỉ chứa `index.html` và `assets/`, hoàn toàn **không** có `bundle-stats.html`.
+  </Accordion>
+</Accordions>
+
+## Nguồn chính thức
+
+Các khuyến nghị về đo đạc, tối ưu bundle, tính ổn định của props/computed, `v-memo`, `shallowRef` và ảo hóa danh sách trong bài được đối chiếu từ tài liệu chính thức của Vue.js, Vite, Web.dev và TanStack Virtual:
+
+- [Performance — Vue.js Guide](https://vuejs.org/guide/best-practices/performance.html): hướng dẫn chính thức về hiệu năng tải trang, hiệu năng cập nhật, props stability, `v-once`, `v-memo`, `shallowRef`, ảo hóa danh sách và chi phí trừu tượng hóa component.
+- [app.config.performance — Vue.js Application API](https://vuejs.org/api/application.html#app-config-performance): cách bật đánh dấu mốc `init`, `compile`, `render`, `patch` trong Chrome DevTools Performance.
+- [Built-in Directives: v-memo & v-once — Vue.js API](https://vuejs.org/api/built-in-directives.html#v-memo): cú pháp, hành vi so sánh mảng phụ thuộc và quy tắc dùng `v-memo` cùng `v-for`.
+- [Reactivity API: Advanced (shallowRef, triggerRef, markRaw) — Vue.js API](https://vuejs.org/api/reactivity-advanced.html#shallowref): tài liệu API cho reactivity nông và bỏ qua Proxy.
+- [Building for Production — Vite](https://vite.dev/guide/build.html): tùy chọn `build.chunkSizeWarningLimit`, `build.sourcemap` và cơ chế chia chunk với Rollup.
+- [Web Vitals (LCP, INP, CLS) — web.dev](https://web.dev/articles/vitals): định nghĩa chuẩn các chỉ số hiệu năng tải trang và tương tác thực tế trên trình duyệt.
+- [TanStack Virtual for Vue](https://tanstack.com/virtual/latest/docs/framework/vue/vue-virtual): thư viện ảo hóa danh sách hỗ trợ chiều cao động cho ứng dụng Vue 3 production.
+
+## Bước tiếp theo
+
+Khi đã nắm quy trình đo đạc, kiểm soát bundle và tối ưu danh sách lớn, bạn có thể nối tiếp sang các bài cùng nhóm triển khai và gỡ lỗi sau:
+
+<Cards>
+  <Card
+    title="Build và hosting SPA"
+    href="/docs/trien-khai-va-production/build-va-hosting-spa"
+    description="Đóng gói với Vite, tách cấu hình build-time với runtime và thiết lập history fallback cho SPA."
+  />
+  <Card
+    title="SSR và SSG với Nuxt"
+    href="/docs/trien-khai-va-production/ssr-va-ssg-voi-nuxt"
+    description="Khi tối ưu SPA thuần vẫn chưa đủ cho LCP trang đầu hoặc SEO, cân nhắc render phía server và tĩnh."
+  />
+  <Card
+    title="Accessibility và an toàn khi render"
+    href="/docs/trien-khai-va-production/accessibility-va-an-toan-render"
+    description="Giữ tương tác bàn phím, quản lý focus trên danh sách phức tạp và tránh render HTML không tin cậy."
+  />
+  <Card
+    title="Gỡ lỗi với Vue Devtools"
+    href="/docs/go-loi/vue-devtools"
+    description="Dùng cây component, trạng thái và timeline trong Vue Devtools để lần theo chuỗi thay đổi giao diện."
+  />
+</Cards>

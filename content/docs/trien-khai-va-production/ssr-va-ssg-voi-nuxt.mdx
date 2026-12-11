@@ -3,8 +3,1016 @@ title: "SSR và SSG với Nuxt"
 description: "Phân biệt CSR, SSR và SSG; chọn cách render theo nhu cầu tải trang và cập nhật dữ liệu."
 ---
 
-Phân biệt CSR, SSR và SSG; chọn cách render theo nhu cầu tải trang và cập nhật dữ liệu.
+import { Accordion, Accordions } from 'fumadocs-ui/components/accordion';
+import { File, Files, Folder } from 'fumadocs-ui/components/files';
+import { Step, Steps } from 'fumadocs-ui/components/steps';
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
+import { TypeTable } from 'fumadocs-ui/components/type-table';
+
+Ở bài [Build và hosting SPA](./build-va-hosting-spa.mdx), bạn đã đóng gói được ứng dụng Vue 3 thành các tệp tĩnh và cấu hình fallback để bấm F5 không bị 404. Cách làm đó chạy rất gọn cho bảng điều khiển nội bộ. Nhưng hãy thử chuyển sang một cổng giới thiệu sự kiện công nghệ công khai: khi chia sẻ đường dẫn `/events/vue-conf-hn` lên mạng xã hội, thẻ xem trước chỉ hiện tiêu đề chung chung của trang chủ; trên mạng di động yếu, người dùng nhìn màn hình trống trong lúc chờ tải xong toàn bộ JavaScript; còn với một đường dẫn không tồn tại như `/events/su-kien-cu`, máy chủ tĩnh vẫn trả mã HTTP `200` khiến công cụ tìm kiếm lập chỉ mục nhầm.
+
+Ba giới hạn đó bắt nguồn từ việc **SPA truyền thống render hoàn toàn ở phía trình duyệt (CSR)**. Để giải quyết mà vẫn viết bằng Vue 3 và `<script setup>`, hệ sinh thái Vue dùng **Nuxt** — meta-framework hỗ trợ sẵn **SSR** (Server-Side Rendering — render HTML trên máy chủ theo từng request), **SSG** (Static Site Generation — dựng sẵn HTML tĩnh lúc build), **CSR** và **Hybrid Rendering** (chọn chế độ riêng cho từng route trong cùng một dự án). Bài này giúp bạn phân biệt rõ các cơ chế đó, chọn đúng cách render theo nhu cầu tải trang và cập nhật dữ liệu, rồi dựng trọn một ví dụ thực hành mang tên **EventPulse**.
 
 <Callout type="info">
-  Đây là bài khung. Nội dung, ví dụ và bài thực hành sẽ được bổ sung ở lượt biên soạn chi tiết.
+  Bài này giả định bạn đã quen Vue 3 (`<script setup>`, `ref`, `computed`), hiểu cách SPA hoạt động ở [Build và hosting SPA](./build-va-hosting-spa.mdx) và đã nắm điều hướng cơ bản ở [Điều hướng với Vue Router](../routing-va-trang-thai/vue-router.mdx). Bài tập trung vào cơ chế render và quyết định kiến trúc với **Nuxt 4** (chạy trên Vue 3); phần gỡ lỗi sâu cảnh báo hydration mismatch nằm ở [Lỗi routing và hydration](../go-loi/loi-routing-va-hydration.mdx), còn đo kích thước bundle và tối ưu render danh sách nằm ở [Hiệu năng Vue](./hieu-nang.mdx).
+
+  **Lưu ý thư mục thực hành:** Hãy tạo dự án Nuxt ở một thư mục riêng bên ngoài repository tài liệu `vue-learn`. Nuxt dev server mặc định cũng dùng cổng `http://localhost:3000`, nên nếu bạn đang mở site tài liệu này trên máy, hãy chạy Nuxt bằng cổng khác (ví dụ `npm run dev -- --port 3001`).
 </Callout>
+
+## Mục lục
+
+- [Phân biệt CSR SSR và SSG](#phân-biệt-csr-ssr-và-ssg)
+  - [Ba cơ chế render hoạt động khác nhau thế nào](#ba-cơ-chế-render-hoạt-động-khác-nhau-thế-nào)
+  - [Bảng so sánh CSR SSR SSG và Hybrid](#bảng-so-sánh-csr-ssr-ssg-và-hybrid)
+  - [Cách chọn chế độ render theo tải trang và cập nhật dữ liệu](#cách-chọn-chế-độ-render-theo-tải-trang-và-cập-nhật-dữ-liệu)
+- [Khởi tạo ví dụ EventPulse với Nuxt](#khởi-tạo-ví-dụ-eventpulse-với-nuxt)
+  - [Bản đồ route và cấu trúc thư mục](#bản-đồ-route-và-cấu-trúc-thư-mục)
+  - [Tạo dự án Nuxt và lớp API nội bộ Nitro](#tạo-dự-án-nuxt-và-lớp-api-nội-bộ-nitro)
+- [Render phía server SSR và tải dữ liệu an toàn trong Nuxt](#render-phía-server-ssr-và-tải-dữ-liệu-an-toàn-trong-nuxt)
+  - [Vòng đời Universal Rendering và Hydration](#vòng-đời-universal-rendering-và-hydration)
+  - [Dùng useFetch để truyền payload và tránh gọi API hai lần](#dùng-usefetch-để-truyền-payload-và-tránh-gọi-api-hai-lần)
+  - [Trả mã trạng thái HTTP 404 thật và cập nhật thẻ SEO](#trả-mã-trạng-thái-http-404-thật-và-cập-nhật-thẻ-seo)
+- [Tạo trang tĩnh SSG và kết hợp Hybrid Rendering](#tạo-trang-tĩnh-ssg-và-kết-hợp-hybrid-rendering)
+  - [Khi nào chọn SSG toàn phần với nuxt generate](#khi-nào-chọn-ssg-toàn-phần-với-nuxt-generate)
+  - [Kết hợp SSG SSR SWR và CSR trên từng route bằng routeRules](#kết-hợp-ssg-ssr-swr-và-csr-trên-từng-route-bằng-routerules)
+  - [So sánh đầu ra giữa nuxt build và nuxt generate](#so-sánh-đầu-ra-giữa-nuxt-build-và-nuxt-generate)
+- [Ranh giới bảo mật phòng thủ khi chạy SSR](#ranh-giới-bảo-mật-phòng-thủ-khi-chạy-ssr)
+- [Lỗi hay gặp và cách tránh](#lỗi-hay-gặp-và-cách-tránh)
+  - [Gọi thẳng window hoặc localStorage trong script setup khi bật SSR](#gọi-thẳng-window-hoặc-localstorage-trong-script-setup-khi-bật-ssr)
+  - [Dùng fetch hoặc $fetch trần trong setup làm gọi API hai lần](#dùng-fetch-hoặc-fetch-trần-trong-setup-làm-gọi-api-hai-lần)
+  - [Khai báo ref có thể thay đổi ở cấp module làm lẫn state giữa người dùng](#khai-báo-ref-có-thể-thay-đổi-ở-cấp-module-làm-lẫn-state-giữa-người-dùng)
+  - [Tạo thời gian hiện tại hoặc số ngẫu nhiên lệch nhau giữa server và client](#tạo-thời-gian-hiện-tại-hoặc-số-ngẫu-nhiên-lệch-nhau-giữa-server-và-client)
+  - [Chạy nuxt generate nhưng vẫn phụ thuộc server api động lúc chạy](#chạy-nuxt-generate-nhưng-vẫn-phụ-thuộc-server-api-động-lúc-chạy)
+  - [Route động bị bỏ sót khi prerender vì không có liên kết trỏ tới](#route-động-bị-bỏ-sót-khi-prerender-vì-không-có-liên-kết-trỏ-tới)
+- [Bài tập ngắn](#bài-tập-ngắn)
+- [Nguồn chính thức](#nguồn-chính-thức)
+- [Bước tiếp theo](#bước-tiếp-theo)
+
+## Phân biệt CSR SSR và SSG
+
+### Ba cơ chế render hoạt động khác nhau thế nào
+
+Trong Vue, **rendering** (kết xuất) là bước biến các component `.vue` cùng dữ liệu hiện tại thành thẻ HTML mà người dùng nhìn thấy. Cả trình duyệt lẫn máy chủ Node.js/Edge đều có thể chạy bước này. Sự khác nhau cốt lõi giữa CSR, SSR và SSG chỉ nằm ở hai câu hỏi: **HTML được tạo ở đâu** và **tạo vào thời điểm nào**?
+
+Bạn có thể hình dung ba cơ chế này giống ba cách phục vụ bữa ăn ở quán:
+
+- **CSR (Client-Side Rendering):** quán đưa cho khách cái nồi và nguyên liệu (file `index.html` gần như trống cùng gói JavaScript), rồi khách tự nấu ngay tại bàn (trình duyệt tự gọi API và dựng DOM). Quán không tốn bếp trưởng nấu theo từng lượt, nhưng khách phải đợi nấu xong mới có đồ ăn.
+- **SSR (Server-Side Rendering):** khách vừa gọi món (gửi HTTP request), bếp trưởng trên máy chủ mới lấy nguyên liệu mới nhất, nấu chín thành HTML hoàn chỉnh rồi bưng thẳng ra bàn. Khách ăn được ngay và món luôn mới, đổi lại quán phải duy trì bếp chạy thường trực.
+- **SSG (Static Site Generation / Prerendering):** bếp nấu sẵn toàn bộ các món phổ biến từ lúc mở cửa (thời điểm build), bày lên quầy giữ nhiệt (**CDN** — mạng phân phối tệp tĩnh đặt gần người dùng). Khách đến là lấy ngay tức thì với chi phí rất thấp, nhưng muốn đổi thực đơn thì phải nấu lại mẻ mới (build lại).
+
+Ví dụ quán ăn giúp bạn nhớ nhanh thời điểm tạo HTML, nhưng nó dừng lại ở một điểm kỹ thuật rất quan trọng của Vue và Nuxt: **sau khi trình duyệt nhận HTML từ SSR hoặc SSG, Vue vẫn thực hiện bước Hydration** (gắn trình lắng nghe sự kiện và trạng thái reactive vào chính các thẻ HTML có sẵn). Từ khoảnh khắc đó trở đi, các lần bấm chuyển trang nội bộ bằng `<NuxtLink>` diễn ra mượt mà ngay trên trình duyệt như một SPA mà không phải tải lại toàn trang.
+
+Hãy chuyển qua lại ba kịch bản trong sơ đồ luồng dưới đây để quan sát điểm khác biệt giữa CSR, SSR và SSG từ lúc build cho đến khi trang sẵn sàng tương tác:
+
+```d2 mode=flow layout=dagre title="Đường đi của một lượt tải trang trong CSR, SSR và SSG"
+# @flow
+# scenarios:
+#   - id: csr
+#     label: CSR (SPA truyền thống)
+#     steps:
+#       - edge: "(browser -> cdn)[0]"
+#         description: Trình duyệt gửi yêu cầu mở trang tới máy chủ tĩnh hoặc CDN.
+#       - edge: "(cdn -> browser)[0]"
+#         description: Máy chủ trả khung HTML gần như trống kèm gói JS; người dùng chưa thấy nội dung chính.
+#       - edge: "(browser -> api)[0]"
+#         description: Sau khi tải và thực thi xong JS, ứng dụng Vue trên trình duyệt mới gọi API lấy dữ liệu.
+#       - edge: "(api -> browser)[0]"
+#         description: API trả JSON; lúc này Vue mới dựng DOM và hiển thị nội dung lên màn hình.
+#   - id: ssr
+#     label: SSR (Universal Rendering)
+#     steps:
+#       - edge: "(browser -> server)[0]"
+#         description: Trình duyệt gửi yêu cầu trực tiếp tới máy chủ Nuxt/Nitro cho URL cần xem.
+#       - edge: "(server -> api)[0]"
+#         description: Máy chủ Nuxt lấy dữ liệu mới nhất cho đúng lượt truy cập này.
+#       - edge: "(api -> server)[0]"
+#         description: Nguồn dữ liệu trả kết quả về cho tiến trình render phía server.
+#       - edge: "(server -> browser)[0]"
+#         description: Server trả HTML đã có đủ nội dung cùng payload dữ liệu; trình duyệt vẽ trang và SEO đọc được ngay.
+#       - edge: "(browser -> cdn)[0]"
+#         description: Trình duyệt tải tiếp các tệp JS cần thiết ở nền.
+#       - edge: "(cdn -> browser)[0]"
+#         description: Vue chạy Hydration để gắn sự kiện vào HTML có sẵn mà không cần gọi lại API ban đầu.
+#   - id: ssg
+#     label: SSG (Prerendering lúc build)
+#     steps:
+#       - edge: "(build -> api)[0]"
+#         description: Ở thời điểm build (nuxt generate hoặc prerender), Nitro đọc dữ liệu một lần.
+#       - edge: "(api -> build)[0]"
+#         description: Nguồn dữ liệu trả về cho tiến trình build.
+#       - edge: "(build -> cdn)[0]"
+#         description: Nuxt xuất sẵn các tệp HTML hoàn chỉnh cùng _payload.json lên CDN / máy chủ tĩnh.
+#       - edge: "(browser -> cdn)[0]"
+#         description: Khi người dùng truy cập, trình duyệt gửi yêu cầu tới CDN mà không cần server render động.
+#       - edge: "(cdn -> browser)[0]"
+#         description: CDN trả thẳng HTML đã dựng sẵn; trang hiển thị rất nhanh rồi hydrate để tương tác.
+# @endflow
+direction: down
+
+browser: "Trình duyệt\n(Hiển thị + Hydration)"
+cdn: "CDN / Static Host\n(Tệp tĩnh, HTML, JS)"
+server: "Nuxt / Nitro Server\n(Render theo request)"
+build: "Lúc build\n(nuxt generate / prerender)"
+api: "API / Cơ sở dữ liệu"
+
+build -> api: "Đọc dữ liệu build"
+api -> build: "Trả dữ liệu build"
+build -> cdn: "Xuất HTML + payload"
+browser -> cdn: "Yêu cầu tệp tĩnh"
+cdn -> browser: "Trả tệp tĩnh / JS"
+browser -> server: "GET /events/vue-conf"
+server -> api: "Đọc dữ liệu mới"
+api -> server: "Trả JSON"
+server -> browser: "HTML + payload"
+browser -> api: "Gọi API từ trình duyệt"
+api -> browser: "Trả JSON dựng DOM"
+```
+
+Lưu ý đây là sơ đồ luồng logic minh họa vai trò từng tầng, không phải biểu đồ đo độ trễ thực tế. Điểm đáng chú ý khi chuyển giữa kịch bản **SSR** và **SSG** là: với SSG, toàn bộ bước gọi dữ liệu và xuất HTML đã kết thúc **trước khi người dùng đầu tiên mở trình duyệt**; còn với SSR, server luôn đứng trực để tạo HTML ứng với từng lượt truy cập.
+
+### Bảng so sánh CSR SSR SSG và Hybrid
+
+Ngoài ba chế độ nền tảng, Nuxt hỗ trợ **Hybrid Rendering** (kết hợp nhiều chế độ trong cùng một ứng dụng) và **SWR / ISR** (*Stale-While-Revalidate* / *Incremental Static Regeneration* — trả ngay bản HTML đang lưu trong cache rồi âm thầm render lại bản mới ở nền sau khi hết hạn **TTL**, tức thời gian sống của bản cache).
+
+| Tiêu chí | CSR (SPA) | SSR (Universal) | SSG (Prerender) | Hybrid (SSR + SSG + SWR + CSR) |
+| --- | --- | --- | --- | --- |
+| Thời điểm tạo HTML | Trên trình duyệt sau khi tải JS | Trên server ở mỗi request | Một lần duy nhất lúc build | Tùy từng route qua `routeRules` |
+| HTML ban đầu cho người dùng & SEO | Gần như rỗng, cần chạy JS mới có nội dung | Đầy đủ nội dung, trả mã HTTP thật (`200`, `404`) | Đầy đủ nội dung ngay lập tức | Tối ưu riêng theo từng nhóm trang |
+| Độ mới của dữ liệu | Luôn mới khi gọi API | Luôn mới theo từng request | Đóng băng ở thời điểm build gần nhất | Trang tĩnh dùng SSG, trang động dùng SSR/SWR |
+| Chi phí & hạ tầng hosting | Rất thấp (static host / CDN) | Cần server runtime (Node.js, Cloudflare Workers, Edge) | Rất thấp (static host / CDN) | Cần server runtime (hoặc nền tảng hỗ trợ hybrid/edge) |
+| Ràng buộc khi viết code | Tự do dùng `window`, `document`, `localStorage` | Phải tương thích cả server lẫn trình duyệt, cô lập state theo request | Tương thích server lúc build; không có server API động lúc chạy | Cần phân ranh giới rõ route nào chạy server, route nào chỉ chạy client |
+
+### Cách chọn chế độ render theo tải trang và cập nhật dữ liệu
+
+Sai lầm phổ biến nhất là cố áp một chế độ duy nhất cho toàn bộ sản phẩm: ép cả trang quản trị nội bộ chạy SSR, hoặc cố dùng SSG thuần cho trang đặt vé có số chỗ trống đổi theo từng phút. Thay vào đó, hãy đi qua cây quyết định ngắn dưới đây cho **từng nhóm route**:
+
+```d2 title="Chọn chế độ render theo yêu cầu SEO và tần suất đổi dữ liệu"
+direction: down
+
+needSeo: "Màn hình cần SEO tốt hoặc\nhiển thị nội dung ngay lần tải đầu?" {shape: diamond}
+csr: "CSR (SPA / ssr: false)\nDashboard, trang quản trị, công cụ sau đăng nhập"
+dataChange: "Dữ liệu có đổi thường xuyên\ngiữa các lần deploy không?" {shape: diamond}
+ssg: "SSG (prerender: true)\nTrang giới thiệu, tài liệu, blog ít đổi"
+perRequest: "Nội dung có thay đổi theo từng\nngười dùng hoặc cần chính xác tức thì?" {shape: diamond}
+swr: "SSR + Cache (swr / isr)\nDanh sách sự kiện, catalog sản phẩm, tin tức"
+ssr: "SSR theo từng request\nSố ghế còn lại, giỏ hàng, trang cá nhân hóa"
+
+needSeo -> csr: "Không"
+needSeo -> dataChange: "Có"
+dataChange -> ssg: "Không / ít đổi"
+dataChange -> perRequest: "Có"
+perRequest -> swr: "Không (dùng chung bản cache)"
+perRequest -> ssr: "Có (cần mới tức thì)"
+```
+
+**Lập trường mặc định mình khuyên dùng:**
+
+- **Chọn Vue 3 + Vite (SPA thuần) khi nào?** Nếu toàn bộ ứng dụng nằm sau màn hình đăng nhập (CRM, ERP, công cụ nội bộ, trình soạn thảo), không cần công cụ tìm kiếm lập chỉ mục và bạn muốn hạ tầng deploy tĩnh đơn giản nhất. Khi đó **không cần thêm Nuxt** — một SPA chuẩn ở bài [Build và hosting SPA](./build-va-hosting-spa.mdx) nhẹ và ít lớp trừu tượng hơn.
+- **Chọn Nuxt SSG (`nuxt generate`) khi nào?** Khi toàn bộ trang đều công khai, nội dung chỉ đổi khi đội biên tập cập nhật và build lại (landing page, trang giới thiệu sản phẩm, tài liệu tĩnh) và bạn không cần API động chạy chung trên server đó.
+- **Chọn Nuxt SSR / Hybrid (`nuxt build` + `routeRules`) khi nào?** Khi sản phẩm vừa có trang nội dung cần SEO/chia sẻ mạng xã hội, vừa có dữ liệu biến động theo thời gian thực (giá, tồn kho, lịch sự kiện) hoặc có cả khu vực quản trị CSR đi kèm. Đây là bài toán mà Nuxt phát huy rõ nhất giá trị.
+
+## Khởi tạo ví dụ EventPulse với Nuxt
+
+### Bản đồ route và cấu trúc thư mục
+
+Để bạn thấy cả bốn chế độ hoạt động ngay cạnh nhau trên cùng một dự án Vue 3, toàn bộ bài đi theo ví dụ **EventPulse** — cổng theo dõi các buổi hội thảo kỹ thuật gồm bốn đường dẫn rõ trách nhiệm:
+
+| Đường dẫn | Tệp trang trong Nuxt | Chế độ render trong `routeRules` | Lý do chọn |
+| --- | --- | --- | --- |
+| `/` | `app/pages/index.vue` | **SSG** (`prerender: true`) | Trang giới thiệu cố định, cần mở tức thì từ tệp tĩnh |
+| `/events` | `app/pages/events/index.vue` | **SSR + SWR** (`swr: 60`) | Danh sách công khai cần SEO, chấp nhận cache 60 giây và tự làm mới ở nền |
+| `/events/[slug]` | `app/pages/events/[slug].vue` | **SSR thuần** (mặc định) | Hiển thị số chỗ còn lại mới nhất, thẻ SEO theo từng sự kiện và trả HTTP `404` thật nếu `slug` không tồn tại |
+| `/organizer` | `app/pages/organizer.vue` | **CSR** (`ssr: false`) | Công cụ ghi chú cục bộ cho ban tổ chức, không cần SEO và đọc thẳng `localStorage` |
+
+Nuxt 4 dùng **file-based routing** (tự sinh bảng route từ cấu trúc thư mục `app/pages/`) và đặt mã nguồn ứng dụng phía Vue trong thư mục `app/`, tách biệt hẳn với `server/` dành cho **Nitro** (engine máy chủ tích hợp sẵn trong Nuxt):
+
+<Files>
+  <Folder name="event-pulse" defaultOpen>
+    <Folder name="app" defaultOpen>
+      <Folder name="pages" defaultOpen>
+        <Folder name="events" defaultOpen>
+          <File name="index.vue" />
+          <File name="[slug].vue" />
+        </Folder>
+        <File name="index.vue" />
+        <File name="organizer.vue" />
+      </Folder>
+      <File name="app.vue" />
+      <File name="error.vue" />
+    </Folder>
+    <Folder name="server" defaultOpen>
+      <Folder name="api" defaultOpen>
+        <Folder name="events" defaultOpen>
+          <File name="index.get.ts" />
+          <File name="[slug].get.ts" />
+        </Folder>
+      </Folder>
+      <Folder name="utils" defaultOpen>
+        <File name="eventsStore.ts" />
+      </Folder>
+    </Folder>
+    <File name="nuxt.config.ts" />
+    <File name="package.json" />
+  </Folder>
+</Files>
+
+Ngoài file-based routing, Nuxt còn hỗ trợ **auto-import**: các hàm quen thuộc của Vue (`ref`, `computed`, `onMounted`) và composable của Nuxt (`useFetch`, `useState`, `useSeoMeta`, `useRoute`, `createError`) dùng được trực tiếp trong `<script setup>` mà không cần tự gõ câu lệnh `import` thủ công (trình kiểm tra kiểu TypeScript vẫn nhận diện đầy đủ qua `.nuxt/imports.d.ts`).
+
+### Tạo dự án Nuxt và lớp API nội bộ Nitro
+
+Thực hiện ba bước sau ở một thư mục thực hành riêng trên máy của bạn:
+
+<Steps>
+<Step>
+
+#### Khởi tạo dự án Nuxt mới
+
+Chạy trình khởi tạo chính thức của Nuxt và chọn cấu hình tối giản (chưa cần cài thêm module phụ):
+
+```bash
+npm create nuxt@latest event-pulse
+cd event-pulse
+npm install
+```
+
+</Step>
+<Step>
+
+#### Tạo dữ liệu mẫu và hai endpoint trong `server/`
+
+Đặt nguồn dữ liệu demo và hai API route trong thư mục `server/`. Nhờ Nitro chạy chung trong tiến trình Nuxt, bạn có ngay API trả JSON và kiểm chứng được hành vi SSR thật mà không phải cài thêm cơ sở dữ liệu ngoài.
+
+<Tabs items={['server/utils/eventsStore.ts', 'server/api/events/index.get.ts', 'server/api/events/[slug].get.ts']}>
+  <Tab value="server/utils/eventsStore.ts">
+```ts
+// server/utils/eventsStore.ts
+export interface EventItem {
+  slug: string
+  title: string
+  city: string
+  date: string
+  seatsLeft: number
+  summary: string
+}
+
+const EVENTS: EventItem[] = [
+  {
+    slug: 'vue-3-architecture-hn',
+    title: 'Kiến trúc Vue 3 cho ứng dụng quy mô lớn',
+    city: 'Hà Nội',
+    date: '2026-06-14',
+    seatsLeft: 18,
+    summary: 'Tổ chức composables, tách ranh giới state và kiểm thử tự động trong dự án thực tế.',
+  },
+  {
+    slug: 'nuxt-hybrid-rendering-hcm',
+    title: 'Hybrid Rendering và tối ưu tải trang với Nuxt',
+    city: 'TP.HCM',
+    date: '2026-06-21',
+    seatsLeft: 7,
+    summary: 'Kết hợp SSG, SSR, SWR và CSR theo từng nhóm đường dẫn trên cùng một codebase.',
+  },
+  {
+    slug: 'typescript-vue-patterns-dn',
+    title: 'TypeScript thực chiến cùng Composition API',
+    city: 'Đà Nẵng',
+    date: '2026-07-05',
+    seatsLeft: 24,
+    summary: 'Thiết kế props, emits và hợp đồng dữ liệu chặt chẽ với vue-tsc.',
+  },
+]
+
+// Kiểm tra định dạng slug theo allowlist trước khi tra cứu
+const SLUG_PATTERN = /^[a-z0-9-]+$/
+
+export function listEvents(): EventItem[] {
+  return EVENTS
+}
+
+export function findEventBySlug(rawSlug: string | undefined): EventItem | null {
+  if (!rawSlug || !SLUG_PATTERN.test(rawSlug)) {
+    return null
+  }
+  return EVENTS.find((item) => item.slug === rawSlug) ?? null
+}
+```
+  </Tab>
+  <Tab value="server/api/events/index.get.ts">
+```ts
+// server/api/events/index.get.ts
+import { listEvents } from '../../utils/eventsStore'
+
+export default defineEventHandler(() => {
+  return {
+    items: listEvents(),
+    generatedAt: new Date().toISOString(),
+  }
+})
+```
+  </Tab>
+  <Tab value="server/api/events/[slug].get.ts">
+```ts
+// server/api/events/[slug].get.ts
+import { findEventBySlug } from '../../utils/eventsStore'
+
+export default defineEventHandler((event) => {
+  const slug = getRouterParam(event, 'slug')
+  const item = findEventBySlug(slug)
+
+  if (!item) {
+    throw createError({
+      status: 404,
+      statusText: 'Not Found',
+      message: 'Không tìm thấy sự kiện bạn yêu cầu.',
+    })
+  }
+
+  return {
+    ...item,
+    checkedAt: new Date().toISOString(),
+  }
+})
+```
+  </Tab>
+</Tabs>
+
+</Step>
+<Step>
+
+#### Khởi chạy dev server để sẵn sàng kiểm chứng
+
+```bash
+npm run dev
+```
+
+*(Nếu cổng `3000` đang bận, dùng `npm run dev -- --port 3001`.)* Sau khi tạo thêm các tệp trang ở phần kế tiếp, bạn có thể thử gọi trực tiếp `http://localhost:3000/api/events` để xem JSON trả về từ Nitro.
+
+</Step>
+</Steps>
+
+## Render phía server SSR và tải dữ liệu an toàn trong Nuxt
+
+### Vòng đời Universal Rendering và Hydration
+
+Khi một trang chạy ở chế độ mặc định của Nuxt (**Universal Rendering**, tức SSR kết hợp Hydration), mã bên trong `<script setup>` của trang đó **chạy hai lần trên hai môi trường khác nhau**:
+
+1. **Lần 1 trên máy chủ (Server):** khi trình duyệt gửi yêu cầu mở `/events/vue-3-architecture-hn`, Nitro chạy `<script setup>`, chờ các dữ liệu bất đồng bộ hoàn tất, rồi render `<template>` thành chuỗi HTML hoàn chỉnh để gửi về trình duyệt. Các hàm xử lý sự kiện như `@click` và lifecycle chỉ thuộc trình duyệt như `onMounted()` **không chạy** trên máy chủ.
+2. **Lần 2 trên trình duyệt (Client Hydration):** trình duyệt hiển thị ngay chuỗi HTML nhận được (người dùng đọc được nội dung liền), sau đó tải gói JavaScript và chạy lại `<script setup>` để gắn các sự kiện `@click`, `v-model` và reactivity vào chính các thẻ DOM đang có trên màn hình.
+
+Nếu trang có những khối giao diện nặng nằm tít phía dưới (như biểu đồ thống kê hoặc danh sách bình luận), từ **Vue 3.5** và Nuxt hiện đại bạn còn có thể trì hoãn bước hydration cho từng component con (chẳng hạn chỉ hydrate khi cuộn tới vùng nhìn thấy — *lazy hydration*, cơ chế `defineAsyncComponent` với `hydrateOnVisible` đã nhắc ở [Component động và bất đồng bộ](../thiet-ke-component/component-dong-va-bat-dong-bo.mdx)). Còn với các chuyển trang tiếp theo sau khi đã hydrate xong, thẻ `<NuxtLink>` hoạt động như `<RouterLink>`: chỉ tải dữ liệu và đổi DOM phía trình duyệt thay vì tải lại cả trang HTML.
+
+### Dùng useFetch để truyền payload và tránh gọi API hai lần
+
+Nếu bạn đặt thẳng `const data = await $fetch('/api/events')` (hoặc `fetch()` chuẩn của trình duyệt) ở cấp cao nhất trong `<script setup>`, điều gì sẽ xảy ra trong SSR? Máy chủ chạy `$fetch` một lần để dựng HTML; ngay sau đó trình duyệt hydrate, chạy lại `<script setup>` và **gọi `$fetch` thêm lần thứ hai**! Bạn vừa tốn gấp đôi lưu lượng API, vừa có nguy cơ nhận dữ liệu lệch nhau giữa hai lần gọi gây nhấp nháy giao diện.
+
+Nuxt giải quyết triệt để tình huống này bằng hai composable chuyên cho SSR là **`useFetch()`** và **`useAsyncData()`**:
+
+- Trên server, `useFetch('/api/events')` gọi endpoint (với đường dẫn nội bộ `/api/...`, Nitro thậm chí gọi trực tiếp hàm xử lý trong cùng tiến trình mà không tốn một vòng mạng HTTP thật) rồi **tuần tự hóa kết quả vào Nuxt payload** đi kèm trang HTML.
+- Khi trình duyệt hydrate, `useFetch()` thấy dữ liệu đã nằm sẵn trong payload nên **tái sử dụng ngay** mà không bắn lại request mạng.
+
+**Quy tắc chọn nhanh giữa `$fetch`, `useFetch` và `useAsyncData`:**
+
+- Dùng **`useFetch()`** cho hầu hết trường hợp tải dữ liệu ban đầu của trang/component trong `<script setup>`.
+- Dùng **`useAsyncData()`** khi bạn cần gọi nhiều nguồn cùng lúc (`Promise.all`) hoặc bọc một hàm SDK/dịch vụ tùy biến không phải một URL đơn lẻ.
+- Dùng **`$fetch()`** cho các tương tác **chỉ xảy ra trên trình duyệt** do người dùng kích hoạt, chẳng hạn bấm nút gửi biểu mẫu, bấm nút đăng ký giữ chỗ hoặc xóa bản ghi.
+
+Dưới đây là vỏ ứng dụng `app/app.vue` và hai trang SSR của **EventPulse**:
+
+<Tabs items={['app/app.vue', 'app/pages/events/index.vue', 'app/pages/events/[slug].vue']}>
+  <Tab value="app/app.vue">
+```vue
+<!-- app/app.vue -->
+<template>
+  <div class="shell">
+    <header class="topbar">
+      <NuxtLink to="/" class="brand">EventPulse</NuxtLink>
+      <nav class="nav" aria-label="Điều hướng chính">
+        <NuxtLink to="/">Giới thiệu (SSG)</NuxtLink>
+        <NuxtLink to="/events">Sự kiện (SWR)</NuxtLink>
+        <NuxtLink to="/organizer">Ban tổ chức (CSR)</NuxtLink>
+      </nav>
+    </header>
+
+    <main class="container">
+      <NuxtPage />
+    </main>
+  </div>
+</template>
+
+<style scoped>
+.shell {
+  max-width: 820px;
+  margin: 0 auto;
+  padding: 1.5rem 1rem;
+  font-family: system-ui, -apple-system, sans-serif;
+}
+
+.topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-bottom: 1rem;
+  margin-bottom: 1.5rem;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.brand {
+  font-weight: 700;
+  text-decoration: none;
+  color: #111827;
+}
+
+.nav {
+  display: flex;
+  gap: 1rem;
+}
+
+.nav a {
+  color: #4b5563;
+  text-decoration: none;
+}
+
+.nav a.router-link-active {
+  color: #059669;
+  font-weight: 600;
+}
+</style>
+```
+  </Tab>
+  <Tab value="app/pages/events/index.vue">
+```vue
+<!-- app/pages/events/index.vue -->
+<script setup lang="ts">
+interface EventSummary {
+  slug: string
+  title: string
+  city: string
+  date: string
+  seatsLeft: number
+  summary: string
+}
+
+interface EventsResponse {
+  items: EventSummary[]
+  generatedAt: string
+}
+
+// Dùng useFetch để chạy trên server lúc SSR và chuyển tiếp qua Nuxt payload sang client
+const { data, status, error, refresh } = await useFetch<EventsResponse>('/api/events')
+
+// Dùng useState để chia sẻ bộ lọc thành phố an toàn theo từng request trong SSR
+const selectedCity = useState<string>('events:selected-city', () => 'all')
+
+const cities = computed(() => {
+  const unique = new Set((data.value?.items ?? []).map((item) => item.city))
+  return ['all', ...unique]
+})
+
+const filteredEvents = computed(() => {
+  const items = data.value?.items ?? []
+  if (selectedCity.value === 'all') return items
+  return items.filter((item) => item.city === selectedCity.value)
+})
+
+useSeoMeta({
+  title: 'Danh sách sự kiện — EventPulse',
+  description: 'Lịch các buổi hội thảo Vue 3, Nuxt và TypeScript sắp diễn ra.',
+})
+</script>
+
+<template>
+  <section>
+    <header class="page-head">
+      <div>
+        <h1>Sự kiện sắp diễn ra</h1>
+        <p v-if="data" class="meta">
+          Dữ liệu tạo lúc (UTC): <code>{{ data.generatedAt }}</code>
+        </p>
+      </div>
+      <button type="button" @click="refresh()">Làm mới danh sách</button>
+    </header>
+
+    <div class="filters" role="group" aria-label="Lọc theo thành phố">
+      <button
+        v-for="city in cities"
+        :key="city"
+        type="button"
+        :class="{ active: selectedCity === city }"
+        @click="selectedCity = city"
+      >
+        {{ city === 'all' ? 'Tất cả' : city }}
+      </button>
+    </div>
+
+    <p v-if="error" role="alert">
+      Không thể tải danh sách sự kiện. Vui lòng thử lại sau.
+    </p>
+    <p v-else-if="status === 'pending'">Đang tải sự kiện...</p>
+
+    <ul v-else class="event-list">
+      <li v-for="item in filteredEvents" :key="item.slug" class="card">
+        <p class="meta">{{ item.city }} · {{ item.date }} · Còn {{ item.seatsLeft }} chỗ</p>
+        <h2>
+          <NuxtLink :to="`/events/${item.slug}`">{{ item.title }}</NuxtLink>
+        </h2>
+        <p>{{ item.summary }}</p>
+      </li>
+    </ul>
+  </section>
+</template>
+
+<style scoped>
+.page-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; }
+.filters { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 1rem 0; }
+.filters button { padding: 0.4rem 0.75rem; border: 1px solid #d1d5db; border-radius: 999px; background: #fff; cursor: pointer; }
+.filters button.active { background: #059669; border-color: #059669; color: #fff; }
+.event-list { list-style: none; padding: 0; display: grid; gap: 0.85rem; }
+.card { padding: 1rem; border: 1px solid #e5e7eb; border-radius: 10px; }
+.meta { font-size: 0.85rem; color: #4b5563; }
+</style>
+```
+  </Tab>
+  <Tab value="app/pages/events/[slug].vue">
+```vue
+<!-- app/pages/events/[slug].vue -->
+<script setup lang="ts">
+interface EventDetail {
+  slug: string
+  title: string
+  city: string
+  date: string
+  seatsLeft: number
+  summary: string
+  checkedAt: string
+}
+
+const route = useRoute()
+const slug = computed(() => String(route.params.slug ?? ''))
+
+// key theo slug giúp Nuxt phân tách payload rõ ràng khi chuyển giữa các sự kiện
+const { data: eventItem, error } = await useFetch<EventDetail>(
+  () => `/api/events/${encodeURIComponent(slug.value)}`,
+  { key: () => `event-detail-${slug.value}` },
+)
+
+// Trả mã HTTP 404 thật từ server nếu sự kiện không tồn tại
+if (error.value || !eventItem.value) {
+  throw createError({
+    status: error.value?.statusCode === 404 ? 404 : 500,
+    statusText: error.value?.statusCode === 404 ? 'Page Not Found' : 'Server Error',
+    message:
+      error.value?.statusCode === 404
+        ? 'Sự kiện bạn tìm không tồn tại hoặc đã kết thúc.'
+        : 'Không thể tải thông tin sự kiện vào lúc này.',
+    fatal: true,
+  })
+}
+
+useSeoMeta({
+  title: () => `${eventItem.value?.title} — EventPulse`,
+  description: () => eventItem.value?.summary,
+  ogTitle: () => eventItem.value?.title,
+  ogDescription: () => eventItem.value?.summary,
+})
+</script>
+
+<template>
+  <article v-if="eventItem" class="detail">
+    <p><NuxtLink to="/events">← Quay lại danh sách sự kiện</NuxtLink></p>
+    <p class="meta">{{ eventItem.city }} · {{ eventItem.date }}</p>
+    <h1>{{ eventItem.title }}</h1>
+    <p>{{ eventItem.summary }}</p>
+    <p><strong>Số chỗ còn lại:</strong> {{ eventItem.seatsLeft }}</p>
+    <p class="meta">Kiểm tra lúc (UTC): <code>{{ eventItem.checkedAt }}</code></p>
+  </article>
+</template>
+
+<style scoped>
+.detail { display: grid; gap: 0.75rem; }
+.meta { font-size: 0.85rem; color: #4b5563; }
+</style>
+```
+  </Tab>
+</Tabs>
+
+### Trả mã trạng thái HTTP 404 thật và cập nhật thẻ SEO
+
+Trong ứng dụng SPA ở bài [Điều hướng với Vue Router](../routing-va-trang-thai/vue-router.mdx) và [Build và hosting SPA](./build-va-hosting-spa.mdx), khi người dùng mở một URL sai, máy chủ tĩnh buộc phải trả `index.html` kèm **HTTP 200** rồi Vue Router mới tự vẽ trang `NotFoundView`. Với công cụ tìm kiếm, đó là hiện tượng *soft 404* — bot tưởng trang vẫn tồn tại hợp lệ.
+
+Ở `app/pages/events/[slug].vue` phía trên, khi `findEventBySlug()` không tìm thấy sự kiện, server route trả mã `404` và trang ném ra `createError({ status: 404, ..., fatal: true })`. Nuxt sẽ trả **HTTP 404 thật** ngay trên dòng trạng thái phản hồi đồng thời render trang lỗi `app/error.vue`:
+
+```vue
+<!-- app/error.vue -->
+<script setup lang="ts">
+import type { NuxtError } from '#app'
+
+const props = defineProps<{
+  error: NuxtError
+}>()
+
+const isNotFound = computed(() => props.error.statusCode === 404)
+
+function backToEvents() {
+  clearError({ redirect: '/events' })
+}
+</script>
+
+<template>
+  <main class="error-page">
+    <p class="code">{{ props.error.statusCode }}</p>
+    <h1>{{ isNotFound ? 'Không tìm thấy nội dung' : 'Đã xảy ra sự cố' }}</h1>
+    <p>{{ props.error.message || 'Vui lòng thử quay lại danh sách sự kiện.' }}</p>
+    <button type="button" @click="backToEvents">Về danh sách sự kiện</button>
+  </main>
+</template>
+
+<style scoped>
+.error-page { max-width: 520px; margin: 4rem auto; text-align: center; font-family: system-ui, sans-serif; }
+.code { font-size: 3rem; font-weight: 700; color: #dc2626; margin: 0; }
+button { margin-top: 1rem; padding: 0.5rem 1rem; border: none; border-radius: 8px; background: #059669; color: #fff; cursor: pointer; }
+</style>
+```
+
+Cũng nhờ `useSeoMeta()` chạy ngay trong bước SSR, thẻ `<title>`, `<meta name="description">` và `<meta property="og:title">` đã nằm sẵn trong HTML trả về cho từng sự kiện — bot tìm kiếm và trình xem trước liên kết đọc được ngay mà không cần chạy JavaScript.
+
+## Tạo trang tĩnh SSG và kết hợp Hybrid Rendering
+
+### Khi nào chọn SSG toàn phần với nuxt generate
+
+Nếu toàn bộ trang của bạn là tài liệu, blog hoặc giới thiệu sản phẩm không phụ thuộc API động lúc chạy, bạn có thể dựng toàn bộ ứng dụng thành tệp HTML tĩnh bằng lệnh:
+
+```bash
+npx nuxt generate
+```
+
+Khi chạy `nuxt generate` (tương đương `nuxt build --prerender`), **Nitro crawler** sẽ khởi chạy một tiến trình Nuxt tạm lúc build, bắt đầu từ `/` cùng các route tĩnh trong `app/pages/` và `prerender.routes`, lần theo từng thẻ `<a href="...">` (do `<NuxtLink>` sinh ra), rồi ghi từng trang thành cặp `index.html` + `_payload.json` vào thư mục `.output/public/`. Ngoài ra, Nuxt cũng tạo sẵn `200.html` và `404.html` để làm fallback cho máy chủ tĩnh khi cần.
+
+<Callout type="warn" title="Giới hạn quan trọng của nuxt generate">
+  Lệnh `nuxt generate` **không đóng gói máy chủ Nitro** vào thư mục đầu ra. Mọi endpoint động trong `server/api/` sẽ không còn chạy được sau khi bạn đưa `.output/public/` lên static hosting (ngoại trừ dữ liệu đã được trích sẵn vào `_payload.json` của các trang prerender lúc build). Nếu ứng dụng cần `server/api/` động, SSR theo từng request hoặc Hybrid Rendering với `swr`/`isr`, hãy dùng **`nuxt build`** thay vì `nuxt generate`.
+</Callout>
+
+### Kết hợp SSG SSR SWR và CSR trên từng route bằng routeRules
+
+Thực tế hiếm có ứng dụng web nào thuần 100% tĩnh hoặc thuần 100% động. Với **EventPulse**, ta muốn trang chủ `/` là tĩnh tuyệt đối, `/events` được cache ngắn hạn để giảm tải server, `/events/[slug]` luôn tươi mới theo từng request, còn `/organizer` chạy thuần trên trình duyệt. Tất cả gói gọn trong `routeRules` của `nuxt.config.ts`:
+
+```ts
+// nuxt.config.ts
+export default defineNuxtConfig({
+  compatibilityDate: '2025-07-15',
+  devtools: { enabled: true },
+
+  // Cấu hình runtime theo ranh giới server / client (chi tiết ở mục Bảo mật)
+  runtimeConfig: {
+    // Khóa bí mật chỉ đọc được phía server; để trống trong file cấu hình
+    // và truyền thật qua biến môi trường NUXT_PARTNER_API_TOKEN lúc chạy
+    partnerApiToken: '',
+    public: {
+      siteName: 'EventPulse',
+    },
+  },
+
+  routeRules: {
+    // 1. SSG: dựng sẵn HTML tĩnh lúc build
+    '/': { prerender: true },
+
+    // 2. SSR + SWR: lưu cache 60 giây, hết hạn vẫn trả bản cũ ngay
+    // và âm thầm render bản mới ở nền cho lượt tiếp theo
+    '/events': { swr: 60 },
+
+    // 3. CSR: chỉ render trên trình duyệt, loại page component khỏi server bundle
+    '/organizer/**': { ssr: false },
+  },
+})
+```
+
+Lưu ý một điểm nhỏ trong cấu hình trên: đường dẫn `/events/[slug]` không cần ghi thêm rule nào vì **mặc định Nuxt đã dùng SSR** cho mọi route chưa khai báo ghi đè.
+
+Dưới đây là các tùy chọn `routeRules` thường gặp nhất khi thiết kế chiến lược render trong Nuxt:
+
+<TypeTable
+  type={{
+    prerender: {
+      description: 'Dựng sẵn HTML tĩnh và _payload.json lúc build rồi phục vụ như tài sản tĩnh (SSG).',
+      type: 'boolean',
+    },
+    ssr: {
+      description: 'Đặt false để tắt SSR cho nhánh route đó và chuyển sang CSR thuần trên trình duyệt.',
+      type: 'boolean',
+      default: 'true',
+    },
+    swr: {
+      description: 'Bật cache Stale-While-Revalidate trên server/reverse proxy theo TTL tính bằng giây (hoặc true nếu không giới hạn MaxAge).',
+      type: 'number | boolean',
+    },
+    isr: {
+      description: 'Tương tự swr nhưng đẩy bản cache lên lớp CDN trên các nền tảng hỗ trợ (như Vercel hoặc Netlify).',
+      type: 'number | boolean',
+    },
+    headers: {
+      description: 'Gắn thêm các HTTP response header cố định (ví dụ Cache-Control) cho một nhóm đường dẫn.',
+      type: 'Record<string, string>',
+    },
+  }}
+/>
+
+Bây giờ hãy hoàn thiện hai trang còn lại của **EventPulse** là `app/pages/index.vue` (SSG) và `app/pages/organizer.vue` (CSR):
+
+<Tabs items={['app/pages/index.vue (SSG)', 'app/pages/organizer.vue (CSR)']}>
+  <Tab value="app/pages/index.vue (SSG)">
+```vue
+<!-- app/pages/index.vue -->
+<script setup lang="ts">
+const config = useRuntimeConfig()
+
+useSeoMeta({
+  title: `${config.public.siteName} — Cổng hội thảo kỹ thuật`,
+  description: 'Khám phá lịch hội thảo Vue 3, Nuxt và TypeScript tại Việt Nam.',
+})
+</script>
+
+<template>
+  <section class="hero">
+    <h1>Chào mừng đến với {{ config.public.siteName }}</h1>
+    <p>
+      Trang này được prerender sẵn thành HTML tĩnh lúc build (SSG) nhờ quy tắc
+      <code>'/': { prerender: true }</code> trong <code>nuxt.config.ts</code>.
+    </p>
+
+    <div class="actions">
+      <NuxtLink to="/events" class="btn-primary">Xem danh sách sự kiện</NuxtLink>
+      <NuxtLink to="/organizer" class="btn-secondary">Mở góc ban tổ chức</NuxtLink>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.hero { display: grid; gap: 1rem; }
+.actions { display: flex; gap: 0.75rem; }
+.btn-primary, .btn-secondary { padding: 0.55rem 0.9rem; border-radius: 8px; text-decoration: none; }
+.btn-primary { background: #059669; color: #fff; }
+.btn-secondary { border: 1px solid #d1d5db; color: #1f2937; }
+</style>
+```
+  </Tab>
+  <Tab value="app/pages/organizer.vue (CSR)">
+```vue
+<!-- app/pages/organizer.vue -->
+<script setup lang="ts">
+const STORAGE_KEY = 'eventpulse:organizer-checklist'
+
+const noteInput = ref('')
+const notes = ref<string[]>([])
+
+// Route /organizer có routeRules { ssr: false } nên chỉ chạy phía trình duyệt;
+// vẫn đọc localStorage trong onMounted để component an toàn ngay cả khi sau này bật lại SSR
+onMounted(() => {
+  try {
+    const saved = window.localStorage.getItem(STORAGE_KEY)
+    if (saved) {
+      const parsed = JSON.parse(saved)
+      if (Array.isArray(parsed)) {
+        notes.value = parsed.filter((item): item is string => typeof item === 'string')
+      }
+    }
+  } catch {
+    notes.value = []
+  }
+})
+
+function persistNotes() {
+  window.localStorage.setItem(STORAGE_KEY, JSON.stringify(notes.value))
+}
+
+function addNote() {
+  const cleaned = noteInput.value.trim()
+  if (!cleaned) return
+  notes.value.push(cleaned)
+  noteInput.value = ''
+  persistNotes()
+}
+
+function removeNote(index: number) {
+  notes.value.splice(index, 1)
+  persistNotes()
+}
+</script>
+
+<template>
+  <section class="organizer">
+    <h1>Ghi chú chuẩn bị sự kiện (CSR)</h1>
+    <p>
+      Trang này chạy thuần phía trình duyệt (<code>ssr: false</code>) và lưu ghi chú trực tiếp trong
+      <code>localStorage</code> của máy bạn.
+    </p>
+
+    <form class="note-form" @submit.prevent="addNote">
+      <input
+        v-model="noteInput"
+        type="text"
+        placeholder="Ví dụ: Kiểm tra micro và đường truyền livestream..."
+        aria-label="Nội dung ghi chú"
+      />
+      <button type="submit" :disabled="!noteInput.trim()">Thêm ghi chú</button>
+    </form>
+
+    <ul v-if="notes.length > 0" class="note-list">
+      <li v-for="(note, index) in notes" :key="`${index}-${note}`">
+        <span>{{ note }}</span>
+        <button type="button" @click="removeNote(index)">Xóa</button>
+      </li>
+    </ul>
+    <p v-else class="empty">Chưa có ghi chú nào được lưu trên trình duyệt này.</p>
+  </section>
+</template>
+
+<style scoped>
+.organizer { display: grid; gap: 0.9rem; }
+.note-form { display: flex; gap: 0.5rem; }
+.note-form input { flex: 1; padding: 0.5rem 0.75rem; border: 1px solid #d1d5db; border-radius: 8px; }
+.note-list { list-style: none; padding: 0; display: grid; gap: 0.5rem; }
+.note-list li { display: flex; justify-content: space-between; padding: 0.6rem 0.75rem; border: 1px solid #e5e7eb; border-radius: 8px; }
+.empty { color: #6b7280; }
+</style>
+```
+  </Tab>
+</Tabs>
+
+### So sánh đầu ra giữa nuxt build và nuxt generate
+
+Để cảm nhận rõ nhất sự khác nhau giữa **SSR/Hybrid** và **SSG thuần**, hãy thử build và kiểm tra trực tiếp đầu ra ngay trên máy cục bộ (không cần deploy ra ngoài):
+
+| Khía cạnh | `npm run build` (`nuxt build`) | `npm run generate` (`nuxt generate`) |
+| --- | --- | --- |
+| Đầu ra chính | `.output/server/index.mjs` (Nitro server) + `.output/public/` (tệp tĩnh & trang prerender) | Chỉ `.output/public/` (HTML tĩnh, `_payload.json`, `200.html`, `404.html`) |
+| Lệnh kiểm thử cục bộ | `npm run preview` (hoặc `node .output/server/index.mjs`) | `npx serve .output/public` |
+| Hỗ trợ `routeRules` (`swr`, `isr`, `ssr`, `server/api`) | **Đầy đủ** — chế độ chuẩn cho Hybrid Rendering | **Không hỗ trợ** hybrid động và server API lúc chạy |
+| Nơi triển khai phù hợp | Node server, Docker, Cloudflare Workers/Pages, Vercel, Netlify | Mọi static hosting / object storage + CDN |
+
+Với **EventPulse** (có dùng `server/api/` và `routeRules` kết hợp), bạn chạy `npm run build` rồi `npm run preview`, sau đó dùng `curl -i` (hoặc mở **View Page Source** trong trình duyệt) để tự kiểm chứng từng route:
+
+```bash
+# 1. Trang chủ (SSG): thấy ngay thẻ <h1>Chào mừng đến với EventPulse</h1> trong HTML trả về
+curl -i http://localhost:3000/
+
+# 2. Chi tiết sự kiện hợp lệ (SSR): HTTP 200 kèm tiêu đề, thẻ <meta> và số chỗ còn lại ngay trong HTML
+curl -i http://localhost:3000/events/vue-3-architecture-hn
+
+# 3. Sự kiện không tồn tại (SSR 404 thật): dòng đầu tiên là HTTP/1.1 404 thay vì 200 như SPA
+curl -i http://localhost:3000/events/su-kien-khong-ton-tai
+
+# 4. Góc ban tổ chức (CSR): chỉ thấy vỏ HTML và script tải bundle, không có <h1> bên trong HTML thô
+curl -i http://localhost:3000/organizer
+```
+
+Chính bài kiểm tra `curl -i` đơn giản này là cách nhanh nhất để phân biệt chắc chắn một trang đang thực sự được render ở server/build-time hay chỉ đang chạy CSR trên trình duyệt.
+
+## Ranh giới bảo mật phòng thủ khi chạy SSR
+
+Khi chỉ viết SPA, mỗi người dùng mở một tab trình duyệt hoàn toàn tách biệt — dữ liệu trong RAM của tab này không thể lẫn sang tab khác. Chuyển sang SSR, **một tiến trình máy chủ Node.js/Nitro phục vụ đồng thời nhiều người dùng**. Sự đổi mô hình đó kéo theo ba nguyên tắc phòng thủ bắt buộc bạn cần giữ ngay từ đầu:
+
+**1. Cô lập trạng thái theo từng request bằng `useState()`, không dùng `ref()` ở cấp module.**
+
+Trong Node.js, mã ở cấp cao nhất của một file `.ts` chỉ được khởi tạo **một lần** khi server bật và nằm lại trong bộ nhớ suốt vòng đời tiến trình. Nếu bạn khai báo một biến `ref()` có thể thay đổi ở cấp module để lưu thông tin người dùng hoặc bộ lọc, request của người dùng B có thể đọc trúng dữ liệu mà request của người dùng A vừa ghi (lỗi *cross-request state pollution*, như đã nhắc ở ranh giới SSR của bài [Provide và inject](../thiet-ke-component/provide-va-inject.mdx)).
+
+```ts
+// ❌ Tránh: biến ref ở cấp module bị dùng chung giữa mọi request trên cùng server Node
+// export const currentProfile = ref(null)
+
+// ✅ Phòng thủ: gói trong composable gọi useState() gắn theo từng Nuxt app instance của mỗi request
+export function useSelectedCity() {
+  return useState<string>('events:selected-city', () => 'all')
+}
+```
+
+Tương tự, nếu bạn dùng Pinia trong Nuxt, hãy cài mô-đun chính thức `@pinia/nuxt` để mỗi request nhận một thể hiện Pinia cô lập và tự đồng bộ state sang client qua payload.
+
+**2. Phân tách bí mật phía server và cấu hình công khai bằng `runtimeConfig`.**
+
+Ở bài [Build và hosting SPA](./build-va-hosting-spa.mdx), mọi biến `VITE_*` đều bị nhúng công khai vào gói JS gửi xuống trình duyệt. Với Nuxt SSR, bạn có vùng an toàn riêng cho khóa bí mật nhờ `runtimeConfig`:
+
+- Khóa nằm ở cấp gốc của `runtimeConfig` (như `partnerApiToken`) **chỉ tồn tại phía server** — đọc được trong `server/api/` qua `useRuntimeConfig(event)`.
+- Khóa nằm trong `runtimeConfig.public` (như `siteName`) được đưa vào payload để cả server lẫn trình duyệt cùng đọc.
+- **Không ghi cứng khóa thật trong `nuxt.config.ts`** (kể cả qua `process.env.OTHER_KEY` vì giá trị mặc định trong `nuxt.config.ts` bị ghi vào output build). Hãy để giá trị mặc định rỗng `''` và truyền lúc chạy bằng biến môi trường tiền tố `NUXT_` tương ứng (ví dụ `NUXT_PARTNER_API_TOKEN`).
+- Không bao giờ in khóa bí mật từ `useRuntimeConfig()` ra `<template>` hoặc gán nó vào `useState()`, vì cả hai đều bị gửi thẳng xuống trình duyệt trong HTML/payload.
+
+```ts
+// server/api/partner-sync.get.ts (ví dụ minh họa cách đọc bí mật chỉ ở tầng server)
+export default defineEventHandler(async (event) => {
+  const { partnerApiToken } = useRuntimeConfig(event)
+
+  if (!partnerApiToken) {
+    throw createError({
+      status: 503,
+      statusText: 'Service Unavailable',
+      message: 'Dịch vụ đồng bộ đối tác chưa được cấu hình.',
+    })
+  }
+
+  // Dùng partnerApiToken trong header gọi API nội bộ ở phía server,
+  // chỉ trả về trường dữ liệu công khai cho client
+  return { synced: true }
+})
+```
+
+**3. Không coi `routeRules` là lớp phân quyền và giữ thông báo lỗi gọn sạch.**
+
+Tài liệu Nuxt nhấn mạnh rõ: `routeRules` (như `redirect`, `proxy`, `ssr: false`) dùng cho chiến lược render và cache, **không phải ranh giới bảo mật**. Các quy tắc này có thể được nền tảng hosting xử lý trước khi chạm tới server middleware của bạn. Mọi endpoint cần xác thực/phân quyền phải tự kiểm tra phiên và quyền hạn bên trong handler phía `server/api/`. Đồng thời, khi ném `createError()`, chỉ truyền `message` rõ ràng cho người dùng cuối; không đưa nguyên cấu trúc lỗi nội bộ hay truy vấn cơ sở dữ liệu vào phản hồi trả về trình duyệt (trong môi trường production, Nuxt cũng chủ động lược bỏ trường `cause` và stack trace khỏi payload lỗi).
+
+## Lỗi hay gặp và cách tránh
+
+### Gọi thẳng window hoặc localStorage trong script setup khi bật SSR
+
+Khi mã ở cấp cao nhất của `<script setup>` đọc trực tiếp `window.innerWidth` hay `localStorage.getItem(...)`, Node.js không có các đối tượng của trình duyệt nên trang lập tức báo lỗi `500` (`ReferenceError: window is not defined`).
+
+**Cách tránh:** Đặt mọi thao tác đụng vào DOM hoặc Web API trình duyệt bên trong `onMounted()`, bọc nhánh logic bằng `if (import.meta.client)`, dùng thẻ `<ClientOnly>` cho phần giao diện chỉ có nghĩa trên trình duyệt, hoặc tắt SSR cho đúng route đó bằng `routeRules: { '/organizer/**': { ssr: false } }`.
+
+### Dùng fetch hoặc $fetch trần trong setup làm gọi API hai lần
+
+Viết `const res = await $fetch('/api/events')` ngay trong `<script setup>` khiến cả server lẫn trình duyệt đều gọi API, gây tốn băng thông và dễ lệch dữ liệu lúc hydrate.
+
+**Cách tránh:** Dùng `useFetch()` hoặc `useAsyncData()` cho dữ liệu phục vụ lần render ban đầu để Nuxt chuyển kết quả qua payload. Giữ `$fetch()` cho các hành động do người dùng bấm sau khi trang đã lên (gửi form, lọc nâng cao hoặc lưu thay đổi).
+
+### Khai báo ref có thể thay đổi ở cấp module làm lẫn state giữa người dùng
+
+Thói quen từ SPA là tạo một file `composables/useUser.ts` rồi viết `const user = ref(null)` ở bên ngoài hàm export. Trên SPA đó là state dùng chung trong một tab; trên SSR đó là biến toàn cục dùng chung cho **mọi người dùng đang truy cập cùng server**.
+
+**Cách tránh:** Luôn đặt state chia sẻ trong `useState('unique-key', () => initialValue)` gọi bên trong `<script setup>` hoặc bên trong hàm composable, hoặc dùng Pinia qua mô-đun `@pinia/nuxt`.
+
+### Tạo thời gian hiện tại hoặc số ngẫu nhiên lệch nhau giữa server và client
+
+Nếu bạn viết `<p>{{ new Date().toLocaleTimeString() }}</p>` hoặc `Math.random()` trực tiếp trong template hoặc cấp cao nhất của `<script setup>`, server render ra một giá trị ở thời điểm `T1`, còn trình duyệt hydrate ở thời điểm `T2` ra giá trị khác — dẫn đến cảnh báo **hydration mismatch** (HTML server và DOM client không khớp nhau).
+
+**Cách tránh:** Giữ kết quả render đầu tiên mang tính tất định: lấy dấu thời gian từ API (như `data.generatedAt` trong `EventPulse`), lưu vào `useState()` trên server để client đọc đúng lại giá trị đó, hoặc bọc phần hiển thị phụ thuộc múi giờ cục bộ trong `<ClientOnly>`. Khi cần chẩn đoán sâu các cảnh báo hydration phức tạp (như lồng thẻ HTML sai chuẩn), xem tiếp bài [Lỗi routing và hydration](../go-loi/loi-routing-va-hydration.mdx).
+
+### Chạy nuxt generate nhưng vẫn phụ thuộc server api động lúc chạy
+
+Nhiều bạn phát triển trên `npm run dev` thấy `/api/events` và các nút gửi dữ liệu chạy mượt, đến khi chạy `nuxt generate` rồi đưa `.output/public/` lên static host thì toàn bộ lời gọi `/api/...` trả về `404`.
+
+**Cách tránh:** Kiểm tra rõ sản phẩm có cần `server/api/` động ở runtime hay không. Nếu có, dùng `nuxt build` và triển khai lên môi trường chạy được Nitro server (Node, Cloudflare Workers/Pages, Vercel, Netlify). Chỉ dùng `nuxt generate` khi toàn bộ dữ liệu có thể đóng gói lúc build hoặc gọi sang một backend tách rời.
+
+### Route động bị bỏ sót khi prerender vì không có liên kết trỏ tới
+
+Trong chế độ SSG, Nitro crawler phát hiện các route động như `/events/vue-3-architecture-hn` bằng cách đi theo các thẻ `<a>` / `<NuxtLink>` có trên trang đã crawl. Nếu một trang ẩn hoặc không có đường dẫn nào nối tới, nó sẽ không được xuất thành HTML tĩnh.
+
+**Cách tránh:** Đảm bảo có trang danh mục chứa `<NuxtLink>` trỏ tới các trang con, hoặc khai báo bổ sung danh sách đường dẫn cần prerender trong `nuxt.config.ts` qua tùy chọn `prerender: { routes: [...] }` hoặc hook `'prerender:routes'`.
+
+## Bài tập ngắn
+
+Mở lại dự án **EventPulse** bạn vừa dựng và thực hành ba yêu cầu sau để chắc tay phần chọn chế độ render:
+
+1. **Thêm một trang SSG mới `/faq`:** Tạo `app/pages/faq.vue` liệt kê 3 câu hỏi thường gặp về sự kiện, thêm liên kết `<NuxtLink to="/faq">` vào `app/app.vue`, và bật `'/faq': { prerender: true }` trong `routeRules`. Chạy `npm run build` rồi kiểm tra trong `.output/public/faq/index.html` xem HTML đã được tạo sẵn lúc build chưa.
+2. **Quan sát hành vi cache của `swr` trên `/events`:** Đổi quy tắc `'/events'` trong `nuxt.config.ts` thành `{ swr: 15 }`, chạy `npm run build` và `npm run preview`. Gọi `curl -s http://localhost:3000/events | grep "Dữ liệu tạo lúc"` hai lần liên tiếp trong vòng 15 giây để thấy mốc `generatedAt` giữ nguyên, rồi đợi quá 15 giây và gọi thêm hai lần để quan sát bản cũ được trả ngay trước khi bản mới được tái tạo ở nền.
+3. **Kiểm chứng mã HTTP `404` thật và ranh giới `runtimeConfig`:** Gọi `curl -i http://localhost:3000/events/ma-khong-co` để xác nhận mã trạng thái `404`. Tiếp đó chạy preview kèm biến môi trường giả lập `NUXT_PARTNER_API_TOKEN=demo-server-only-value npm run preview`, xem mã nguồn HTML của `/` và `/events` để kiểm chứng chuỗi `demo-server-only-value` **không** xuất hiện ở bất kỳ đâu trong HTML hoặc payload gửi xuống trình duyệt.
+
+<Accordions type="single">
+  <Accordion title="Gợi ý kiểm tra nhanh cho Bài tập 1 và 2">
+    Với Bài tập 1, phần `routeRules` trong `nuxt.config.ts` chỉ cần bổ sung một dòng:
+
+    ```ts
+    routeRules: {
+      '/': { prerender: true },
+      '/faq': { prerender: true },
+      '/events': { swr: 15 },
+      '/organizer/**': { ssr: false },
+    }
+    ```
+
+    Với Bài tập 2, lưu ý rằng `swr` chỉ thể hiện hành vi cache đầy đủ trên bản **production build (`npm run build` + `npm run preview`)**, không thể hiện trên `npm run dev` (dev server luôn render lại để phục vụ chỉnh sửa tức thì).
+  </Accordion>
+</Accordions>
+
+## Nguồn chính thức
+
+- [Nuxt — Rendering Modes](https://nuxt.com/docs/4.x/guide/concepts/rendering): Giải thích chi tiết Universal Rendering (SSR + Hydration), Client-Side Rendering, Hybrid Rendering (`routeRules`), `200.html`/`404.html` và Edge-Side Rendering.
+- [Nuxt — Prerendering](https://nuxt.com/docs/4.x/getting-started/prerendering): Cách hoạt động của Nitro crawler với `nuxt generate`, selective prerendering và cơ chế payload extraction (`_payload.json`).
+- [Nuxt — Data Fetching](https://nuxt.com/docs/4.x/getting-started/data-fetching): Phân biệt `useFetch`, `useAsyncData` và `$fetch`, cơ chế truyền payload từ server xuống client để tránh gọi API lặp lại.
+- [Nuxt — State Management](https://nuxt.com/docs/4.x/getting-started/state-management): Cách dùng `useState` để chia sẻ state an toàn trong SSR và tránh lẫn state giữa các request.
+- [Nuxt — Runtime Config](https://nuxt.com/docs/4.x/guide/going-further/runtime-config): Phân tách bí mật phía server với `runtimeConfig.public` và quy ước ghi đè bằng biến môi trường `NUXT_*`.
+- [Nuxt — Error Handling](https://nuxt.com/docs/4.x/getting-started/error-handling): Cách ném lỗi chuẩn HTTP bằng `createError()` và tùy biến trang `app/error.vue`.
+- [Nuxt — Deployment](https://nuxt.com/docs/4.x/getting-started/deployment): Phân biệt triển khai Node/Edge server từ `nuxt build` với static hosting từ `nuxt generate`.
+- [Vue.js — Server-Side Rendering (SSR)](https://vuejs.org/guide/scaling-up/ssr.html): Kiến thức nền tảng về SSR trong Vue 3, hydration, mã chạy chung server/client và phòng tránh cross-request state pollution.
+
+## Bước tiếp theo
+
+<Cards>
+  <Card
+    title="Build và hosting SPA"
+    href="/docs/trien-khai-va-production/build-va-hosting-spa"
+    description="So sánh lại quy trình đóng gói SPA với Vite, biến môi trường build-time và fallback cho static host."
+  />
+  <Card
+    title="Hiệu năng Vue"
+    href="/docs/trien-khai-va-production/hieu-nang"
+    description="Đo đạc trước khi tối ưu, theo dõi kích thước bundle và giảm chi phí render ở danh sách lớn."
+  />
+  <Card
+    title="Accessibility và an toàn khi render"
+    href="/docs/trien-khai-va-production/accessibility-va-an-toan-render"
+    description="Giữ tương tác bàn phím, quản lý focus và phòng tránh rủi ro khi hiển thị nội dung HTML."
+  />
+  <Card
+    title="Lỗi routing và hydration"
+    href="/docs/go-loi/loi-routing-va-hydration"
+    description="Khoanh vùng lỗi 404 khi tải lại trang và xử lý triệt để cảnh báo hydration mismatch."
+  />
+</Cards>

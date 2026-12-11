@@ -3,8 +3,958 @@ title: "ref và reactive"
 description: "Chọn ref hoặc reactive, hiểu cách Vue unwrap ref và nhận diện trường hợp làm mất liên kết reactivity."
 ---
 
-Chọn ref hoặc reactive, hiểu cách Vue unwrap ref và nhận diện trường hợp làm mất liên kết reactivity.
+import { Accordion, Accordions } from 'fumadocs-ui/components/accordion';
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
 
 <Callout type="info">
-  Đây là bài khung. Nội dung, ví dụ và bài thực hành sẽ được bổ sung ở lượt biên soạn chi tiết.
+  Bài này giả định bạn đã làm quen với Single-File Component (`.vue`), cú pháp template và `<script setup>` từ bài [Nền tảng và bắt đầu](../nen-tang-va-bat-dau.mdx) và [Cú pháp template](../template-va-bieu-mau/cu-phap-template.mdx). Toàn bộ ví dụ dùng Vue 3 với Composition API.
 </Callout>
+
+Giả sử bạn khai báo `let quantity = 1` trong `<script setup>`, hiển thị `{{ quantity }}` ra template, rồi bấm nút gọi `quantity++`. Biến `quantity` trong bộ nhớ đúng là tăng lên `2`, nhưng số trên màn hình vẫn đứng yên ở `1`.
+
+Lý do rất đơn giản: JavaScript thuần không có cơ chế tự thông báo khi một biến cục bộ bị gán giá trị mới, nên Vue không hề biết giao diện cần vẽ lại. Để Vue theo dõi được dữ liệu và tự cập nhật đúng phần DOM liên quan, bạn cần bọc state bằng **`ref()`** hoặc **`reactive()`**. Bài này giúp bạn hiểu bản chất của hai API này, chọn đúng công cụ mặc định, nắm trọn quy tắc **unwrap** (tự mở gói `.value`) và né những cái bẫy hay làm đứt liên kết **reactivity** (khả năng phản ứng khi dữ liệu đổi).
+
+## Mục lục
+
+- [Vì sao JavaScript thường không tự cập nhật giao diện](#vì-sao-javascript-thường-không-tự-cập-nhật-giao-diện)
+  - [Cơ chế track và trigger đằng sau ref và reactive](#cơ-chế-track-và-trigger-đằng-sau-ref-và-reactive)
+  - [Cập nhật DOM theo lô và nextTick](#cập-nhật-dom-theo-lô-và-nexttick)
+- [Làm việc với ref](#làm-việc-với-ref)
+  - [Khai báo và truy cập qua thuộc tính value](#khai-báo-và-truy-cập-qua-thuộc-tính-value)
+  - [Reactivity sâu và khi nào cần shallowRef](#reactivity-sâu-và-khi-nào-cần-shallowref)
+- [Làm việc với reactive và bốn giới hạn cần biết](#làm-việc-với-reactive-và-bốn-giới-hạn-cần-biết)
+  - [Cách reactive bọc Proxy quanh object](#cách-reactive-bọc-proxy-quanh-object)
+  - [Bốn giới hạn thực tế của reactive](#bốn-giới-hạn-thực-tế-của-reactive)
+- [Chọn ref hay reactive trong dự án Vue 3](#chọn-ref-hay-reactive-trong-dự-án-vue-3)
+  - [Bảng so sánh nhanh](#bảng-so-sánh-nhanh)
+  - [Quy tắc chọn mặc định](#quy-tắc-chọn-mặc-định)
+- [Quy tắc Vue tự unwrap ref](#quy-tắc-vue-tự-unwrap-ref)
+  - [Unwrap trong template và ngoại lệ object lồng nhau](#unwrap-trong-template-và-ngoại-lệ-object-lồng-nhau)
+  - [Unwrap khi ref là thuộc tính của object reactive](#unwrap-khi-ref-là-thuộc-tính-của-object-reactive)
+  - [Ngoại lệ với mảng và Map Set](#ngoại-lệ-với-mảng-và-map-set)
+- [Nhận diện trường hợp làm mất liên kết reactivity](#nhận-diện-trường-hợp-làm-mất-liên-kết-reactivity)
+  - [Destructure object reactive trực tiếp](#destructure-object-reactive-trực-tiếp)
+  - [Gán đè toàn bộ biến reactive](#gán-đè-toàn-bộ-biến-reactive)
+  - [Truyền giá trị nguyên thủy vào hàm hoặc composable](#truyền-giá-trị-nguyên-thủy-vào-hàm-hoặc-composable)
+  - [Sửa trực tiếp object gốc thay vì Proxy](#sửa-trực-tiếp-object-gốc-thay-vì-proxy)
+  - [Giữ liên kết bằng toRefs và toRef](#giữ-liên-kết-bằng-torefs-và-toref)
+- [Ví dụ thực tế màn hình lọc đơn hàng và tạo đơn mới](#ví-dụ-thực-tế-màn-hình-lọc-đơn-hàng-và-tạo-đơn-mới)
+- [Lỗi hay gặp và cách sửa](#lỗi-hay-gặp-và-cách-sửa)
+  - [Dùng let với ref rồi gán đè giá trị thường](#dùng-let-với-ref-rồi-gán-đè-giá-trị-thường)
+  - [Gọi reactive với kiểu nguyên thủy](#gọi-reactive-với-kiểu-nguyên-thủy)
+  - [Gán Object assign nhưng sót thuộc tính cũ](#gán-object-assign-nhưng-sót-thuộc-tính-cũ)
+  - [Nhầm ref trong mảng reactive tự unwrap](#nhầm-ref-trong-mảng-reactive-tự-unwrap)
+  - [Đọc DOM ngay sau khi đổi state mà chưa chờ nextTick](#đọc-dom-ngay-sau-khi-đổi-state-mà-chưa-chờ-nexttick)
+- [Bài tập ngắn](#bài-tập-ngắn)
+  - [Bài 1 tìm và sửa bốn lỗi làm mất reactivity](#bài-1-tìm-và-sửa-bốn-lỗi-làm-mất-reactivity)
+  - [Bài 2 dự đoán kết quả unwrap của năm biểu thức](#bài-2-dự-đoán-kết-quả-unwrap-của-năm-biểu-thức)
+  - [Bài 3 tái cấu trúc state giỏ hàng để reset an toàn](#bài-3-tái-cấu-trúc-state-giỏ-hàng-để-reset-an-toàn)
+- [Nguồn chính thức](#nguồn-chính-thức)
+- [Bước tiếp theo](#bước-tiếp-theo)
+
+## Vì sao JavaScript thường không tự cập nhật giao diện
+
+### Cơ chế track và trigger đằng sau ref và reactive
+
+Trong JavaScript, một biến kiểu nguyên thủy (primitive — như `number`, `string`, `boolean`) được truyền theo giá trị. Bạn không thể "nghe lén" lúc một biến cục bộ bị đọc hay bị gán lại. Nhưng với **thuộc tính của một object**, JavaScript cho phép chặn thao tác đọc và ghi bằng hai công cụ có sẵn của ngôn ngữ: **getter/setter** trên thuộc tính và **`Proxy`** (đối tượng trung gian bọc ngoài một object gốc để chặn mọi truy cập đọc/ghi thuộc tính).
+
+Vue 3 dựng toàn bộ hệ thống reactivity trên đúng hai công cụ đó:
+
+- **`ref(giáTrị)`** bọc giá trị của bạn bên trong một object nhỏ có getter và setter tên `.value`. Mỗi khi bạn đọc `.value`, getter chạy; mỗi khi bạn gán `.value = ...`, setter chạy.
+- **`reactive(object)`** bọc trực tiếp một JavaScript `Proxy` quanh object đó. Mọi thao tác đọc `state.count` hay ghi `state.count = 2` đều đi qua bẫy `get` và `set` của `Proxy`.
+
+Hãy hình dung một quầy bảng điện tử ở quán cà phê. Khi bạn đọc `count.value` trong lúc render template, Vue giống như ghi số bàn của bạn vào sổ đặt món — bước này gọi là **track** (theo dõi phụ thuộc). Sau đó, khi người dùng bấm nút làm `count.value` đổi, setter lật sổ gọi đúng những chỗ đã đăng ký để cập nhật lại — bước này gọi là **trigger** (kích hoạt cập nhật). Điểm khác với quán cà phê là Vue chỉ ghi sổ khi bạn thật sự đọc thuộc tính thông qua `.value` hoặc qua `Proxy`; nếu bạn lấy giá trị thô ra ngoài rồi tự sửa, quầy sẽ không hề hay biết.
+
+Sơ đồ luồng dưới đây mô phỏng hai pha đó ở mức một component. Bạn có thể chuyển qua lại giữa kịch bản **Lần đọc (Track)** và **Khi cập nhật (Trigger)** để xem từng bước:
+
+```d2 mode=flow layout=dagre title="Cách ref và reactive theo dõi đọc và ghi để cập nhật DOM"
+# @flow
+# scenarios:
+#   - id: track
+#     label: Lần đọc (Track)
+#     steps:
+#       - edge: "(render -> proxy)[0]"
+#         description: Hàm render đọc state (count.value hoặc state.count) để dựng giao diện.
+#       - edge: "(proxy -> tracker)[0]"
+#         description: Getter của ref hoặc bẫy get trên Proxy báo cho bộ theo dõi ghi nhận hàm render đang phụ thuộc vào biến này.
+#       - edge: "(proxy -> render)[0]"
+#         description: Trả về giá trị hiện tại để Vue tạo VNode và hiển thị lên màn hình.
+#   - id: trigger
+#     label: Khi cập nhật (Trigger)
+#     steps:
+#       - edge: "(event -> proxy)[0]"
+#         description: Hàm xử lý sự kiện gán giá trị mới (ví dụ count.value++).
+#       - edge: "(proxy -> tracker)[0]"
+#         description: Setter của ref hoặc bẫy set trên Proxy báo rằng giá trị đã đổi.
+#       - edge: "(tracker -> queue)[0]"
+#         description: Bộ theo dõi đưa hàm render liên quan vào hàng đợi cập nhật (nextTick), gộp nhiều thay đổi trong cùng lượt.
+#       - edge: "(queue -> render)[0]"
+#         description: Khi xả hàng đợi, Vue chạy lại hàm render với dữ liệu mới.
+#       - edge: "(render -> dom)[0]"
+#         description: Vue so sánh VNode và chỉ vá đúng nút DOM thay đổi.
+# @endflow
+direction: right
+
+event: "Sự kiện người dùng\n(@click, @input)"
+proxy: "Lớp bọc reactive\n(ref .value / Proxy)"
+tracker: "Bộ theo dõi phụ thuộc\n(Track & Trigger)"
+queue: "Hàng đợi microtask\n(nextTick batching)"
+render: "Render function\ncủa component"
+dom: "DOM thật\ntrên trình duyệt"
+
+render -> proxy: "Đọc giá trị"
+proxy -> tracker: "Ghi nhận / Thông báo"
+proxy -> render: "Trả giá trị hiện tại"
+event -> proxy: "Gán giá trị mới"
+tracker -> queue: "Xếp lịch cập nhật"
+queue -> render: "Chạy lại 1 lần"
+render -> dom: "Diff & Patch DOM"
+```
+
+Sơ đồ trên là mô hình luồng xử lý logic để giải thích cơ chế, không phải phép đo hiệu năng thực tế.
+
+### Cập nhật DOM theo lô và nextTick
+
+Một câu hỏi rất tự nhiên xuất hiện ngay sau sơ đồ trên: nếu trong cùng một hàm xử lý click, bạn đổi liền 3 biến `ref`, có phải Vue render lại DOM tới 3 lần không?
+
+Câu trả lời là **không**. Khi bạn sửa state reactive, Vue không vá DOM đồng bộ ngay trên dòng code đó. Thay vào đó, Vue gom mọi thay đổi trong cùng một chu kỳ thực thi vào một **hàng đợi microtask** (cơ chế xếp lịch chạy ngay sau khi khối code đồng bộ hiện tại kết thúc) rồi cập nhật DOM **một lần duy nhất**.
+
+```vue
+<script setup>
+import { nextTick, ref } from 'vue'
+
+const count = ref(0)
+const counterEl = ref(null)
+
+async function incrementAndMeasure() {
+  count.value++
+  // Lúc này DOM vẫn đang giữ chữ cũ vì Vue chưa xả hàng đợi cập nhật
+  console.log('Trước nextTick:', counterEl.value?.textContent)
+
+  await nextTick()
+  // Sau nextTick, DOM đã phản ánh count mới
+  console.log('Sau nextTick:', counterEl.value?.textContent)
+}
+</script>
+
+<template>
+  <button ref="counterEl" type="button" @click="incrementAndMeasure">
+    Đã bấm {{ count }} lần
+  </button>
+</template>
+```
+
+Cách gom lô này giúp ứng dụng tránh vẽ lại thừa thãi. Bạn chỉ cần nhớ tới `nextTick()` trong số ít tình huống phải đo kích thước, cuộn trang (scroll) hoặc đọc nội dung DOM ngay lập tức sau khi vừa sửa state.
+
+## Làm việc với ref
+
+### Khai báo và truy cập qua thuộc tính value
+
+`ref()` nhận **bất kỳ kiểu dữ liệu nào**: số, chuỗi, boolean, `null`, mảng hay object lồng nhiều tầng. Trong `<script setup>`, bạn luôn đọc và sửa giá trị thông qua `.value`. Còn trong `<template>`, Vue tự mở gói nên bạn viết thẳng tên biến.
+
+```vue
+<script setup>
+import { ref } from 'vue'
+
+const quantity = ref(1)
+const couponCode = ref('')
+const isSubmitting = ref(false)
+const customer = ref({
+  name: 'Minh Khôi',
+  city: 'TP.HCM',
+})
+
+function increase() {
+  quantity.value++
+}
+
+function resetCustomer() {
+  // Thay nguyên object mới vẫn giữ nguyên reactivity
+  customer.value = {
+    name: '',
+    city: 'Hà Nội',
+  }
+}
+</script>
+
+<template>
+  <div>
+    <p>Khách hàng: {{ customer.name }} ({{ customer.city }})</p>
+    <p>Số lượng: {{ quantity }}</p>
+    <button type="button" :disabled="isSubmitting" @click="increase">
+      Tăng số lượng
+    </button>
+    <button type="button" @click="resetCustomer">Đặt lại thông tin</button>
+  </div>
+</template>
+```
+
+Nhiều người mới cảm thấy hơi mỏi tay khi phải gõ `.value` trong JavaScript, nên hay hỏi: tại sao Vue không bỏ luôn `.value`? Câu trả lời nằm ngay ở cơ chế ở phần đầu: trong JavaScript thuần, không có cách nào chặn thao tác đọc/ghi một biến nguyên thủy đứng một mình (`quantity = 2`). Nhờ bọc vào object `{ value: 1 }`, bạn có thể truyền biến `quantity` sang hàm khác hoặc trả về từ composable mà vẫn giữ nguyên kết nối tới getter/setter bên trong.
+
+<Callout type="idea" title="Mẹo gọn gàng với IDE">
+  Nếu bạn dùng VS Code kèm tiện ích chính thức **Vue - Official** (trước đây là Volar), phần mở rộng có tùy chọn tự động chèn `.value` khi bạn gõ tên một biến `ref` trong khối `<script>`. Nhờ vậy bạn gần như không còn quên `.value` khi viết code hằng ngày.
+</Callout>
+
+### Reactivity sâu và khi nào cần shallowRef
+
+Khi bạn truyền một object hoặc mảng vào `ref()`, Vue tự động chuyển đổi object bên trong đó thành `reactive()` (tức là bọc `Proxy` ở tất cả các tầng lồng nhau). Đặc tính này gọi là **deep reactivity** (reactivity sâu): bạn sửa một thuộc tính sâu bên trong hay gọi `push()`, `splice()` trên mảng thì giao diện vẫn tự cập nhật.
+
+```js
+import { ref } from 'vue'
+
+const cart = ref({
+  items: [{ sku: 'TS-01', qty: 1 }],
+  note: '',
+})
+
+// Cả hai cách dưới đây đều kích hoạt cập nhật giao diện
+cart.value.items.push({ sku: 'TS-02', qty: 2 })
+cart.value.items[0].qty = 3
+```
+
+Tuy nhiên, đôi khi deep reactivity lại là thứ bạn *không* muốn. Giả sử bạn lưu một danh sách 20.000 bản ghi chỉ đọc tải từ API (chỉ thay cả mảng khi gọi lại API, không sửa từng phần tử) hoặc giữ một thực thể của thư viện ngoài như bản đồ Leaflet hay biểu đồ Chart.js. Việc Vue bọc `Proxy` sâu vào từng nhánh bên trong vừa tốn chi phí khởi tạo, vừa có thể làm lỗi thư viện ngoài vốn kiểm tra thuộc tính private (`#field`) của class JavaScript.
+
+Lúc đó, hãy dùng **`shallowRef()`**: Vue chỉ theo dõi khi bạn gán lại chính `.value`, còn mọi thay đổi lồng bên trong sẽ bị bỏ qua.
+
+```js
+import { shallowRef } from 'vue'
+
+const largeDataset = shallowRef([])
+
+// KHÔNG kích hoạt cập nhật vì chỉ sửa bên trong mảng
+largeDataset.value.push({ id: 1, label: 'Mục A' })
+
+// CÓ kích hoạt cập nhật vì gán lại trực tiếp .value
+largeDataset.value = [...largeDataset.value, { id: 1, label: 'Mục A' }]
+```
+
+Nói ngắn gọn: hãy cứ dùng `ref()` cho 95% trường hợp thường ngày. Chỉ chuyển sang `shallowRef()` khi bạn giữ instance của thư viện bên thứ ba hoặc đã đo thấy dữ liệu lớn không thay đổi từng phần tử gây chậm.
+
+## Làm việc với reactive và bốn giới hạn cần biết
+
+### Cách reactive bọc Proxy quanh object
+
+Khác với `ref()` tạo hộp bọc `.value`, **`reactive()`** biến trực tiếp một object thành reactive bằng JavaScript `Proxy`. Bạn đọc và sửa thuộc tính y như object thường mà không cần gõ `.value`.
+
+```vue
+<script setup>
+import { reactive } from 'vue'
+
+const filters = reactive({
+  keyword: '',
+  status: 'all',
+  page: 1,
+})
+
+function nextPage() {
+  filters.page++
+}
+</script>
+
+<template>
+  <input v-model="filters.keyword" type="search" placeholder="Tìm theo mã đơn..." />
+  <button type="button" @click="nextPage">Trang {{ filters.page }}</button>
+</template>
+```
+
+Một chi tiết quan trọng bên dưới lớp `Proxy`: **`reactive(raw)` trả về một đối tượng Proxy mới, khác tham chiếu với object gốc `raw`**.
+
+```js
+import { reactive } from 'vue'
+
+const raw = { count: 0 }
+const proxy = reactive(raw)
+
+console.log(proxy === raw) // false
+console.log(reactive(raw) === proxy) // true — luôn trả cùng một Proxy cho cùng raw
+console.log(reactive(proxy) === proxy) // true — gọi lại trên Proxy trả về chính nó
+```
+
+Hệ quả trực tiếp là bạn không bao giờ nên giữ thêm biến trỏ tới `raw` để chỉnh sửa sau khi đã bọc bằng `reactive()`. Mọi thay đổi trên `raw` sẽ đi vòng qua `Proxy` và không cập nhật giao diện.
+
+### Bốn giới hạn thực tế của reactive
+
+Thoạt nhìn, `reactive()` có vẻ "sạch" hơn vì không phải gõ `.value`. Nhưng khi ứng dụng lớn hơn một ví dụ đếm số, `reactive()` lộ ra bốn giới hạn rõ rệt mà tài liệu chính thức của Vue 3 liệt kê rất thẳng thắn:
+
+1. **Chỉ nhận kiểu object:** `reactive()` chỉ hoạt động với object, array và collection như `Map`, `Set`. Nó không thể bọc các kiểu nguyên thủy như `string`, `number`, `boolean`.
+2. **Không thể gán đè toàn bộ object:** Nếu bạn dùng `let state = reactive({ count: 0 })` rồi gán lại `state = reactive({ count: 1 })`, liên kết reactivity với đối tượng cũ lập tức bị cắt đứt — template và các watcher đang theo dõi tham chiếu ban đầu sẽ đứng im.
+3. **Không thân thiện với destructuring:** Khi bạn viết `let { count } = state` rồi tăng `count++`, hoặc truyền `state.count` vào một hàm khác, bạn chỉ đang sao chép con số `0` ra ngoài, không còn đi qua `Proxy` nữa.
+4. **Bất tiện khi đặt lại (reset) toàn bộ dữ liệu:** Muốn làm sạch một form tạo bằng `reactive()`, bạn không thể viết `form = createInitialForm()` mà phải chép từng trường bằng `Object.assign(form, createInitialForm())`, và phải tự xóa nếu object từng có thêm thuộc tính động.
+
+Chính vì bốn giới hạn này, câu hỏi "nên chọn `ref` hay `reactive`?" trong Vue 3 hiện nay đã có một câu trả lời rất rõ ràng.
+
+## Chọn ref hay reactive trong dự án Vue 3
+
+### Bảng so sánh nhanh
+
+| Tiêu chí | `ref()` | `reactive()` |
+| --- | --- | --- |
+| Kiểu dữ liệu hỗ trợ | Mọi kiểu (primitive, object, array, `null`, `Map`, `Set`) | Chỉ object, array, `Map`, `Set` |
+| Cách đọc/ghi trong `<script setup>` | Qua `.value` (`state.value.name`) | Trực tiếp trên thuộc tính (`state.name`) |
+| Cách dùng trong `<template>` | Tự unwrap ở cấp cao nhất (`{{ state.name }}`) | Dùng trực tiếp (`{{ state.name }}`) |
+| Thay nguyên object (gán kết quả API, reset form) | Rất gọn: `state.value = newData` | Không thể gán đè biến; phải sửa từng thuộc tính hoặc dùng `Object.assign` |
+| Destructuring | Không cần destructure vì mỗi state thường là một `ref` riêng | Mất reactivity nếu destructure trực tiếp (phải qua `toRefs`) |
+| Truyền sang composable / hàm hỗ trợ | Truyền thẳng biến `ref` vẫn giữ liên kết | Dễ vô tình truyền thuộc tính nguyên thủy làm mất reactivity |
+| Deep reactivity mặc định | Có (tắt bằng `shallowRef`) | Có (tắt bằng `shallowReactive`) |
+
+### Quy tắc chọn mặc định
+
+Sơ đồ dưới đây tóm tắt luồng ra quyết định nhanh mỗi khi bạn cần khai báo state mới trong component:
+
+```d2 title="Hướng chọn API tạo state reactive trong Vue 3"
+direction: right
+
+start: "Cần khai báo\nstate reactive"
+is_primitive: "Kiểu nguyên thủy\n(number, string,\nboolean, null)?" {shape: diamond}
+huge_immutable: "Object rất lớn hoặc\ninstance thư viện ngoài\n(Map, Chart)?" {shape: diamond}
+replace_whole: "Có thay cả object,\ngọi API gán lại,\nhoặc tách composable?" {shape: diamond}
+
+use_ref: "Dùng ref()\n(Mặc định khuyên dùng)"
+use_shallow: "Dùng shallowRef()\n(Chỉ theo dõi thay .value)"
+use_reactive: "Có thể dùng reactive()\nhoặc vẫn dùng ref()\nđể đồng nhất"
+
+start -> is_primitive
+is_primitive -> use_ref: "Có"
+is_primitive -> huge_immutable: "Không (Object / Array)"
+huge_immutable -> use_shallow: "Có"
+huge_immutable -> replace_whole: "Không"
+replace_whole -> use_ref: "Có"
+replace_whole -> use_reactive: "Không (nhóm trường cố định)"
+```
+
+**Lập trường mặc định mình khuyên dùng (cũng là khuyến nghị chính thức của Vue 3): luôn bắt đầu bằng `ref()`.**
+
+Dùng `ref()` cho mọi thứ đem lại hai lợi ích lớn khi làm việc nhóm. Thứ nhất, cả codebase chỉ có một quy ước duy nhất: thấy `.value` là biết ngay đó là biến reactive, không cần cuộn lên đầu file xem biến này là object thường hay `reactive()`. Thứ hai, bạn không bao giờ gặp tình huống "ban đầu khai báo `reactive()` cho gọn, hai tuần sau thêm nút Reset hoặc tải dữ liệu từ API lại phải đập đi sửa sang `ref()`".
+
+Vậy **khi nào `reactive()` vẫn hợp lý?** Khi bạn có một nhóm trường cục bộ có cấu trúc cố định (ví dụ bộ lọc tìm kiếm hoặc trạng thái bật/tắt 6 trường của một biểu mẫu), bạn chắc chắn không bao giờ gán đè cả object, không destructure nó ra biến rời, và đội ngũ của bạn thoải mái với cách viết đó. Ngược lại, **đừng dùng `reactive()`** cho dữ liệu tải từ API, danh sách cần gán lại mảng mới, giá trị có thể là `null`, hoặc giá trị trả về từ composable.
+
+## Quy tắc Vue tự unwrap ref
+
+Từ khóa **unwrap** nghĩa là Vue tự động đọc `.value` giúp bạn mà bạn không phải tự gõ. Nghe rất tiện, nhưng vì không phải chỗ nào Vue cũng unwrap, hiểu sai một trong ba quy tắc dưới đây sẽ tạo ra những lỗi hiển thị rất khó đoán.
+
+### Unwrap trong template và ngoại lệ object lồng nhau
+
+Trong `<template>`, Vue **chỉ tự động unwrap các `ref` được khai báo ở cấp cao nhất (top-level)** của `<script setup>`. Nếu bạn nhét một `ref` vào bên trong một object JavaScript thường (không bọc `reactive`), nó sẽ **không** được unwrap khi tham gia biểu thức tính toán.
+
+```vue
+<script setup>
+import { ref } from 'vue'
+
+const count = ref(1)
+const plainBox = { id: ref(1) }
+
+// Destructure đưa id lên cấp cao nhất của <script setup>
+const { id } = plainBox
+</script>
+
+<template>
+  <!-- 1. Top-level ref: unwrap bình thường -> hiện "2" -->
+  <p>{{ count + 1 }}</p>
+
+  <!-- 2. Ref nằm trong object thường + biểu thức: KHÔNG unwrap -> hiện "[object Object]1" -->
+  <p>{{ plainBox.id + 1 }}</p>
+
+  <!-- 3. Ngoại lệ: ref là giá trị đánh giá CUỐI CÙNG của {{ }} -> Vue unwrap giúp -> hiện "1" -->
+  <p>{{ plainBox.id }}</p>
+
+  <!-- 4. Sau khi destructure lên top-level: unwrap bình thường -> hiện "2" -->
+  <p>{{ id + 1 }}</p>
+</template>
+```
+
+Hãy để ý trường hợp số 2 và số 3: `{{ plainBox.id }}` in ra `1` nhìn tưởng như đã unwrap, nhưng ngay khi bạn thêm `+ 1` vào thì kết quả biến thành `[object Object]1` vì `plainBox.id` thực chất vẫn là object `RefImpl`.
+
+Quy tắc dễ nhớ để tránh hẳn bẫy này: **đừng giấu `ref` bên trong object JavaScript thường.** Hoặc khai báo từng `ref` riêng ở cấp cao nhất, hoặc dùng `ref({ id: 1 })`, hoặc dùng `reactive({ id: 1 })`.
+
+### Unwrap khi ref là thuộc tính của object reactive
+
+Khi bạn đặt một `ref` làm thuộc tính bên trong một object **`reactive()` sâu** (deep reactive), Vue tự động unwrap nó ở cả chiều đọc lẫn chiều ghi — ngay trong mã JavaScript chứ không chỉ trong template. Hơn thế nữa, cả hai biến vẫn liên kết chặt với nhau.
+
+```js
+import { reactive, ref } from 'vue'
+
+const count = ref(0)
+const state = reactive({
+  count,
+})
+
+// Đọc trực tiếp không cần .value
+console.log(state.count) // 0
+
+// Ghi qua state cũng cập nhật ref gốc
+state.count = 5
+console.log(count.value) // 5
+
+// Ghi qua ref gốc cũng cập nhật state
+count.value = 10
+console.log(state.count) // 10
+
+// Gán một ref mới sẽ ngắt kết nối với ref cũ
+const otherCount = ref(99)
+state.count = otherCount
+console.log(state.count) // 99
+console.log(count.value) // vẫn là 10
+```
+
+Lưu ý nhỏ: cơ chế tự unwrap này **không xảy ra** nếu object ngoài được tạo bằng `shallowReactive()`. Trong `shallowReactive({ count })`, bạn vẫn phải truy cập `state.count.value`.
+
+### Ngoại lệ với mảng và Map Set
+
+Đây là ngoại lệ rất hay khiến người mới bất ngờ: trái ngược với object `reactive({})`, Vue **không tự unwrap `ref`** khi nó là phần tử của một `Array` reactive hay các collection chuẩn như `Map`, `Set`.
+
+```js
+import { reactive, ref } from 'vue'
+
+const books = reactive([ref('Hướng dẫn Vue 3')])
+// PHẢI có .value — nếu bỏ .value sẽ nhận object RefImpl
+console.log(books[0].value) // 'Hướng dẫn Vue 3'
+
+const inventory = reactive(new Map([['stock', ref(12)]]))
+// PHẢI có .value
+console.log(inventory.get('stock').value) // 12
+```
+
+Vì sao Vue làm vậy? Với mảng hoặc `Map`, phần tử thường được thêm bớt linh hoạt bằng chỉ số hoặc khóa động; việc giữ nguyên `ref` giúp hành vi của mảng reactive không bị sai lệch so với mảng JavaScript tiêu chuẩn và tránh bất nhất khi truyền phần tử đi nơi khác. Nói ngắn gọn: nếu đã dùng mảng reactive, hãy lưu dữ liệu object/primitive thường bên trong (`reactive(['Hướng dẫn Vue 3'])` hoặc `ref(['Hướng dẫn Vue 3'])`) thay vì nhét `ref` vào từng phần tử mảng.
+
+## Nhận diện trường hợp làm mất liên kết reactivity
+
+Khi một màn hình Vue không chịu cập nhật dù console in ra dữ liệu có vẻ đã đổi, nguyên nhân hầu như lúc nào cũng nằm ở việc **code của bạn đã vô tình tách giá trị ra khỏi `.value` hoặc `Proxy`**. Dưới đây là bốn tình huống hay gặp nhất và cách giữ lại liên kết.
+
+### Destructure object reactive trực tiếp
+
+```vue
+<script setup>
+import { reactive } from 'vue'
+
+const state = reactive({
+  count: 0,
+  step: 1,
+})
+
+// SAI: count lúc này chỉ là con số 0 bình thường, tách hẳn khỏi Proxy
+let { count } = state
+
+function brokenIncrement() {
+  // Chỉ tăng biến cục bộ count, state.count vẫn là 0, UI không đổi
+  count++
+}
+</script>
+```
+
+Destructuring trong JavaScript về bản chất là `let count = state.count`. Nó đọc giá trị đúng một lần lúc khởi tạo rồi giữ một bản sao nguyên thủy. Từ đó về sau, không có bẫy `Proxy` nào được gọi khi bạn sửa `count`.
+
+<Callout type="info" title="Phân biệt với Reactive Props Destructure từ Vue 3.5">
+  Kể từ Vue 3.5, bạn có thể destructure trực tiếp kết quả của `defineProps()` (ví dụ `const { title } = defineProps(['title'])`) vì trình biên dịch Vue tự động viết lại lời gọi đó thành `props.title` lúc biên dịch. Tuy nhiên, tính năng này **chỉ áp dụng cho `defineProps()`** — destructure trực tiếp một object `reactive()` thông thường vẫn làm mất reactivity.
+</Callout>
+
+### Gán đè toàn bộ biến reactive
+
+```js
+import { reactive } from 'vue'
+
+let user = reactive({ name: 'An', role: 'viewer' })
+
+async function loadUser() {
+  const freshUser = await fetch('/api/me').then((r) => r.json())
+
+  // SAI: gán Proxy mới cho biến cục bộ user.
+  // Template đang bám vào Proxy đầu tiên nên giao diện đứng im.
+  user = reactive(freshUser)
+}
+```
+
+Cách viết trên còn dễ lừa mắt hơn vì nếu bạn `console.log(user)` ngay trong hàm `loadUser`, bạn thấy dữ liệu mới thật, nhưng template lại vẫn hiển thị `'An'`. Cách sửa triệt để nhất là chuyển `user` sang `const user = ref({ name: 'An', role: 'viewer' })` rồi gán `user.value = freshUser`.
+
+### Truyền giá trị nguyên thủy vào hàm hoặc composable
+
+```js
+import { reactive, ref } from 'vue'
+
+const filters = reactive({ keyword: '' })
+const page = ref(1)
+
+// SAI: cả hai lời gọi dưới đây chỉ truyền giá trị tại thời điểm gọi ('', 1)
+// Hàm useSearchSync sẽ không bao giờ nhận ra khi keyword hay page thay đổi về sau.
+useSearchSync(filters.keyword, page.value)
+```
+
+Muốn hàm bên ngoài theo dõi được thay đổi, bạn phải truyền **nguồn reactive** chứ không truyền giá trị đã mở gói:
+
+```js
+import { reactive, ref, toRef } from 'vue'
+
+const filters = reactive({ keyword: '' })
+const page = ref(1)
+
+// ĐÚNG: truyền nguyên đối tượng ref, hoặc bọc bằng toRef / hàm getter
+useSearchSync(toRef(filters, 'keyword'), page)
+// Hoặc dùng hàm getter nếu composable hỗ trợ (chuẩn Vue 3.3+ với toValue):
+useSearchSync(() => filters.keyword, page)
+```
+
+### Sửa trực tiếp object gốc thay vì Proxy
+
+```js
+import { reactive } from 'vue'
+
+const rawConfig = { theme: 'light', fontSize: 14 }
+const config = reactive(rawConfig)
+
+// SAI: sửa trực tiếp object gốc đi vòng qua Proxy -> giao diện không cập nhật
+rawConfig.fontSize = 16
+
+// ĐÚNG: luôn thao tác thông qua Proxy trả về từ reactive()
+config.fontSize = 16
+```
+
+Để không bao giờ mắc lỗi này, đừng tạo biến `rawConfig` tách riêng — hãy truyền thẳng object literal vào trong lời gọi `reactive({ theme: 'light', fontSize: 14 })` hoặc `ref({ theme: 'light', fontSize: 14 })`.
+
+### Giữ liên kết bằng toRefs và toRef
+
+Khi bạn thực sự có một object `reactive()` (chẳng hạn nhận về từ một module hoặc composable) và muốn tách từng trường ra thành biến độc lập mà vẫn giữ liên kết hai chiều với object gốc, Vue cung cấp hai hàm tiện ích:
+
+- **`toRefs(reactiveObject)`**: biến *tất cả* các thuộc tính của object reactive thành các `ref` riêng lẻ trỏ ngược về object gốc. Lúc này bạn có thể destructure an toàn.
+- **`toRef(reactiveObject, 'tênThuộcTính')`**: chỉ tạo `ref` cho *một* thuộc tính cụ thể. Ngoài ra, từ Vue 3.3+, `toRef(() => obj.prop)` còn chấp nhận một hàm getter để tạo ra một `ref` chỉ đọc (readonly) luôn bám theo biểu thức đó.
+
+```js
+import { reactive, toRef, toRefs } from 'vue'
+
+const filters = reactive({
+  keyword: 'vue',
+  onlyInStock: true,
+})
+
+// Tách tất cả thuộc tính thành ref có liên kết hai chiều
+const { keyword, onlyInStock } = toRefs(filters)
+
+keyword.value = 'composition api'
+console.log(filters.keyword) // 'composition api'
+
+filters.onlyInStock = false
+console.log(onlyInStock.value) // false
+
+// Hoặc chỉ lấy 1 thuộc tính với toRef
+const stockRef = toRef(filters, 'onlyInStock')
+// Hoặc ref chỉ đọc từ getter (Vue 3.3+)
+const normalizedKeyword = toRef(() => filters.keyword.trim().toLowerCase())
+```
+
+Mình chỉ dùng `toRefs()` khi bắt buộc phải destructure một object `reactive()` có sẵn (ví dụ khi viết composable trả về một nhóm state). Nếu tự viết state từ đầu trong component, dùng `ref()` ngay từ bước khai báo vẫn ngắn gọn và ít lớp chuyển đổi hơn.
+
+## Ví dụ thực tế màn hình lọc đơn hàng và tạo đơn mới
+
+Bây giờ hãy ghép toàn bộ kiến thức phía trên vào một component thực tế: **Quản lý danh sách đơn hàng mini** có lọc theo từ khóa/trạng thái, thêm đơn mới và đặt lại biểu mẫu.
+
+Trước khi đọc code, hãy xem lý do chọn kiểu state cho từng nhóm dữ liệu trong ví dụ này:
+
+- **`orders`** dùng `ref([])`: mảng đơn hàng có thể bị thay nguyên khối khi bấm "Tải lại dữ liệu mẫu" (giống thao tác nhận dữ liệu mới từ API).
+- **`selectedOrderId`** dùng `ref(null)`: giá trị nguyên thủy có thể mang `null`, bắt buộc phải dùng `ref()`.
+- **`filters`** dùng `reactive({ ... })` kết hợp `toRefs`: nhóm bộ lọc có cấu trúc cố định không cần gán đè cả object, dùng `toRefs` để tách riêng hàm kiểm tra/hiển thị mà không mất reactivity.
+- **Biểu mẫu tạo đơn mới (`draft`)**: dưới đây mình đặt hai tab để bạn so sánh trực tiếp cách viết bằng `ref(createEmptyDraft())` (khuyên dùng vì reset chỉ cần 1 dòng) với cách viết bằng `reactive()` + `Object.assign`.
+
+<Tabs items={['Dùng ref() cho form (khuyên dùng)', 'Dùng reactive() cho form']}>
+  <Tab value="Dùng ref() cho form (khuyên dùng)">
+```vue
+<script setup>
+import { computed, reactive, ref, toRefs } from 'vue'
+
+let nextOrderId = 104
+
+function createInitialOrders() {
+  return [
+    { id: 101, customer: 'Nguyễn Minh Anh', total: 320000, status: 'pending' },
+    { id: 102, customer: 'Trần Gia Huy', total: 850000, status: 'paid' },
+    { id: 103, customer: 'Lê Thảo Vy', total: 195000, status: 'pending' },
+  ]
+}
+
+function createEmptyDraft() {
+  return {
+    customer: '',
+    total: 100000,
+    status: 'pending',
+  }
+}
+
+// 1. Mảng có thể bị gán lại hoàn toàn -> dùng ref()
+const orders = ref(createInitialOrders())
+
+// 2. Giá trị nguyên thủy có thể null -> dùng ref()
+const selectedOrderId = ref(null)
+
+// 3. Nhóm bộ lọc cấu trúc cố định -> reactive() + toRefs() khi cần tách biến
+const filters = reactive({
+  keyword: '',
+  status: 'all',
+})
+const { keyword, status: filterStatus } = toRefs(filters)
+
+// 4. Form cần reset toàn bộ sau khi tạo đơn -> dùng ref() để gán lại 1 dòng
+const draft = ref(createEmptyDraft())
+
+const filteredOrders = computed(() => {
+  const query = keyword.value.trim().toLowerCase()
+
+  return orders.value.filter((order) => {
+    const matchesStatus =
+      filterStatus.value === 'all' || order.status === filterStatus.value
+    const matchesQuery =
+      !query || order.customer.toLowerCase().includes(query)
+    return matchesStatus && matchesQuery
+  })
+})
+
+function addOrder() {
+  const customer = draft.value.customer.trim()
+  if (!customer || draft.value.total <= 0) return
+
+  orders.value.unshift({
+    id: nextOrderId++,
+    customer,
+    total: Number(draft.value.total),
+    status: draft.value.status,
+  })
+
+  // Thay nguyên object mới, không sợ sót trường cũ và vẫn giữ nguyên reactivity
+  draft.value = createEmptyDraft()
+}
+
+function reloadSampleOrders() {
+  orders.value = createInitialOrders()
+  selectedOrderId.value = null
+}
+
+function resetFilters() {
+  keyword.value = ''
+  filterStatus.value = 'all'
+}
+</script>
+
+<template>
+  <section class="order-board">
+    <header class="toolbar">
+      <input
+        v-model="keyword"
+        type="search"
+        placeholder="Tìm tên khách hàng..."
+      />
+      <select v-model="filterStatus">
+        <option value="all">Tất cả trạng thái</option>
+        <option value="pending">Chờ thanh toán</option>
+        <option value="paid">Đã thanh toán</option>
+      </select>
+      <button type="button" @click="resetFilters">Xóa lọc</button>
+      <button type="button" @click="reloadSampleOrders">Tải lại mẫu</button>
+    </header>
+
+    <form class="draft-form" @submit.prevent="addOrder">
+      <input
+        v-model="draft.customer"
+        type="text"
+        placeholder="Tên khách hàng mới"
+      />
+      <input
+        v-model.number="draft.total"
+        type="number"
+        min="1000"
+        step="1000"
+      />
+      <select v-model="draft.status">
+        <option value="pending">Chờ thanh toán</option>
+        <option value="paid">Đã thanh toán</option>
+      </select>
+      <button type="submit">Tạo đơn</button>
+    </form>
+
+    <ul>
+      <li
+        v-for="order in filteredOrders"
+        :key="order.id"
+        :class="{ active: selectedOrderId === order.id }"
+        @click="selectedOrderId = order.id"
+      >
+        <strong>#{{ order.id }}</strong> — {{ order.customer }}
+        ({{ order.total.toLocaleString('vi-VN') }} đ · {{ order.status }})
+      </li>
+    </ul>
+  </section>
+</template>
+```
+  </Tab>
+  <Tab value="Dùng reactive() cho form">
+```vue
+<script setup>
+import { reactive } from 'vue'
+
+function createEmptyDraft() {
+  return {
+    customer: '',
+    total: 100000,
+    status: 'pending',
+  }
+}
+
+// Dùng reactive() thì trong <script setup> không cần gõ .value trên từng trường
+const draft = reactive(createEmptyDraft())
+
+function resetDraft() {
+  // KHÔNG được viết: draft = reactive(createEmptyDraft())
+  // Phải chép từng thuộc tính vào Proxy đang có:
+  Object.assign(draft, createEmptyDraft())
+}
+</script>
+
+<template>
+  <form>
+    <input v-model="draft.customer" type="text" placeholder="Tên khách hàng mới" />
+    <input v-model.number="draft.total" type="number" min="1000" step="1000" />
+    <button type="button" @click="resetDraft">Đặt lại</button>
+  </form>
+</template>
+```
+  </Tab>
+</Tabs>
+
+So sánh hai tab, bạn sẽ thấy vì sao cách `ref(createEmptyDraft())` dễ bảo trì hơn hẳn. Khi dùng `ref()`, `draft.value = createEmptyDraft()` vừa ngắn gọn, vừa chắc chắn dọn sạch mọi trường phụ nếu sau này form có thêm thuộc tính tùy chọn. Ngược lại, trong `<template>`, cả hai cách đều viết giống hệt nhau (`v-model="draft.customer"`) vì Vue tự unwrap `draft`.
+
+## Lỗi hay gặp và cách sửa
+
+### Dùng let với ref rồi gán đè giá trị thường
+
+Khi mới làm quen với `.value`, rất dễ quên `.value` ở một chỗ nào đó. Nếu bạn khai báo biến bằng `let`, JavaScript sẽ cho phép gán đè biến đó thành giá trị thường mà không báo lỗi — kết quả là mất reactivity một cách âm thầm.
+
+```js
+// SAI: biến count bị biến thành số 1 thường, không còn là ref
+let count = ref(0)
+function reset() {
+  count = 1
+}
+
+// ĐÚNG: luôn dùng const với ref để JavaScript chặn ngay nếu lỡ gán thiếu .value
+const count = ref(0)
+function reset() {
+  count.value = 1
+}
+```
+
+**Nguyên tắc:** luôn khai báo `ref()` và `reactive()` bằng **`const`**, không dùng `let`.
+
+### Gọi reactive với kiểu nguyên thủy
+
+Một số bạn thấy `reactive` không cần `.value` nên thử viết `const isOpen = reactive(false)` hoặc `const title = reactive('Xin chào')`. Trong môi trường dev, Vue sẽ in cảnh báo `value cannot be made reactive: false` và trả về lại đúng giá trị nguyên thủy ban đầu (không hề reactive).
+
+**Cách sửa:** mọi kiểu nguyên thủy (`string`, `number`, `boolean`, `null`, `undefined`, `symbol`, `bigint`) đều phải dùng **`ref()`**.
+
+### Gán Object assign nhưng sót thuộc tính cũ
+
+Nếu bạn dùng `reactive()` cho một object có thuộc tính động (ví dụ `draft.couponCode = 'SALE10'` chỉ được thêm khi người dùng nhập mã giảm giá), rồi reset bằng `Object.assign(draft, { customer: '', total: 0 })`, thuộc tính `couponCode` **vẫn nằm nguyên trên `draft`** vì `Object.assign` chỉ ghi đè các khóa có trong object nguồn.
+
+**Cách sửa:** chuyển sang `ref(createEmptyDraft())` để thay sạch cả object, hoặc đảm bảo hàm `createEmptyDraft()` khai báo đầy đủ mọi khóa có thể tồn tại (ví dụ `couponCode: ''`).
+
+### Nhầm ref trong mảng reactive tự unwrap
+
+```js
+// SAI: books là mảng reactive nên phần tử ref KHÔNG tự unwrap
+const books = reactive([ref('Vue 3'), ref('TypeScript')])
+const firstTitle = books[0].toUpperCase() // TypeError: books[0].toUpperCase is not a function
+
+// ĐÚNG: hoặc đọc .value, hoặc gọn hơn là không lồng ref vào trong mảng
+const titles = ref(['Vue 3', 'TypeScript'])
+const firstTitleSafe = titles.value[0].toUpperCase()
+```
+
+Chỉ cần nhớ: object `reactive({})` tự unwrap thuộc tính là `ref`, còn `Array`, `Map`, `Set` reactive thì **không**.
+
+### Đọc DOM ngay sau khi đổi state mà chưa chờ nextTick
+
+Giả sử bạn thêm một tin nhắn mới vào danh sách `messages.value.push(msg)` rồi ngay dòng dưới gọi `listEl.value.scrollTop = listEl.value.scrollHeight`. Kết quả là khung chat luôn cuộn hụt mất đúng 1 tin nhắn mới nhất, vì lúc câu lệnh cuộn chạy thì Vue chưa kịp vá thẻ `<li>` mới vào DOM.
+
+**Cách sửa:** đánh dấu hàm là `async` và `await nextTick()` trước khi đọc kích thước hoặc cuộn DOM.
+
+## Bài tập ngắn
+
+Hãy tự phân tích và thử chạy ba bài tập nhỏ dưới đây (trong project Vite + Vue 3 của bạn hoặc trên [Vue SFC Playground](https://play.vuejs.org/)) trước khi mở phần đáp án gợi ý.
+
+### Bài 1 tìm và sửa bốn lỗi làm mất reactivity
+
+Đoạn `<script setup>` dưới đây có đúng **4 lỗi** khiến giao diện không cập nhật như mong đợi. Hãy chỉ ra từng lỗi và viết lại cho đúng:
+
+```vue
+<script setup>
+import { reactive, ref } from 'vue'
+
+const rawProfile = { name: 'Hải', points: 10 }
+let profile = reactive(rawProfile)
+let { points } = profile
+let level = ref(1)
+
+function addBonus() {
+  rawProfile.name = 'Hải (VIP)'
+  points += 5
+  level = 2
+}
+
+function replaceProfile() {
+  profile = reactive({ name: 'Khách mới', points: 0 })
+}
+</script>
+```
+
+<Accordions type="single">
+  <Accordion title="Xem đáp án gợi ý cho Bài 1">
+Bốn lỗi làm mất reactivity:
+
+1. `rawProfile.name = 'Hải (VIP)'`: sửa object gốc thay vì sửa qua Proxy `profile`.
+2. `let { points } = profile` rồi `points += 5`: destructure trực tiếp object `reactive` làm tách biến `points` khỏi Proxy.
+3. `let level = ref(1)` rồi `level = 2`: gán đè `ref` bằng số thường vì thiếu `.value` (và dùng `let` nên không bị chặn sớm).
+4. `profile = reactive(...)`: gán đè cả biến `reactive` làm đứt liên kết với Proxy mà template đang bám vào.
+
+Cách viết lại gọn và an toàn bằng `const` + `ref()`:
+
+```vue
+<script setup>
+import { ref } from 'vue'
+
+const profile = ref({ name: 'Hải', points: 10 })
+const level = ref(1)
+
+function addBonus() {
+  profile.value.name = 'Hải (VIP)'
+  profile.value.points += 5
+  level.value = 2
+}
+
+function replaceProfile() {
+  profile.value = { name: 'Khách mới', points: 0 }
+}
+</script>
+```
+  </Accordion>
+</Accordions>
+
+### Bài 2 dự đoán kết quả unwrap của năm biểu thức
+
+Không chạy thử trước, hãy đoán xem mỗi dòng bình luận dưới đây sẽ in ra kết quả gì (trong template hoặc trong `console.log`):
+
+```vue
+<script setup>
+import { reactive, ref } from 'vue'
+
+const count = ref(10)
+const plainObj = { count: ref(10) }
+const reactiveObj = reactive({ count })
+const reactiveArr = reactive([ref(10)])
+
+// Câu 4 (JS): reactiveObj.count = 25 -> count.value lúc này là bao nhiêu?
+reactiveObj.count = 25
+
+// Câu 5 (JS): console.log(reactiveArr[0] + 5) in ra gì?
+</script>
+
+<template>
+  <!-- Câu 1 -->
+  <p>{{ count + 5 }}</p>
+
+  <!-- Câu 2 -->
+  <p>{{ plainObj.count + 5 }}</p>
+
+  <!-- Câu 3 -->
+  <p>{{ plainObj.count }}</p>
+</template>
+```
+
+<Accordions type="single">
+  <Accordion title="Xem giải thích cho Bài 2">
+1. **`{{ count + 5 }}` -> `30`**: `count` là top-level `ref` nên được unwrap trong template; cộng thêm việc câu 4 đã sửa `reactiveObj.count = 25` làm `count.value` thành `25`, nên `25 + 5 = 30`.
+2. **`{{ plainObj.count + 5 }}` -> `"[object Object]5"`**: `plainObj` là object thường (không bọc `reactive`), và `plainObj.count` không phải giá trị cuối cùng của `{{ }}` mà nằm trong phép cộng `+ 5`, nên Vue không unwrap.
+3. **`{{ plainObj.count }}` -> `10`**: dù nằm trong object thường, `plainObj.count` là giá trị đánh giá cuối cùng của biểu thức nội suy nên Vue tự unwrap tương đương `plainObj.count.value`.
+4. **`count.value` sau `reactiveObj.count = 25` -> `25`**: `count` được nhúng vào object `reactive` sâu nên cả hai đồng bộ hai chiều.
+5. **`reactiveArr[0] + 5` -> `"[object Object]5"`**: `ref` nằm trong mảng reactive không tự unwrap; muốn cộng số phải viết `reactiveArr[0].value + 5` (ra `15`).
+  </Accordion>
+</Accordions>
+
+### Bài 3 tái cấu trúc state giỏ hàng để reset an toàn
+
+Giả sử một đồng đội viết state giỏ hàng như sau và phàn nàn rằng khi bấm nút **Xóa giỏ hàng**, giao diện không chịu làm trống danh sách món:
+
+```js
+let cart = reactive({
+  items: [{ id: 1, name: 'Bàn phím cơ', price: 1200000 }],
+  coupon: 'NEWUSER',
+})
+
+function clearCart() {
+  cart = reactive({ items: [], coupon: '' })
+}
+```
+
+1. Giải thích trong 2 câu vì sao `clearCart()` không cập nhật giao diện.
+2. Viết lại đoạn state và hàm `clearCart()` bằng `ref()` sao cho dễ bảo trì nhất, đồng thời bổ sung hàm `addItem(item)` thêm một món mới vào giỏ.
+
+<Accordions type="single">
+  <Accordion title="Xem gợi ý lời giải cho Bài 3">
+1. Template đang theo dõi Proxy đầu tiên được tạo ra lúc khởi chạy. Khi `clearCart()` gán `cart = reactive(...)`, nó chỉ đổi tham chiếu của biến cục bộ sang một Proxy mới, còn Proxy cũ mà giao diện đang bám theo không hề thay đổi.
+2. Viết lại với `const` và `ref()`:
+
+```js
+import { ref } from 'vue'
+
+function createEmptyCart() {
+  return {
+    items: [],
+    coupon: '',
+  }
+}
+
+const cart = ref({
+  items: [{ id: 1, name: 'Bàn phím cơ', price: 1200000 }],
+  coupon: 'NEWUSER',
+})
+
+function addItem(item) {
+  cart.value.items.push(item)
+}
+
+function clearCart() {
+  cart.value = createEmptyCart()
+}
+```
+  </Accordion>
+</Accordions>
+
+## Nguồn chính thức
+
+Toàn bộ cơ chế reactivity, quy tắc unwrap và khuyến nghị chọn API trong bài này được đối chiếu trực tiếp từ tài liệu chính thức của Vue 3:
+
+- [Reactivity Fundamentals — Vue.js Guide](https://vuejs.org/guide/essentials/reactivity-fundamentals.html): hướng dẫn chính thức về `ref()`, `reactive()`, `nextTick()`, các giới hạn của `reactive()` và quy tắc unwrap `ref`.
+- [Reactivity in Depth — Vue.js Guide](https://vuejs.org/guide/extras/reactivity-in-depth.html): giải thích chi tiết cơ chế track/trigger, `Proxy` và `RefImpl` bên dưới hệ thống reactivity của Vue 3.
+- [Reactivity API: Core — Vue.js API](https://vuejs.org/api/reactivity-core.html): đặc tả kỹ thuật cho `ref()`, `reactive()`, `computed()`, `readonly()` và `watch()`.
+- [Reactivity API: Utilities — Vue.js API](https://vuejs.org/api/reactivity-utilities.html): tài liệu tham chiếu cho `isRef()`, `unref()`, `toRef()`, `toRefs()` và `toValue()`.
+- [Reactivity API: Advanced — Vue.js API](https://vuejs.org/api/reactivity-advanced.html): tài liệu cho `shallowRef()`, `shallowReactive()`, `triggerRef()` và `toRaw()`.
+
+## Bước tiếp theo
+
+Khi đã nắm vững cách khai báo và bảo vệ state gốc bằng `ref` và `reactive`, bước hợp lý tiếp theo là học cách suy ra dữ liệu phụ thuộc có cache và phản ứng với tác vụ phụ khi state thay đổi:
+
+<Cards>
+  <Card
+    title="Giá trị dẫn xuất với computed"
+    href="/docs/reactivity-va-composition-api/computed"
+    description="Tạo trạng thái dẫn xuất tự động cache và biết lúc nào nên dùng computed thay vì hàm thường."
+  />
+  <Card
+    title="watch và watchEffect"
+    href="/docs/reactivity-va-composition-api/watch-va-watcheffect"
+    description="Theo dõi thay đổi của ref hoặc reactive để gọi API, xử lý side effect và dọn tác vụ cũ."
+  />
+  <Card
+    title="Composables"
+    href="/docs/reactivity-va-composition-api/composables"
+    description="Đóng gói state reactive và logic tái sử dụng thành hàm gọn gàng theo chuẩn Composition API."
+  />
+  <Card
+    title="Lỗi reactivity thường gặp"
+    href="/docs/go-loi/loi-reactivity"
+    description="Danh sách triệu chứng và cách khoanh vùng nhanh khi state đổi nhưng giao diện không cập nhật."
+  />
+</Cards>

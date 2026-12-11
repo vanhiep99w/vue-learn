@@ -3,8 +3,956 @@ title: "Lỗi routing và hydration"
 description: "Phân biệt 404 khi tải lại route với cảnh báo server và client render ra HTML khác nhau."
 ---
 
-Phân biệt 404 khi tải lại route với cảnh báo server và client render ra HTML khác nhau.
+import { Accordion, Accordions } from 'fumadocs-ui/components/accordion';
+import { File, Files, Folder } from 'fumadocs-ui/components/files';
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
+
+Bạn bấm một `<RouterLink>` để đi từ trang chủ sang `/tickets/VE-2026-01`, màn hình hiện lên mượt mà. Nhưng ngay khi bấm **F5 (tải lại trang)** — hoặc gửi đường dẫn đó cho đồng nghiệp mở ở tab mới — một trong hai sự cố xuất hiện: trình duyệt trả về trang **404 Not Found**, hoặc trang vẫn hiện đủ chữ nhưng **DevTools Console** đổ ra cảnh báo `[Vue warn]: Hydration ... mismatch`, kèm nút bấm không phản hồi hay bố cục nhảy giật.
+
+Cả hai lỗi đều lộ ra ở đúng thời điểm tải lại URL trực tiếp, nên người mới rất dễ sửa nhầm chỗ: mất cả tiếng xem lại bảng route trong khi lỗi nằm ở thẻ HTML lồng sai lúc SSR, hoặc lục tung component `<script setup>` trong khi máy chủ tĩnh vốn chưa bao giờ gửi `index.html` xuống trình duyệt. Thực tế, hai nhóm lỗi này thuộc **hai tầng hoàn toàn tách biệt**: lỗi **routing 404** xảy ra trước hoặc trong lúc khớp đường dẫn (tầng HTTP/máy chủ web hoặc Vue Router), còn lỗi **hydration** xảy ra sau khi HTML đã xuống trình duyệt và Vue bắt đầu so khớp cây DOM sẵn có với cây Virtual DOM phía client.
+
+Bài này giúp bạn tách bạch hai nhóm lỗi trong chưa đầy một phút bằng DevTools, rồi thực hành gỡ lỗi trực tiếp trên một ví dụ Vue 3 (`<script setup>`) nhỏ gọn mang tên **TicketPass**.
 
 <Callout type="info">
-  Đây là bài khung. Nội dung, ví dụ và bài thực hành sẽ được bổ sung ở lượt biên soạn chi tiết.
+  Bài này giả định bạn đã biết khai báo route, `createWebHistory()` và catch-all route ([Điều hướng với Vue Router](../routing-va-trang-thai/vue-router.mdx)), hiểu quy tắc SPA fallback khi đóng gói Vite ([Build và hosting SPA](../trien-khai-va-production/build-va-hosting-spa.mdx)) và nắm khái niệm SSR/Hydration ([SSR và SSG với Nuxt](../trien-khai-va-production/ssr-va-ssg-voi-nuxt.mdx)). Trọng tâm ở đây là **chẩn đoán và xử lý sự cố**; phần thiết lập chi tiết từng nền tảng hosting hay cách chọn CSR/SSR/SSG không lặp lại ở bài này.
+
+  **Lưu ý thư mục thực hành:** Hãy tạo ví dụ `ticket-debug-lab` ở một thư mục riêng bên ngoài repository tài liệu `vue-learn`.
 </Callout>
+
+## Mục lục
+
+- [Phân biệt lỗi routing 404 và lỗi hydration trong 60 giây](#phân-biệt-lỗi-routing-404-và-lỗi-hydration-trong-60-giây)
+  - [Dấu hiệu khoanh vùng bằng DevTools Network và Console](#dấu-hiệu-khoanh-vùng-bằng-devtools-network-và-console)
+  - [So sánh luồng xảy ra hai nhóm lỗi khi bấm F5](#so-sánh-luồng-xảy-ra-hai-nhóm-lỗi-khi-bấm-f5)
+- [Ví dụ chính phòng thí nghiệm gỡ lỗi TicketPass](#ví-dụ-chính-phòng-thí-nghiệm-gỡ-lỗi-ticketpass)
+  - [Cấu trúc dự án Vue 3 SSR và Vue Router 4 tối giản](#cấu-trúc-dự-án-vue-3-ssr-và-vue-router-4-tối-giản)
+  - [Dữ liệu mẫu bảng route và cặp entry server client](#dữ-liệu-mẫu-bảng-route-và-cặp-entry-server-client)
+  - [Bảo vệ đường biên dữ liệu khi truyền state từ server sang client](#bảo-vệ-đường-biên-dữ-liệu-khi-truyền-state-từ-server-sang-client)
+- [Khoanh vùng ba dạng lỗi routing khi tải lại trang](#khoanh-vùng-ba-dạng-lỗi-routing-khi-tải-lại-trang)
+  - [Phân biệt 404 tầng máy chủ với 404 tầng Vue Router](#phân-biệt-404-tầng-máy-chủ-với-404-tầng-vue-router)
+  - [Trang trắng kèm lỗi MIME type do luật fallback quá rộng](#trang-trắng-kèm-lỗi-mime-type-do-luật-fallback-quá-rộng)
+  - [Lệch base subpath và quên chờ router isReady trên SSR](#lệch-base-subpath-và-quên-chờ-router-isready-trên-ssr)
+- [Chẩn đoán và sửa cảnh báo hydration mismatch](#chẩn-đoán-và-sửa-cảnh-báo-hydration-mismatch)
+  - [Cách đọc đúng log cảnh báo hydration của Vue 3](#cách-đọc-đúng-log-cảnh-báo-hydration-của-vue-3)
+  - [Component TicketDetailView chứa bốn lỗi hydration kinh điển](#component-ticketdetailview-chứa-bốn-lỗi-hydration-kinh-điển)
+  - [Sửa từng nguyên nhân và viết lại TicketDetailView sạch cảnh báo](#sửa-từng-nguyên-nhân-và-viết-lại-ticketdetailview-sạch-cảnh-báo)
+  - [Khi nào dùng data allow mismatch và cờ gỡ lỗi trên production](#khi-nào-dùng-data-allow-mismatch-và-cờ-gỡ-lỗi-trên-production)
+- [Lỗi hay gặp và cách tránh](#lỗi-hay-gặp-và-cách-tránh)
+  - [Bỏ qua cảnh báo hydration vì thấy trang vẫn hiện](#bỏ-qua-cảnh-báo-hydration-vì-thấy-trang-vẫn-hiện)
+  - [Lạm dụng data allow mismatch hoặc ClientOnly để che lỗi gốc](#lạm-dụng-data-allow-mismatch-hoặc-clientonly-để-che-lỗi-gốc)
+  - [Dùng nhầm createApp thay vì createSSRApp ở phía client](#dùng-nhầm-createapp-thay-vì-createssrapp-ở-phía-client)
+  - [Quên await router isReady trước khi mount ứng dụng SSR](#quên-await-router-isready-trước-khi-mount-ứng-dụng-ssr)
+  - [Tưởng extension trình duyệt sửa DOM là lỗi code Vue](#tưởng-extension-trình-duyệt-sửa-dom-là-lỗi-code-vue)
+  - [Nhầm 404 do sai base subpath với thiếu fallback trên máy chủ](#nhầm-404-do-sai-base-subpath-với-thiếu-fallback-trên-máy-chủ)
+- [Bài tập ngắn](#bài-tập-ngắn)
+- [Nguồn chính thức](#nguồn-chính-thức)
+- [Bước tiếp theo](#bước-tiếp-theo)
+
+## Phân biệt lỗi routing 404 và lỗi hydration trong 60 giây
+
+Trước khi mở trình soạn thảo để đoán nguyên nhân, hãy mở **DevTools → Network** (chọn bộ lọc **Doc** và **JS**) cùng **DevTools → Console**, rồi bấm tải lại chính đường dẫn đang lỗi. Chỉ cần trả lời ba câu hỏi theo đúng thứ tự dưới đây, bạn sẽ biết ngay mình đang đứng ở tầng nào.
+
+### Dấu hiệu khoanh vùng bằng DevTools Network và Console
+
+```d2 title="Quy trình 60 giây khoanh vùng lỗi routing 404 và lỗi hydration"
+direction: down
+
+start: "Bấm F5 tại /tickets/VE-2026-01 bị lỗi"
+checkDoc: "Network -> Doc:\nTài liệu chính trả HTTP 404?" {shape: diamond}
+checkBody: "Phản hồi 404 có chứa\nHTML của app Vue/Nuxt?" {shape: diamond}
+server404: "404 tầng máy chủ tĩnh\n(Thiếu SPA history fallback)"
+ssr404: "404 tầng ứng dụng SSR\n(Route hoặc mã vé không tồn tại)"
+checkAsset: "Network -> JS/CSS:\nFile /assets/* trả về text/html?" {shape: diamond}
+mimeErr: "Luật rewrite fallback quá rộng\n(Nuốt tệp tĩnh thành index.html)"
+checkWarn: "Console có cảnh báo\n[Vue warn]: Hydration ... mismatch?" {shape: diamond}
+hydrationErr: "Lỗi Hydration\n(HTML server gửi về ≠ VDOM client)"
+appRouteErr: "Lỗi routing phía client\n(Sai base, khớp nhầm catch-all,\nhoặc dữ liệu trả về rỗng)"
+
+start -> checkDoc: "1. Xem tab Network"
+checkDoc -> checkBody: "Có (HTTP 404)"
+checkBody -> server404: "Không (trang 404 thô của Nginx/host)"
+checkBody -> ssr404: "Có (render NotFoundView / error.vue)"
+checkDoc -> checkAsset: "Không (HTTP 200)"
+checkAsset -> mimeErr: "Có (Console báo lỗi MIME / SyntaxError)"
+checkAsset -> checkWarn: "Không (JS tải bình thường)"
+checkWarn -> hydrationErr: "Có"
+checkWarn -> appRouteErr: "Không"
+```
+
+Nếu bạn muốn tra cứu nhanh theo triệu chứng mắt thường nhìn thấy trên màn hình, bảng đối chiếu sau gom gọn các dấu hiệu nhận diện rõ nhất:
+
+| Triệu chứng khi bấm F5 | Mã HTTP của Document | Cảnh báo ở Console | Tầng xảy ra lỗi | Hướng xử lý chính |
+| --- | --- | --- | --- | --- |
+| Trang 404 mặc định của Nginx/host, không có header hay CSS của app | `404` | Không có log nào từ Vue (bundle JS chưa chạy) | Máy chủ tĩnh thiếu SPA fallback | Cấu hình fallback trả `index.html` cho route điều hướng |
+| Trang trắng tinh, không render gì | `200`, nhưng file `.js` trả `200` dạng `text/html` | `Failed to load module script: Expected a JavaScript module...` hoặc `Unexpected token '<'` | Luật fallback rewrite nuốt cả `/assets/*` hoặc lệch `base` subpath | Loại trừ `/assets/` khỏi rewrite và đồng bộ `base` |
+| Hiện trang `NotFoundView` của chính ứng dụng | `200` (SPA) hoặc `404` (SSR) | Không có lỗi hydration; đôi khi có `[Vue Router warn]: No match found` | Bảng route, `base` URL hoặc thiếu bản ghi dữ liệu | Kiểm tra `createWebHistory(base)`, thứ tự route và `:code` |
+| Trang vẫn hiện nội dung nhưng giật, mất nút hoặc sai class | `200` | `[Vue warn]: Hydration node/text/children/attribute mismatch` | Bước Hydration trong Vue 3 SSR | So sánh `View Page Source` với DOM client và loại bỏ nguồn không tất định |
+
+Quy tắc chốt nhanh: **không bao giờ có cảnh báo hydration trong một SPA chạy CSR thuần** (vì máy chủ chỉ trả thẻ `<div id="app"></div>` rỗng, Vue tạo mới hoàn toàn DOM bằng `createApp()` thay vì hydrate). Ngược lại, **nếu Console đã in được `[Vue warn]: Hydration ...`**, nghĩa là bước routing ở máy chủ đã gửi thành công HTML và tải xong bundle JS — đừng mất công sửa luật Nginx nữa, hãy đi thẳng vào mã SSR và component.
+
+### So sánh luồng xảy ra hai nhóm lỗi khi bấm F5
+
+Để thấy rõ hai lỗi cắt đứt vòng đời tải trang ở hai vị trí cách xa nhau thế nào, hãy chuyển qua lại ba kịch bản trong sơ đồ luồng dưới đây:
+
+```d2 mode=flow layout=dagre title="So sánh đường đi khi F5: 404 tầng server, Hydration mismatch và SSR chuẩn"
+# @flow
+# scenarios:
+#   - id: spa-404
+#     label: 1. 404 khi tải lại SPA (thiếu fallback)
+#     steps:
+#       - edge: "(browser -> server)[0]"
+#         description: Người dùng bấm F5 tại /tickets/VE-2026-01; trình duyệt gửi HTTP GET tới máy chủ tĩnh.
+#       - edge: "(server -> http404)[0]"
+#         description: Máy chủ không thấy tệp vật lý /tickets/VE-2026-01 và không có luật fallback, nên trả HTTP 404 ngay. Ứng dụng Vue chưa hề khởi chạy.
+#   - id: hydration-mismatch
+#     label: 2. Cảnh báo Hydration mismatch (SSR)
+#     steps:
+#       - edge: "(browser -> server)[0]"
+#         description: Trình duyệt gửi HTTP GET /tickets/VE-2026-01 tới máy chủ SSR.
+#       - edge: "(server -> htmlDoc)[0]"
+#         description: Server khớp đúng route và gọi renderToString để trả HTML cùng payload với HTTP 200.
+#       - edge: "(htmlDoc -> domParser)[0]"
+#         description: Trình duyệt phân tích chuỗi HTML thành cây DOM ban đầu (và tự động sửa lại nếu có thẻ HTML lồng sai chuẩn).
+#       - edge: "(domParser -> vueHydrate)[0]"
+#         description: Bundle JS tải xong, client chạy createSSRApp để gắn tương tác vào cây DOM đang có.
+#       - edge: "(vueHydrate -> mismatchWarn)[0]"
+#         description: Cây VNode client dựng ra lệch với DOM thực (do thẻ lỗi, giờ múi giờ khác, localStorage hoặc chưa chờ router.isReady), nên Vue in cảnh báo Hydration mismatch.
+#   - id: ssr-clean
+#     label: 3. SSR đồng bộ router và payload (Hydrate sạch)
+#     steps:
+#       - edge: "(browser -> server)[0]"
+#         description: Trình duyệt gửi HTTP GET /tickets/VE-2026-01 tới máy chủ SSR.
+#       - edge: "(server -> htmlDoc)[0]"
+#         description: Server chờ router.isReady(), render HTML hợp lệ chuẩn W3C và nhúng state khởi tạo an toàn vào trang.
+#       - edge: "(htmlDoc -> domParser)[0]"
+#         description: Trình duyệt dựng cây DOM ban đầu khớp nguyên vẹn cấu trúc server đã xuất.
+#       - edge: "(domParser -> vueHydrate)[0]"
+#         description: Client đọc lại đúng state khởi tạo, gọi await router.isReady() rồi chạy createSSRApp().mount('#app').
+#       - edge: "(vueHydrate -> interactive)[0]"
+#         description: Vue khớp trọn vẹn DOM có sẵn với VNode client, gắn event listener sạch sẽ và không sinh cảnh báo.
+# @endflow
+direction: right
+
+browser: "Trình duyệt\n(F5 /tickets/VE-2026-01)"
+server: "Máy chủ tĩnh /\nSSR Server"
+http404: "HTTP 404 thô\n(Vue chưa chạy)"
+htmlDoc: "HTML + State Payload\n(HTTP 200)"
+domParser: "HTML Parser trình duyệt\n(Dựng DOM thực)"
+vueHydrate: "Vue 3 Client\n(router.isReady + createSSRApp)"
+mismatchWarn: "Cảnh báo Hydration\n(DOM thực ≠ VDOM client)"
+interactive: "Hydrate sạch\n(Sẵn sàng tương tác)"
+
+browser -> server: "HTTP GET URL"
+server -> http404: "Thiếu tệp & thiếu fallback"
+server -> htmlDoc: "renderToString thành công"
+htmlDoc -> domParser: "Phân tích HTML"
+domParser -> vueHydrate: "Tải JS & bắt đầu hydrate"
+vueHydrate -> mismatchWarn: "Phát hiện lệch cấu trúc / text"
+vueHydrate -> interactive: "Khớp DOM và VDOM"
+```
+
+Lưu ý đây là sơ đồ luồng logic để định vị điểm đứt gãy, không phải trace đo thời gian mạng. Điểm mấu chốt bạn cần nhớ là tầng **HTML Parser trình duyệt** nằm kẹp giữa server và Vue client: ngay cả khi server và client chạy cùng một template, chỉ cần template đó vi phạm quy tắc lồng thẻ HTML, trình duyệt sẽ âm thầm bẻ lại cây DOM trước khi Vue kịp chạm vào nó.
+
+## Ví dụ chính phòng thí nghiệm gỡ lỗi TicketPass
+
+Để tự tay tái hiện cả hai nhóm lỗi trên cùng một đường dẫn `/tickets/VE-2026-01`, mình dùng một ví dụ Vue 3 nhỏ gọn gọi là **TicketPass** — trang tra cứu thẻ vào cổng sự kiện. Thay vì ẩn cơ chế đằng sau quá nhiều lớp cấu hình của một meta-framework lớn, **TicketPass** dùng thẳng **Vue 3 (`<script setup>`)**, **Vue Router 4** và **`vue/server-renderer`** chạy cùng Vite. Khi đã nhìn rõ từng đường dây nối ở đây, bạn sẽ chẩn đoán lỗi trên Nuxt hay bất kỳ hệ thống SSR Vue nào khác dễ dàng hơn hẳn.
+
+### Cấu trúc dự án Vue 3 SSR và Vue Router 4 tối giản
+
+Trong một thư mục thực hành riêng (khởi tạo bằng `npm create vue@latest` có bật **Vue Router**, hoặc thêm gói `vue-router@4`), bạn tổ chức các tệp của `ticket-debug-lab` như sau:
+
+<Files>
+  <Folder name="ticket-debug-lab" defaultOpen>
+    <Folder name="src" defaultOpen>
+      <Folder name="data" defaultOpen>
+        <File name="tickets.js" />
+      </Folder>
+      <Folder name="views" defaultOpen>
+        <File name="HomeView.vue" />
+        <File name="TicketDetailView.vue" />
+        <File name="NotFoundView.vue" />
+      </Folder>
+      <File name="App.vue" />
+      <File name="router.js" />
+      <File name="createAppInstance.js" />
+      <File name="entry-server.js" />
+      <File name="entry-client.js" />
+    </Folder>
+    <File name="index.html" />
+    <File name="server.mjs" />
+    <File name="vite.config.js" />
+    <File name="package.json" />
+  </Folder>
+</Files>
+
+Trong `index.html`, bạn đặt sẵn hai mốc đánh dấu đơn giản (`<!--app-html-->` và `<!--app-state-->`) để máy chủ SSR chèn chuỗi HTML đã render và khối JSON state ban đầu:
+
+```html
+<!-- index.html -->
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>TicketPass — Gỡ lỗi Routing & Hydration</title>
+  </head>
+  <body>
+    <div id="app"><!--app-html--></div>
+    <!--app-state-->
+    <script type="module" src="/src/entry-client.js"></script>
+  </body>
+</html>
+```
+
+Điểm tinh tế ở `index.html` này: **đừng để xuống dòng hay khoảng trắng thừa bên trong `<div id="app"><!--app-html--></div>`**. Với một số phiên bản và cấu trúc fragment, nút văn bản khoảng trắng thừa giữa thẻ mở và phần tử gốc có thể gây sai lệch nút con đầu tiên khi hydrate.
+
+### Dữ liệu mẫu bảng route và cặp entry server client
+
+Trước tiên là tệp dữ liệu `src/data/tickets.js` và nhà máy tạo router `src/router.js`. Chú ý cách `createAppRouter()` nhận cờ `isServer` để chọn **`createMemoryHistory()`** trên Node.js (nơi không có thanh địa chỉ trình duyệt) và **`createWebHistory(import.meta.env.BASE_URL)`** trên trình duyệt:
+
+<Tabs items={['src/data/tickets.js', 'src/router.js', 'src/createAppInstance.js']}>
+  <Tab value="src/data/tickets.js">
+```js
+// src/data/tickets.js
+export const TICKETS = [
+  {
+    code: 'VE-2026-01',
+    holder: 'Minh Anh',
+    eventTitle: 'Hội thảo Vue 3 thực chiến',
+    gate: 'A2',
+    // Mốc thời gian cố định theo chuẩn ISO UTC để server và client cùng hiểu một thời điểm
+    issuedAt: '2026-05-10T09:00:00.000Z',
+  },
+  {
+    code: 'VE-2026-02',
+    holder: 'Quốc Bảo',
+    eventTitle: 'Workshop Gỡ lỗi Frontend',
+    gate: 'B1',
+    issuedAt: '2026-05-11T02:30:00.000Z',
+  },
+]
+
+// Chỉ chấp nhận mã vé theo allowlist gồm chữ in hoa, số và dấu gạch ngang
+const TICKET_CODE_PATTERN = /^[A-Z0-9-]+$/
+
+export function findTicketByCode(rawCode) {
+  if (typeof rawCode !== 'string' || !TICKET_CODE_PATTERN.test(rawCode)) {
+    return null
+  }
+  return TICKETS.find((ticket) => ticket.code === rawCode) ?? null
+}
+```
+  </Tab>
+  <Tab value="src/router.js">
+```js
+// src/router.js
+import { createMemoryHistory, createRouter, createWebHistory } from 'vue-router'
+import HomeView from './views/HomeView.vue'
+import NotFoundView from './views/NotFoundView.vue'
+
+export function createAppRouter({ isServer }) {
+  return createRouter({
+    history: isServer
+      ? createMemoryHistory(import.meta.env.BASE_URL)
+      : createWebHistory(import.meta.env.BASE_URL),
+    routes: [
+      {
+        path: '/',
+        name: 'home',
+        component: HomeView,
+      },
+      {
+        // Cố ý dùng lazy route để kiểm chứng vai trò của await router.isReady()
+        path: '/tickets/:code',
+        name: 'ticket-detail',
+        component: () => import('./views/TicketDetailView.vue'),
+        props: true,
+      },
+      {
+        path: '/:pathMatch(.*)*',
+        name: 'not-found',
+        component: NotFoundView,
+      },
+    ],
+  })
+}
+```
+  </Tab>
+  <Tab value="src/createAppInstance.js">
+```js
+// src/createAppInstance.js
+import { createSSRApp } from 'vue'
+import App from './App.vue'
+import { createAppRouter } from './router'
+
+export const INITIAL_STATE_KEY = Symbol('ticket-initial-state')
+
+// Khởi tạo app và router mới cho từng request SSR để tránh lẫn state giữa các người dùng
+export function createTicketApp({ isServer, initialState }) {
+  const app = createSSRApp(App)
+  const router = createAppRouter({ isServer })
+
+  app.provide(INITIAL_STATE_KEY, initialState)
+  app.use(router)
+
+  return { app, router }
+}
+```
+  </Tab>
+</Tabs>
+
+Tiếp theo là bộ ba vỏ ứng dụng `App.vue`, trang chủ `HomeView.vue` và trang 404 `NotFoundView.vue` (đều viết gọn bằng `<script setup>`):
+
+<Tabs items={['src/App.vue', 'src/views/HomeView.vue', 'src/views/NotFoundView.vue']}>
+  <Tab value="src/App.vue">
+```vue
+<!-- src/App.vue -->
+<script setup>
+import { RouterLink, RouterView } from 'vue-router'
+</script>
+
+<template>
+  <div class="shell">
+    <header class="topbar">
+      <RouterLink :to="{ name: 'home' }" class="brand">TicketPass</RouterLink>
+      <nav aria-label="Điều hướng chính">
+        <RouterLink :to="{ name: 'home' }">Danh sách vé</RouterLink>
+        <RouterLink :to="{ name: 'ticket-detail', params: { code: 'VE-2026-01' } }">
+          Vé VE-2026-01
+        </RouterLink>
+      </nav>
+    </header>
+
+    <main>
+      <RouterView />
+    </main>
+  </div>
+</template>
+```
+  </Tab>
+  <Tab value="src/views/HomeView.vue">
+```vue
+<!-- src/views/HomeView.vue -->
+<script setup>
+import { RouterLink } from 'vue-router'
+import { TICKETS } from '../data/tickets'
+</script>
+
+<template>
+  <section>
+    <h1>Tra cứu thẻ vào cổng</h1>
+    <ul>
+      <li v-for="ticket in TICKETS" :key="ticket.code">
+        <RouterLink :to="{ name: 'ticket-detail', params: { code: ticket.code } }">
+          {{ ticket.code }} — {{ ticket.eventTitle }}
+        </RouterLink>
+      </li>
+    </ul>
+  </section>
+</template>
+```
+  </Tab>
+  <Tab value="src/views/NotFoundView.vue">
+```vue
+<!-- src/views/NotFoundView.vue -->
+<script setup>
+import { RouterLink, useRoute } from 'vue-router'
+
+const route = useRoute()
+</script>
+
+<template>
+  <section>
+    <h1>404 — Không tìm thấy đường dẫn</h1>
+    <p>
+      Vue Router không tìm thấy route khớp với <code>{{ route.fullPath }}</code>.
+    </p>
+    <RouterLink :to="{ name: 'home' }">Quay về danh sách vé</RouterLink>
+  </section>
+</template>
+```
+  </Tab>
+</Tabs>
+
+Bây giờ là phần quan trọng nhất nối hai phía lại với nhau: `src/entry-server.js`, `src/entry-client.js` và một máy chủ Node cục bộ `server.mjs` chạy trên Vite SSR middleware để bạn gõ `node server.mjs` là chạy được ngay trên `http://localhost:5174`:
+
+<Tabs items={['src/entry-server.js', 'src/entry-client.js', 'server.mjs']}>
+  <Tab value="src/entry-server.js">
+```js
+// src/entry-server.js
+import { renderToString } from 'vue/server-renderer'
+import { createTicketApp } from './createAppInstance'
+import { findTicketByCode } from './data/tickets'
+
+export async function render(url) {
+  const initialState = {
+    // Đóng băng dấu thời gian yêu cầu ở phía server để client dùng đúng một giá trị
+    serverTimestamp: new Date().toISOString(),
+    ticket: null,
+  }
+
+  const { app, router } = createTicketApp({ isServer: true, initialState })
+
+  await router.push(url)
+  await router.isReady()
+
+  const currentRoute = router.currentRoute.value
+  let statusCode = 200
+
+  if (currentRoute.name === 'not-found') {
+    statusCode = 404
+  } else if (currentRoute.name === 'ticket-detail') {
+    const found = findTicketByCode(String(currentRoute.params.code ?? ''))
+    initialState.ticket = found
+    if (!found) {
+      statusCode = 404
+    }
+  }
+
+  const html = await renderToString(app)
+
+  return { html, statusCode, initialState }
+}
+```
+  </Tab>
+  <Tab value="src/entry-client.js">
+```js
+// src/entry-client.js
+import { createTicketApp } from './createAppInstance'
+
+function readInitialState() {
+  const el = document.getElementById('ticket-state')
+  if (!el?.textContent) {
+    return { serverTimestamp: '', ticket: null }
+  }
+
+  try {
+    const parsed = JSON.parse(el.textContent)
+    return parsed && typeof parsed === 'object'
+      ? parsed
+      : { serverTimestamp: '', ticket: null }
+  } catch {
+    return { serverTimestamp: '', ticket: null }
+  }
+}
+
+const initialState = readInitialState()
+const { app, router } = createTicketApp({ isServer: false, initialState })
+
+// BẮT BUỘC chờ router.isReady() trước khi mount vì /tickets/:code là lazy route
+router.isReady().then(() => {
+  app.mount('#app')
+})
+```
+  </Tab>
+  <Tab value="server.mjs">
+```js
+// server.mjs — máy chủ SSR cục bộ dùng Vite ở chế độ middleware để tái hiện gỡ lỗi
+import fs from 'node:fs'
+import http from 'node:http'
+import path from 'node:path'
+import { createServer as createViteServer } from 'vite'
+
+function serializeStateForHtml(state) {
+  // Thoát ký tự "<" thành mã unicode để dữ liệu JSON không thể đóng sớm thẻ <script>
+  return JSON.stringify(state).replace(/</g, '\\u003c')
+}
+
+async function start() {
+  const vite = await createViteServer({
+    server: { middlewareMode: true },
+    appType: 'custom',
+  })
+
+  const server = http.createServer((req, res) => {
+    vite.middlewares(req, res, async () => {
+      try {
+        const url = req.url || '/'
+        const rawTemplate = fs.readFileSync(path.resolve('index.html'), 'utf-8')
+        const template = await vite.transformIndexHtml(url, rawTemplate)
+        const { render } = await vite.ssrLoadModule('/src/entry-server.js')
+
+        const { html, statusCode, initialState } = await render(url)
+        const stateTag = `<script id="ticket-state" type="application/json">${serializeStateForHtml(initialState)}</script>`
+
+        const page = template
+          .replace('<!--app-html-->', html)
+          .replace('<!--app-state-->', stateTag)
+
+        res.writeHead(statusCode, { 'Content-Type': 'text/html; charset=utf-8' })
+        res.end(page)
+      } catch (err) {
+        vite.ssrFixStacktrace(err)
+        console.error(err)
+        res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' })
+        res.end('Internal Server Error')
+      }
+    })
+  })
+
+  server.listen(5174, () => {
+    console.log('TicketPass SSR debug server: http://localhost:5174')
+  })
+}
+
+start()
+```
+  </Tab>
+</Tabs>
+
+### Bảo vệ đường biên dữ liệu khi truyền state từ server sang client
+
+Trước khi đi vào các ca gỡ lỗi, bạn để ý ba biện pháp phòng thủ nhỏ đã được gài sẵn trong **TicketPass**:
+
+1. **Dùng `<script type="application/json">` kết hợp thoát ký tự `<` thay vì gán thẳng chuỗi vào mã JavaScript thực thi:** Trình duyệt không thực thi nội dung bên trong thẻ `<script type="application/json">`, còn `.replace(/</g, '\\u003c')` đảm bảo ngay cả khi dữ liệu chứa chuỗi ký tự thẻ đóng cũng không thể thoát ra ngoài khối `<script>` khi nhúng vào HTML. Phía client đọc lại bằng `JSON.parse()` trong `try/catch` với giá trị dự phòng an toàn.
+2. **Xác thực tham số route theo allowlist (`TICKET_CODE_PATTERN`) trước khi tra cứu:** Mọi đoạn `:code` trên URL đều là đầu vào do người dùng cung cấp; kiểm tra định dạng trước khi tìm dữ liệu và chỉ hiển thị bằng `{{ }}` (tự động escape HTML), tuyệt đối không đẩy tham số URL vào `v-html`.
+3. **Không đưa dữ liệu nhạy cảm vào `initialState`:** Toàn bộ nội dung trong `#ticket-state` xuất hiện công khai ngay khi người dùng bấm **View Page Source**, nên chỉ truyền các trường cần hiển thị trên giao diện.
+
+## Khoanh vùng ba dạng lỗi routing khi tải lại trang
+
+Trước khi bàn đến hydration, hãy giải quyết dứt điểm nhóm lỗi khiến người dùng bấm F5 là gặp **404** hoặc **trang trắng**. Phần cấu hình chi tiết từng nền tảng (Nginx, Cloudflare Pages, Netlify, Vercel, Apache) đã có sẵn ở [Build và hosting SPA](../trien-khai-va-production/build-va-hosting-spa.mdx); ở đây mình tập trung vào **cách nhận diện chính xác bạn đang vướng dạng nào** để không sửa nhầm.
+
+### Phân biệt 404 tầng máy chủ với 404 tầng Vue Router
+
+Hãy thử hai tình huống trên cùng ứng dụng **TicketPass**:
+
+- **Tình huống A (SPA build tĩnh không có fallback):** Bạn đóng gói SPA bằng `npm run build` rồi chạy máy chủ tĩnh thuần không fallback (như `python3 -m http.server 4173 --directory dist`), sau đó mở thẳng `http://localhost:4173/tickets/VE-2026-01`.
+- **Tình huống B (SSR server chạy `node server.mjs`):** Bạn mở `http://localhost:5174/tickets/MA-KHONG-TON-TAI` hoặc `http://localhost:5174/duong-dan-la`.
+
+Cả hai đều trả mã **HTTP 404** trên tab **Network → Doc**, nhưng nhìn kỹ vào **Response** (hoặc **View Page Source**) sẽ thấy chúng hoàn toàn khác nhau:
+
+- Ở **Tình huống A**, nội dung phản hồi là trang HTML 404 ngắn gọn của chính máy chủ tĩnh, **không có `<div id="app">`** và **không có thẻ `<script>` tải bundle Vue**. Lỗi nằm hoàn toàn ở tầng web server thiếu luật history fallback — bảng route của Vue chưa hề có cơ hội chạy.
+- Ở **Tình huống B**, nội dung phản hồi chứa đủ vỏ `TicketPass` (thanh điều hướng `<header class="topbar">`, CSS và nút quay về danh sách vé). Đây là **404 có chủ đích** từ tầng ứng dụng SSR (nhờ `entry-server.js` kiểm tra `currentRoute.name === 'not-found'` và `!found` rồi đặt `statusCode = 404`).
+
+Còn một biến thể thứ ba hay gây hiểu nhầm: trên SPA **đã có fallback**, nếu bạn gõ `/duong-dan-la`, tab Network báo **HTTP 200** nhưng màn hình lại hiện `NotFoundView`. Đó là 404 tầng Vue Router (soft 404) chứ không phải lỗi máy chủ — hãy kiểm tra lại chính tả `path` trong `src/router.js` và xác nhận xem route có bị route khác phía trên chặn mất hay không.
+
+### Trang trắng kèm lỗi MIME type do luật fallback quá rộng
+
+Đôi khi bạn đã thêm luật rewrite để hết lỗi 404 khi bấm F5 tại `/tickets/VE-2026-01`, nhưng trang lại hóa trắng và Console báo lỗi gần giống một trong hai dòng sau:
+
+```text
+Failed to load module script: Expected a JavaScript-or-Wasm module script
+but the server responded with a MIME type of "text/html".
+```
+
+```text
+Uncaught SyntaxError: Unexpected token '<' (at TicketDetailView-C1x8Tn4r.js:1:1)
+```
+
+Vì sao tệp JavaScript lại có ký tự `<` (mở đầu `<!doctype html>`) ở dòng 1? Có đúng **hai thủ phạm**:
+
+1. **Luật rewrite trên server quá rộng:** máy chủ chuyển *mọi* đường dẫn không tồn tại — kể cả `/assets/TicketDetailView-OLDHASH.js` (tệp chunk cũ đã bị xóa sau lần deploy mới hoặc bị gõ sai) — về `index.html`. Thay vì nhận HTTP 404 cho tệp JS thiếu, trình duyệt nhận về toàn bộ nội dung HTML của `index.html` rồi cố phân tích như mã JavaScript.
+2. **Đường dẫn asset tương đối thay vì tuyệt đối theo `base`:** khi bạn đang đứng ở trang hai tầng `/tickets/VE-2026-01`, nếu một thẻ `<script src="assets/index.js">` thiếu dấu `/` đầu (đường dẫn tương đối), trình duyệt sẽ tự nối thành `/tickets/assets/index.js` — đường dẫn đó không có tệp vật lý nào, rơi vào luật SPA fallback và trả về `index.html`.
+
+**Cách kiểm chứng nhanh:** Trong **DevTools → Network → JS**, bấm vào đúng file `.js` bị lỗi, mở tab **Headers** kiểm tra `Content-Type` và mở tab **Response**. Nếu thấy `Content-Type: text/html` và nội dung bắt đầu bằng `<!doctype html>`, hãy sửa lại luật hosting loại trừ `/assets/*` khỏi fallback (cho trả `404` chuẩn) và kiểm tra lại đường dẫn `<script>` trong `dist/index.html`.
+
+### Lệch base subpath và quên chờ router isReady trên SSR
+
+Có hai lỗi routing rất "ngụy trang" vì triệu chứng của chúng trông giống hệt lỗi khác:
+
+- **Lệch `base` khi chạy dưới subpath:** Giả sử ứng dụng đặt tại `/portal/`, `vite.config.js` đã khai báo `base: '/portal/'`, nhưng trong `src/router.js` bạn lại gọi nhầm `createWebHistory()` (không truyền `import.meta.env.BASE_URL`). Khi bấm F5 tại `/portal/tickets/VE-2026-01`, máy chủ trả HTTP `200`, JS tải xong sạch sẽ, nhưng Vue Router đi tìm route khớp chuỗi đầy đủ `/portal/tickets/VE-2026-01` thay vì `/tickets/VE-2026-01` → rơi thẳng vào `NotFoundView`!
+- **Quên `await router.isReady()` trên client SSR:** Trong `TicketPass`, `/tickets/:code` là **lazy route** (`() => import('./views/TicketDetailView.vue')`). Trên server, `entry-server.js` đã gọi `await router.isReady()` nên xuất ra đầy đủ HTML của `TicketDetailView`. Nhưng nếu ở `entry-client.js` bạn viết vội `app.mount('#app')` mà **không chờ `router.isReady()`**, client sẽ bắt đầu hydrate trong lúc chunk `TicketDetailView.vue` chưa tải xong — tức `<RouterView />` phía client đang là nút comment rỗng! Hậu quả: một lỗi cấu hình router lại nổ ra thành **cảnh báo Hydration mismatch**.
+
+## Chẩn đoán và sửa cảnh báo hydration mismatch
+
+Khi tab Network đã xác nhận HTTP `200`, JS/CSS tải đúng `Content-Type` và Console in cảnh báo bắt đầu bằng `[Vue warn]: Hydration ...`, bạn đang xử lý **hydration mismatch** (sự không khớp giữa HTML máy chủ xuất ra và cây VNode mà Vue trên trình duyệt kỳ vọng trong lần render đầu tiên).
+
+### Cách đọc đúng log cảnh báo hydration của Vue 3
+
+Từ **Vue 3.4 trở đi**, thông báo lỗi hydration đã rõ ràng hơn nhiều: Vue in trực tiếp **loại lệch**, **nút DOM thật có vấn đề**, giá trị **rendered on server** (server xuất) và **expected on client** (client kỳ vọng). Ví dụ:
+
+```text
+[Vue warn]: Hydration text content mismatch on <span>...</span>
+  - rendered on server: "5/10/2026, 9:00:00 AM"
+  - expected on client: "16:00:00 10/5/2026"
+  Note: this mismatch is check-only. The DOM will not be rectified in production
+  due to performance overhead. You should fix the source of the mismatch.
+```
+
+Mỗi cụm từ sau `Hydration ... mismatch` cho bạn một manh mối khoanh vùng cực nhanh:
+
+| Thông điệp cảnh báo Vue 3 | Nghĩa thực tế | Thủ phạm hay gặp nhất |
+| --- | --- | --- |
+| `Hydration text content mismatch` | Nội dung chữ bên trong cùng một thẻ khác nhau | `toLocaleString()` lệch múi giờ/locale, `Date.now()`, chênh dữ liệu giữa server và client |
+| `Hydration node mismatch` | Kiểu thẻ HTML không khớp (ví dụ server là `<p>`, client kỳ vọng `<div>`, hoặc nút comment của `v-if`) | Rẽ nhánh `v-if` theo `window`/`localStorage`, lồng thẻ HTML sai chuẩn khiến trình duyệt tự sửa DOM, hoặc quên `await router.isReady()` |
+| `Hydration children mismatch` | Số lượng phần tử con bên trong thẻ cha khác nhau | Danh sách `v-for` khác độ dài giữa server và client, thẻ `<table>` thiếu `<tbody>`, hoặc extension trình duyệt chèn thêm phần tử |
+| `Hydration class mismatch` / `style mismatch` / `attribute mismatch` | Thuộc tính `class`, `style`, `id`, `for`, `disabled` khác nhau | Dùng `Math.random()` tạo `id`, gắn class theme đọc từ `localStorage`/`matchMedia` ngay khi setup |
+
+Một mẹo gỡ lỗi rất đáng nhớ khi log chưa làm bạn thấy ngay nguyên nhân: hãy đối chiếu **hai nguồn HTML của chính trình duyệt**:
+
+1. Bấm chuột phải chọn **View Page Source** (hoặc chạy `curl -s http://localhost:5174/tickets/VE-2026-01`): đây là chuỗi HTML nguyên bản mà server gửi về **trước khi** trình duyệt phân tích và chạy JS.
+2. Mở **DevTools → Elements** (tốt nhất tạm tắt JavaScript trong DevTools Settings → *Disable JavaScript* rồi F5): đây là cây DOM sau khi **HTML Parser trình duyệt** xử lý.
+
+Nếu **View Page Source** khớp template của bạn nhưng **Elements** (khi đã tắt JS) lại khác cấu trúc thẻ, thủ phạm chắc chắn là **lồng thẻ HTML sai chuẩn** hoặc **extension trình duyệt**. Ngược lại, nếu cả hai giống hệt nhau mà bật JS lên mới báo mismatch, thủ phạm nằm trong mã JavaScript phía client (`<script setup>`, state hoặc router).
+
+### Component TicketDetailView chứa bốn lỗi hydration kinh điển
+
+Bây giờ hãy tạo tệp `src/views/TicketDetailView.vue` với **bốn lỗi hydration phổ biến nhất** cố ý gom chung vào một màn hình để bạn quan sát tận mắt cách từng lỗi hiện lên ở Console khi chạy `node server.mjs` và mở `http://localhost:5174/tickets/VE-2026-01`:
+
+```vue
+<!-- src/views/TicketDetailView.vue — BẢN CÓ LỖI ĐỂ TÁI HIỆN HYDRATION MISMATCH -->
+<script setup>
+import { computed, inject, ref } from 'vue'
+import { INITIAL_STATE_KEY } from '../createAppInstance'
+import { findTicketByCode } from '../data/tickets'
+
+const props = defineProps({
+  code: {
+    type: String,
+    required: true,
+  },
+})
+
+const initialState = inject(INITIAL_STATE_KEY, { ticket: null })
+
+const ticket = computed(() => {
+  if (initialState.ticket?.code === props.code) {
+    return initialState.ticket
+  }
+  return findTicketByCode(props.code)
+})
+
+// LỖI 2: phụ thuộc locale/múi giờ của từng máy (Node server thường chạy UTC/en-US,
+// còn trình duyệt người dùng ở Việt Nam chạy Asia/Ho_Chi_Minh / vi-VN)
+const issuedLabel = computed(() => {
+  if (!ticket.value) return ''
+  return new Date(ticket.value.issuedAt).toLocaleString()
+})
+
+// LỖI 3: sinh thuộc tính id bằng Math.random() -> server ra số A, client ra số B
+const noteInputId = `ticket-note-${Math.floor(Math.random() * 10000)}`
+
+// LỖI 4: đọc localStorage trực tiếp lúc setup -> server luôn false,
+// nhưng client có thể đọc ra true ngay trong lần render đầu tiên
+const storageKey = `ticketpass:pinned:${props.code}`
+const isPinned = ref(
+  typeof window !== 'undefined' && window.localStorage.getItem(storageKey) === '1',
+)
+
+const note = ref('')
+
+function togglePin() {
+  isPinned.value = !isPinned.value
+  window.localStorage.setItem(storageKey, isPinned.value ? '1' : '0')
+}
+</script>
+
+<template>
+  <article v-if="ticket" class="ticket-card">
+    <h1>Vé {{ ticket.code }} — {{ ticket.eventTitle }}</h1>
+
+    <!-- LỖI 1: đặt thẻ block <div> bên trong thẻ <p> (sai chuẩn HTML).
+         Trình duyệt tự đóng thẻ <p> sớm trước <div>, làm lệch cây DOM so với VNode. -->
+    <p class="ticket-meta">
+      Người giữ vé: <strong>{{ ticket.holder }}</strong>
+      <div class="gate-badge">Cổng vào: {{ ticket.gate }}</div>
+    </p>
+
+    <p>
+      Thời điểm phát hành: <span>{{ issuedLabel }}</span>
+    </p>
+
+    <p v-if="isPinned" class="pinned-banner">
+      Đã ghim vé này trên trình duyệt của bạn.
+    </p>
+
+    <button type="button" @click="togglePin">
+      {{ isPinned ? 'Bỏ ghim vé' : 'Ghim vé này' }}
+    </button>
+
+    <div class="note-box">
+      <label :for="noteInputId">Ghi chú cá nhân</label>
+      <input :id="noteInputId" v-model="note" type="text" placeholder="Nhập ghi chú..." />
+    </div>
+  </article>
+
+  <section v-else>
+    <h1>Không tìm thấy vé</h1>
+    <p>Mã vé <code>{{ props.code }}</code> không hợp lệ hoặc không tồn tại.</p>
+  </section>
+</template>
+```
+
+Hãy chạy `node server.mjs`, mở `http://localhost:5174/tickets/VE-2026-01`, bấm nút **Ghim vé này** một lần rồi bấm **F5**. Mở Console, bạn sẽ thấy đủ bộ cảnh báo tương ứng với bốn lỗi trên:
+
+- `Hydration node mismatch` / `Hydration children mismatch` quanh `<p class="ticket-meta">` vì trình duyệt tự biến `<p>...<div>...</div></p>` thành `<p>...</p><div class="gate-badge">...</div><p></p>`.
+- `Hydration text content mismatch` ở thẻ `<span>` hiển thị `issuedLabel` nếu múi giờ hoặc ngôn ngữ của máy chủ khác trình duyệt.
+- `Hydration attribute mismatch` trên thuộc tính `for` của `<label>` và `id` của `<input>` do `Math.random()` tạo ra hai số khác nhau ở hai đầu.
+- `Hydration node mismatch` ở đoạn `v-if="isPinned"` vì server xuất ra nút comment rỗng (`<!---->`) còn client ngay lượt render đầu lại muốn xuất thẻ `<p class="pinned-banner">`.
+
+### Sửa từng nguyên nhân và viết lại TicketDetailView sạch cảnh báo
+
+Nguyên tắc vàng để sạch lỗi hydration rất đơn giản: **lần render đầu tiên trên client phải tạo ra đúng một cây VNode giống hệt chuỗi HTML hợp lệ mà server vừa xuất.** Mọi thông tin chỉ có trên trình duyệt (múi giờ cục bộ, `localStorage`, kích thước màn hình) đều được đồng bộ **sau khi** hydrate hoàn tất bên trong `onMounted()`.
+
+Bốn sửa đổi tương ứng cho bốn lỗi trong `TicketDetailView.vue`:
+
+1. **Sửa cấu trúc HTML hợp lệ ngay trong `<template>`:** Đổi thẻ bao `<p class="ticket-meta">` thành `<div class="ticket-meta">` (hoặc đổi thẻ con bên trong thành `<span>`). Tương tự, luôn đặt `<tbody>` bên trong `<table>`, không lồng `<a>` bên trong `<a>` hay `<button>` bên trong `<button>`.
+2. **Định dạng thời gian tất định trên SSR, đổi sang múi giờ trình duyệt trong `onMounted()`:** Ở lượt render đầu, hiển thị một chuỗi cố định theo UTC (hoặc dùng `Intl.DateTimeFormat('vi-VN', { timeZone: 'UTC', ... })`) để cả server lẫn client chắc chắn ra đúng một chuỗi; sau khi mount mới định dạng lại theo múi giờ cục bộ của người dùng.
+3. **Thay `Math.random()` bằng `useId()` của Vue 3.5+:** Hàm `useId()` sinh ra chuỗi định danh duy nhất cho mỗi component instance và **bảo đảm khớp tuyệt đối giữa SSR và client hydration**, rất phù hợp cho cặp thuộc tính `id` / `for` và `aria-describedby`.
+4. **Khởi tạo state trình duyệt bằng giá trị mặc định giống server, rồi đọc `localStorage` trong `onMounted()`:** Ban đầu `isPinned` luôn là `false` ở cả server và client; khi `onMounted()` chạy (tức là sau khi hydrate xong), component mới đọc `window.localStorage` và cập nhật lại `isPinned.value`.
+
+Dưới đây là bản `src/views/TicketDetailView.vue` hoàn chỉnh đã sửa sạch cả bốn nguyên nhân:
+
+```vue
+<!-- src/views/TicketDetailView.vue — BẢN ĐÃ SỬA SẠCH HYDRATION MISMATCH -->
+<script setup>
+import { computed, inject, onMounted, ref, useId, watch } from 'vue'
+import { INITIAL_STATE_KEY } from '../createAppInstance'
+import { findTicketByCode } from '../data/tickets'
+
+const props = defineProps({
+  code: {
+    type: String,
+    required: true,
+  },
+})
+
+const initialState = inject(INITIAL_STATE_KEY, { ticket: null })
+
+const ticket = computed(() => {
+  if (initialState.ticket?.code === props.code) {
+    return initialState.ticket
+  }
+  return findTicketByCode(props.code)
+})
+
+// SỬA LỖI 2: khởi tạo bằng hàm định dạng cố định theo UTC để server và client khớp 100%,
+// sau đó chỉ chuyển sang múi giờ trình duyệt khi đã mount
+const isClientMounted = ref(false)
+
+function formatTicketTime(isoString, useLocalTimezone) {
+  const formatter = new Intl.DateTimeFormat('vi-VN', {
+    dateStyle: 'short',
+    timeStyle: 'short',
+    ...(useLocalTimezone ? {} : { timeZone: 'UTC' }),
+  })
+  const formatted = formatter.format(new Date(isoString))
+  return useLocalTimezone ? formatted : `${formatted} (UTC)`
+}
+
+const issuedLabel = computed(() => {
+  if (!ticket.value) return ''
+  return formatTicketTime(ticket.value.issuedAt, isClientMounted.value)
+})
+
+// SỬA LỖI 3: useId() (Vue 3.5+) tạo id nhất quán giữa server và client
+const noteInputId = useId()
+
+// SỬA LỖI 4: giá trị khởi tạo luôn là false giống server; chỉ đồng bộ localStorage sau mount
+const isPinned = ref(false)
+const note = ref('')
+
+function getStorageKey(code) {
+  return `ticketpass:pinned:${code}`
+}
+
+function syncPinnedFromStorage(code) {
+  try {
+    isPinned.value = window.localStorage.getItem(getStorageKey(code)) === '1'
+  } catch {
+    isPinned.value = false
+  }
+}
+
+onMounted(() => {
+  isClientMounted.value = true
+  syncPinnedFromStorage(props.code)
+})
+
+// Khi điều hướng client từ VE-2026-01 sang VE-2026-02 (tái sử dụng component), đồng bộ lại pin
+watch(
+  () => props.code,
+  (nextCode) => {
+    if (isClientMounted.value) {
+      syncPinnedFromStorage(nextCode)
+    }
+  },
+)
+
+function togglePin() {
+  isPinned.value = !isPinned.value
+  try {
+    window.localStorage.setItem(getStorageKey(props.code), isPinned.value ? '1' : '0')
+  } catch {
+    // Bỏ qua nếu trình duyệt chặn storage trong chế độ riêng tư
+  }
+}
+</script>
+
+<template>
+  <article v-if="ticket" class="ticket-card">
+    <h1>Vé {{ ticket.code }} — {{ ticket.eventTitle }}</h1>
+
+    <!-- SỬA LỖI 1: dùng <div> thay vì lồng <div> trong <p> -->
+    <div class="ticket-meta">
+      <p>Người giữ vé: <strong>{{ ticket.holder }}</strong></p>
+      <div class="gate-badge">Cổng vào: {{ ticket.gate }}</div>
+    </div>
+
+    <p>
+      Thời điểm phát hành: <span>{{ issuedLabel }}</span>
+    </p>
+
+    <p v-if="isPinned" class="pinned-banner">
+      Đã ghim vé này trên trình duyệt của bạn.
+    </p>
+
+    <button type="button" @click="togglePin">
+      {{ isPinned ? 'Bỏ ghim vé' : 'Ghim vé này' }}
+    </button>
+
+    <div class="note-box">
+      <label :for="noteInputId">Ghi chú cá nhân</label>
+      <input :id="noteInputId" v-model="note" type="text" placeholder="Nhập ghi chú..." />
+    </div>
+  </article>
+
+  <section v-else>
+    <h1>Không tìm thấy vé</h1>
+    <p>Mã vé <code>{{ props.code }}</code> không hợp lệ hoặc không tồn tại.</p>
+  </section>
+</template>
+```
+
+Lưu tệp, bấm **Ghim vé này** rồi bấm **F5** lại vài lần: Console hoàn toàn sạch cảnh báo hydration, nút ghim hoạt động chính xác ngay từ cú bấm đầu tiên, và khi bạn chuyển từ `/tickets/VE-2026-01` sang `/tickets/VE-2026-02`, trạng thái ghim cũng cập nhật đúng theo từng mã vé.
+
+<Callout type="idea" title="Đối chiếu nhanh nếu bạn đang dùng Nuxt">
+  Cùng một nguyên tắc sửa trên áp dụng y hệt trong Nuxt: dùng `useId()` cho cặp `id`/`for`, dùng `useState()` để truyền giá trị cần giữ giống nhau giữa server và client thay vì tự nhúng `#ticket-state`, và nếu một khối UI hoàn toàn phụ thuộc trình duyệt (như biểu đồ đọc `window` hoặc thanh công cụ đọc `localStorage`), bạn có thể bọc riêng đúng khối nhỏ đó trong `<ClientOnly>` kèm slot `#fallback` để giữ khung bố cục ổn định.
+</Callout>
+
+### Khi nào dùng data allow mismatch và cờ gỡ lỗi trên production
+
+Từ **Vue 3.5**, Vue cung cấp thuộc tính đặc biệt **`data-allow-mismatch`** để chủ động cho phép sự chênh lệch có kiểm soát ở đúng một phần tử cụ thể mà không cảnh báo thừa. Bạn có thể giới hạn chính xác loại lệch được phép: `text`, `children`, `class`, `style`, hoặc `attribute`:
+
+```vue
+<!-- Chỉ chấp nhận lệch nội dung chữ khi cố ý định dạng theo locale máy khách -->
+<span data-allow-mismatch="text">{{ formattedLocalDate }}</span>
+```
+
+**Lập trường mặc định mình khuyên dùng:** Luôn ưu tiên sửa nguyên nhân gốc (HTML hợp lệ, `useId()`, `onMounted()`, state đồng bộ). Chỉ dùng `data-allow-mismatch` trong trường hợp hẹp khi bạn **biết rõ vì sao giá trị khác nhau** và chấp nhận điều đó (ví dụ một chuỗi ngày giờ hiển thị theo múi giờ máy khách mà không muốn nhấp nháy hai nhịp), và luôn chỉ định phạm vi hẹp nhất như `data-allow-mismatch="text"` thay vì viết trống `data-allow-mismatch` (vốn tắt mọi kiểm tra trên phần tử đó).
+
+Còn một tình huống rất thực tế nữa: **trên `npm run dev` không thấy gì, nhưng lên bản build production lại bị lệch giao diện khi hydrate** (ví dụ vì biến môi trường, múi giờ máy chủ production khác máy cá nhân, hoặc dữ liệu thật chứa chuỗi khác dữ liệu mock). Mặc định ở bản production, Vue 3 tắt phần in chi tiết hydration mismatch để giữ bundle gọn nhẹ.
+
+Từ **Vue 3.4+**, khi cần khoanh vùng lỗi chỉ xuất hiện trên bản build production, bạn có thể **tạm thời** bật cờ biên dịch `__VUE_PROD_HYDRATION_MISMATCH_DETAILS__` trong `vite.config.js` trên môi trường staging/gỡ lỗi:
+
+```js
+// vite.config.js — chỉ bật tạm khi cần truy vết hydration mismatch trên bản build production
+import { defineConfig } from 'vite'
+import vue from '@vitejs/plugin-vue'
+
+export default defineConfig({
+  plugins: [vue()],
+  define: {
+    __VUE_PROD_HYDRATION_MISMATCH_DETAILS__: 'true',
+  },
+})
+```
+
+Bật cờ này sẽ tăng kích thước bundle client một chút do giữ lại phần mã mô tả lỗi chi tiết. Ngay sau khi tìm ra và sửa xong mismatch, hãy gỡ cấu hình đó (hoặc đặt lại về `'false'`) trước khi phát hành chính thức.
+
+## Lỗi hay gặp và cách tránh
+
+### Bỏ qua cảnh báo hydration vì thấy trang vẫn hiện
+
+Nhiều bạn thấy Console chỉ in `[Vue warn]` màu vàng còn chữ trên màn hình vẫn hiện ra nên để mặc đó. Vấn đề là trên bản production, vì lý do hiệu năng, **Vue không tự động sửa lại các sai lệch `class`, `style` hay thuộc tính động**, còn với sai lệch cấu trúc nút, Vue có thể bỏ qua hoặc gắn nhầm trình lắng nghe sự kiện (`@click`) sang phần tử kế bên.
+
+**Cách tránh:** Coi mọi cảnh báo hydration mismatch trong môi trường phát triển tương đương một lỗi thật cần xử lý dứt điểm trước khi gộp mã, không chờ đến lúc người dùng báo "bấm nút không ăn".
+
+### Lạm dụng data allow mismatch hoặc ClientOnly để che lỗi gốc
+
+Khi gặp cảnh báo ở một component phức tạp, phản xạ nhanh nhưng nguy hiểm là dán `data-allow-mismatch` lên thẻ gốc hoặc bọc cả trang vào `<ClientOnly>` (trong Nuxt). Làm vậy xóa được dòng cảnh báo ở Console, nhưng nếu nguyên nhân là thẻ `<p><div>` sai chuẩn thì cây DOM vẫn lệch, còn nếu bọc cả trang trong `<ClientOnly>` thì bạn vừa phá bỏ hoàn toàn lợi ích SSR và SEO của trang đó.
+
+**Cách tránh:** Chỉ khoanh vùng đúng nút lá nhỏ nhất bị phụ thuộc môi trường trình duyệt; mọi phần dữ liệu tĩnh và nội dung chính vẫn phải render đồng nhất từ server.
+
+### Dùng nhầm createApp thay vì createSSRApp ở phía client
+
+```js
+// SAI trong dự án SSR: createApp không chạy ở chế độ hydrate
+import { createApp } from 'vue'
+createApp(App).use(router).mount('#app')
+
+// ĐÚNG: phía client phải dùng createSSRApp để gắn vào HTML có sẵn từ server
+import { createSSRApp } from 'vue'
+createSSRApp(App).use(router).mount('#app')
+```
+
+Nếu dùng `createApp()` trên HTML đã được server render sẵn, Vue không thực hiện hydration mà coi `#app` như container CSR thông thường — dẫn tới xóa/ghi đè DOM gây chớp trắng màn hình và làm mất trạng thái người dùng vừa thao tác trước khi JS tải xong.
+
+### Quên await router isReady trước khi mount ứng dụng SSR
+
+```js
+// SAI khi có lazy route: mount ngay lúc chunk chưa tải xong -> Hydration node mismatch
+app.mount('#app')
+
+// ĐÚNG: chờ khớp xong route và tải xong component bất đồng bộ rồi mới hydrate
+router.isReady().then(() => {
+  app.mount('#app')
+})
+```
+
+Lỗi này rất hay lọt qua lúc bạn mới có các route `import` tĩnh, rồi đột nhiên bùng phát ngay hôm bạn tách một màn hình sang lazy route `() => import(...)`. Hãy luôn chờ `router.isReady()` ở cả `entry-server.js` lẫn `entry-client.js`.
+
+### Tưởng extension trình duyệt sửa DOM là lỗi code Vue
+
+Một số tiện ích mở rộng trên trình duyệt (trình dịch tự động, chặn quảng cáo, quản lý mật khẩu, kiểm tra chính tả) tự chèn thẻ `<span>`, `<font>` hoặc thuộc tính `data-*` vào DOM ngay trước thời điểm Vue hydrate. Bạn nhìn log thấy `Hydration children mismatch` nhưng kiểm tra code Vue mãi không ra.
+
+**Cách tránh:** Bước kiểm tra đầu tiên khi thấy một cảnh báo hydration "vô lý" (xuất hiện thẻ lạ không có trong mã nguồn) là mở lại đúng URL đó trong **cửa sổ ẩn danh (Incognito / Private Window) đã tắt toàn bộ extension**. Nếu cảnh báo biến mất hoàn toàn ở cửa sổ ẩn danh, thủ phạm là extension chứ không phải component của bạn.
+
+### Nhầm 404 do sai base subpath với thiếu fallback trên máy chủ
+
+Khi ứng dụng đặt dưới subpath `/portal/` và bấm F5 rơi vào trang 404, đừng vội sửa file Nginx ngay. Hãy nhìn tab **Network → Doc**: nếu mã trạng thái là `200` và trang hiện `NotFoundView` của chính ứng dụng Vue, máy chủ đã fallback đúng rồi — nguyên nhân nằm ở chỗ `createWebHistory()` bị thiếu `import.meta.env.BASE_URL` hoặc tên subpath giữa `vite.config.js` và router bị lệch nhau.
+
+## Bài tập ngắn
+
+Mở lại phòng thí nghiệm **TicketPass** (`ticket-debug-lab`) và tự thực hành ba bài tập gỡ lỗi ngắn sau để quen tay với quy trình khoanh vùng:
+
+1. **Tái hiện lỗi quên `router.isReady()`:** Trong `src/entry-client.js`, tạm bỏ `router.isReady().then(...)` và gọi thẳng `app.mount('#app')`. Tải lại `http://localhost:5174/tickets/VE-2026-01` (nhớ mở DevTools Console). Ghi lại chính xác thông điệp cảnh báo Vue in ra, giải thích vì sao lỗi chỉ xuất hiện ở `/tickets/VE-2026-01` mà không xuất hiện ở `/` (`HomeView.vue`), rồi khôi phục lại `await router.isReady()`.
+2. **Tạo và sửa một lỗi lồng thẻ với `<table>`:** Trong `TicketDetailView.vue`, thêm một bảng nhỏ hiển thị thông tin vé viết cố ý thiếu `<tbody>`: `<table><tr><th>Cổng</th><td>{{ ticket.gate }}</td></tr></table>`. Tải lại trang, đối chiếu **View Page Source** với **DevTools → Elements** (khi tạm tắt JS) để thấy trình duyệt tự chèn `<tbody>` vào đâu, rồi sửa lại template cho sạch cảnh báo.
+3. **Phân loại ba tình huống 404 bằng `curl -i`:**
+   - Gọi `curl -i http://localhost:5174/tickets/VE-2026-01` (vé tồn tại).
+   - Gọi `curl -i http://localhost:5174/tickets/VE-KHONG-CO` (đúng mẫu route nhưng mã vé không có).
+   - Gọi `curl -i http://localhost:5174/trang-khong-ton-tai` (không khớp route nào).
+   Kiểm tra mã HTTP dòng đầu tiên và nội dung HTML trả về của từng lệnh, rồi đối chiếu với trường hợp chạy `dist/` trên máy chủ tĩnh thuần không có fallback.
+
+<Accordions type="single">
+  <Accordion title="Gợi ý kiểm tra nhanh cho Bài tập 1 và 2">
+    **Bài tập 1:** Trong `src/router.js`, `HomeView` được `import` tĩnh nên có sẵn ngay lúc `app.mount('#app')`, còn `TicketDetailView` là lazy route `() => import(...)` nên ở thời điểm gọi `app.mount('#app')` sớm, `<RouterView />` phía client chưa nhận được component và dựng nút trống trong khi server đã xuất trọn vẹn `<article class="ticket-card">`. Điều đó sinh ra cảnh báo `Hydration node mismatch` ngay tại vị trí `<RouterView />`.
+
+    **Bài tập 2:** Chuẩn phân tích HTML5 quy định mọi thẻ `<tr>` nằm trực tiếp trong `<table>` đều được trình duyệt tự bọc thêm một thẻ `<tbody>`. Vì vậy **View Page Source** chỉ có `<table><tr>...`, nhưng **Elements** lại là `<table><tbody><tr>...`, khiến Vue báo `Hydration node mismatch` khi đối chiếu `<tbody>` (trên DOM thực) với `<tr>` (trong VNode client). Chỉ cần viết tường minh `<table><tbody><tr>...</tr></tbody></table>` là hết cảnh báo.
+  </Accordion>
+</Accordions>
+
+## Nguồn chính thức
+
+- [Vue.js — Server-Side Rendering (SSR) & Hydration Mismatch](https://vuejs.org/guide/scaling-up/ssr.html#hydration-mismatch): Giải thích chính thức về nguyên nhân hydration mismatch (lồng thẻ HTML sai chuẩn, dữ liệu ngẫu nhiên/thời gian, lệch trạng thái) và cách phòng tránh trong Vue 3.
+- [Vue.js — SSR API (`createSSRApp`, `data-allow-mismatch`)](https://vuejs.org/api/ssr.html): Tài liệu API cho `createSSRApp()`, `renderToString()` và các giá trị hợp lệ của `data-allow-mismatch` (từ Vue 3.5+).
+- [Vue.js — Composition API Helpers (`useId`)](https://vuejs.org/api/composition-api-helpers.html#useid): Cách tạo ID nhất quán giữa server và client trong Vue 3.5+ thay cho `Math.random()`.
+- [Vue.js — Compile-Time Flags (`__VUE_PROD_HYDRATION_MISMATCH_DETAILS__`)](https://vuejs.org/api/compile-time-flags.html#vue-prod-hydration-mismatch-details): Cờ biên dịch bật chi tiết cảnh báo hydration trên bản build production khi gỡ lỗi (từ Vue 3.4+).
+- [Vue Router — Different History Modes](https://router.vuejs.org/guide/essentials/history-mode.html): Nguyên nhân lỗi 404 khi tải lại trang với `createWebHistory()` và nguyên tắc cấu hình fallback phía máy chủ.
+- [Vue Router — `createMemoryHistory()` & `router.isReady()`](https://router.vuejs.org/api/functions/createMemoryHistory.html): Quy trình chuẩn đồng bộ router trên server SSR trước khi render và trên client trước khi mount.
+- [Nuxt — Hydration Concepts](https://learn.nuxt.com/en/concepts/hydration): Hướng dẫn nhận diện và xử lý các tình huống hydration phổ biến khi làm việc với Nuxt trên nền Vue 3.
+
+## Bước tiếp theo
+
+<Cards>
+  <Card
+    title="Gỡ lỗi với Vue Devtools"
+    href="/docs/go-loi/vue-devtools"
+    description="Dùng cây component, trạng thái reactive và timeline trong Vue Devtools để lần theo dữ liệu sau khi trang đã hydrate."
+  />
+  <Card
+    title="Lỗi reactivity thường gặp"
+    href="/docs/go-loi/loi-reactivity"
+    description="Khoanh vùng các lỗi state không cập nhật, computed lỗi thời và watcher chạy ngoài dự kiến."
+  />
+  <Card
+    title="Build và hosting SPA"
+    href="/docs/trien-khai-va-production/build-va-hosting-spa"
+    description="Xem đầy đủ cấu hình history fallback cho Nginx, Cloudflare Pages, Netlify, Vercel, Apache và đồng bộ base subpath."
+  />
+  <Card
+    title="SSR và SSG với Nuxt"
+    href="/docs/trien-khai-va-production/ssr-va-ssg-voi-nuxt"
+    description="Tìm hiểu cách Nuxt xử lý SSR, payload useFetch, useState và trả HTTP 404 thật mà không phải tự dựng server.mjs."
+  />
+</Cards>

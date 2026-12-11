@@ -3,8 +3,1213 @@ title: "Tải dữ liệu từ API"
 description: "Mô hình hóa loading, error và empty state; hủy request cũ khi route hoặc bộ lọc đổi."
 ---
 
-Mô hình hóa loading, error và empty state; hủy request cũ khi route hoặc bộ lọc đổi.
+import { Accordion, Accordions } from 'fumadocs-ui/components/accordion';
+import { File, Files, Folder } from 'fumadocs-ui/components/files';
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
+
+Hình dung bạn đang làm màn hình tra cứu sách kỹ thuật bằng Vue 3. Người dùng vừa mở `/books`, bấm lọc danh mục **Tất cả**, rồi chưa đầy nửa giây sau đổi sang **Vue 3**, tiếp đó bấm vào một cuốn sách ở `/books/vue-guide` rồi lại chuyển nhanh sang `/books/ts-handbook`.
+
+Nếu bạn chỉ khai báo một biến `const books = ref([])` rồi gọi `fetch()` sơ sài, năm lỗi khó chịu sẽ xuất hiện ngay trên môi trường thật:
+
+- Vừa vào trang đã nháy dòng *"Không có sách nào"* trong lúc request đầu tiên chưa về.
+- Máy chủ trả HTTP `404` hoặc `500`, nhưng `fetch()` không tự ném lỗi vào `catch`, khiến giao diện im lìm hoặc vỡ lúc đọc JSON.
+- Request của bộ lọc cũ chậm hơn request mới rồi về sau và ghi đè màn hình bằng dữ liệu sai (**stale response** — phản hồi đã lỗi thời).
+- Request cũ bị hủy lại nhảy nhầm vào khối `catch`, làm hiện thông báo lỗi dù dữ liệu mới đã tải xong.
+- Mỗi lần đổi bộ lọc, cả danh sách bị xóa trắng rồi chớp spinner khiến người dùng mất phương hướng.
+
+Bài này dẫn bạn giải quyết trọn vẹn cả năm vấn đề đó qua một ứng dụng thực hành chạy được ngay mang tên **DevLibrary**. Bạn sẽ xây dựng mô hình trạng thái rõ ràng cho `loading`, `refreshing`, `error` và `empty`, kết hợp hủy request với lớp chặn phản hồi cũ, rồi nối trực tiếp vào bộ lọc `query` và `route.params` của Vue Router 4.
 
 <Callout type="info">
-  Đây là bài khung. Nội dung, ví dụ và bài thực hành sẽ được bổ sung ở lượt biên soạn chi tiết.
+  Bài này giả định bạn đã nắm `<script setup>`, `ref()`, `computed()`, cơ chế cleanup của watcher trong [watch và watchEffect](../reactivity-va-composition-api/watch-va-watcheffect.mdx), cách tách logic trong [Composables](../reactivity-va-composition-api/composables.mdx) và cách đọc `route.params` / `route.query` trong [Điều hướng với Vue Router](./vue-router.mdx). Toàn bộ ví dụ dùng **Vue 3** và **Vue Router 4**; bài không lặp lại cú pháp nền tảng của `watch` hay cấu hình router mà tập trung vào thiết kế lớp tải dữ liệu.
 </Callout>
+
+## Mục lục
+
+- [Kiến trúc ví dụ DevLibrary và cách chạy](#kiến-trúc-ví-dụ-devlibrary-và-cách-chạy)
+  - [Cấu trúc thư mục và hai màn hình thực hành](#cấu-trúc-thư-mục-và-hai-màn-hình-thực-hành)
+  - [API giả lập có độ trễ lệch và bản fetch thật](#api-giả-lập-có-độ-trễ-lệch-và-bản-fetch-thật)
+- [Mô hình hóa loading error và empty state](#mô-hình-hóa-loading-error-và-empty-state)
+  - [Vì sao ba biến cờ rời dễ tạo trạng thái vô lý](#vì-sao-ba-biến-cờ-rời-dễ-tạo-trạng-thái-vô-lý)
+  - [Máy trạng thái tải dữ liệu và giữ dữ liệu cũ khi đổi bộ lọc](#máy-trạng-thái-tải-dữ-liệu-và-giữ-dữ-liệu-cũ-khi-đổi-bộ-lọc)
+- [Hủy request cũ và chống stale response](#hủy-request-cũ-và-chống-stale-response)
+  - [Hai lớp bảo vệ AbortController và số thứ tự request](#hai-lớp-bảo-vệ-abortcontroller-và-số-thứ-tự-request)
+  - [Phân biệt hủy chủ động với lỗi timeout và lỗi mạng](#phân-biệt-hủy-chủ-động-với-lỗi-timeout-và-lỗi-mạng)
+- [Đóng gói composable useAsyncResource tái sử dụng](#đóng-gói-composable-useasyncresource-tái-sử-dụng)
+  - [Triển khai trọn vẹn useAsyncResource](#triển-khai-trọn-vẹn-useasyncresource)
+  - [Khi nào tự viết composable và khi nào dùng thư viện quản lý truy vấn](#khi-nào-tự-viết-composable-và-khi-nào-dùng-thư-viện-quản-lý-truy-vấn)
+- [Gắn tải dữ liệu vào bộ lọc query và route params](#gắn-tải-dữ-liệu-vào-bộ-lọc-query-và-route-params)
+  - [Chọn tải dữ liệu sau hay trước khi chuyển route](#chọn-tải-dữ-liệu-sau-hay-trước-khi-chuyển-route)
+  - [Màn hình danh sách lọc theo query và giữ dữ liệu cũ](#màn-hình-danh-sách-lọc-theo-query-và-giữ-dữ-liệu-cũ)
+  - [Màn hình chi tiết theo route params và xử lý 404](#màn-hình-chi-tiết-theo-route-params-và-xử-lý-404)
+- [Bảo mật phòng thủ khi gọi API từ trình duyệt](#bảo-mật-phòng-thủ-khi-gọi-api-từ-trình-duyệt)
+- [Lỗi hay gặp và cách tránh](#lỗi-hay-gặp-và-cách-tránh)
+  - [Quên kiểm tra res ok khiến 404 và 500 lọt vào nhánh thành công](#quên-kiểm-tra-res-ok-khiến-404-và-500-lọt-vào-nhánh-thành-công)
+  - [Hiện banner lỗi cho AbortError do chính ứng dụng chủ động hủy](#hiện-banner-lỗi-cho-aborterror-do-chính-ứng-dụng-chủ-động-hủy)
+  - [Tắt trạng thái loading trong finally khi request mới vẫn đang chạy](#tắt-trạng-thái-loading-trong-finally-khi-request-mới-vẫn-đang-chạy)
+  - [Hiện trạng thái rỗng trước khi request đầu tiên hoàn tất](#hiện-trạng-thái-rỗng-trước-khi-request-đầu-tiên-hoàn-tất)
+  - [Giữ dữ liệu cũ trên trang chi tiết khiến nội dung lệch với URL mới](#giữ-dữ-liệu-cũ-trên-trang-chi-tiết-khiến-nội-dung-lệch-với-url-mới)
+  - [Chỉ gọi API trong onMounted rồi quên tải lại khi đổi params cùng route](#chỉ-gọi-api-trong-onmounted-rồi-quên-tải-lại-khi-đổi-params-cùng-route)
+- [Bài tập ngắn](#bài-tập-ngắn)
+- [Nguồn chính thức](#nguồn-chính-thức)
+- [Bước tiếp theo](#bước-tiếp-theo)
+
+## Kiến trúc ví dụ DevLibrary và cách chạy
+
+Một bài học về tải dữ liệu sẽ rất khó kiểm chứng nếu bạn chỉ gọi một API công cộng luôn trả về `200 OK` sau 80 ms. Ở ngoài thực tế, lỗi nằm ở những tình huống "khó chịu": request cũ chậm bất thường, kết quả trả về rỗng, mã `404`, mã `500` hay mất kết nối giữa chừng.
+
+Vì vậy, toàn bộ bài dùng ví dụ **DevLibrary** gồm hai màn hình gắn với Vue Router 4, đi kèm một **lớp API giả lập chạy ngay trong trình duyệt** hỗ trợ `AbortSignal` thật và cố tình tạo độ trễ lệch giữa các request. Khi sẵn sàng nối backend thật, bạn chỉ cần đổi sang tệp `fetch()` cùng chữ ký hàm mà không phải sửa bất kỳ component nào.
+
+### Cấu trúc thư mục và hai màn hình thực hành
+
+Bạn có thể tạo dự án mới bằng `npm create vue@latest dev-library` (chọn bật **Vue Router**), rồi tổ chức các tệp trong `src/` như sau:
+
+<Files>
+  <Folder name="src" defaultOpen>
+    <Folder name="api" defaultOpen>
+      <File name="httpError.js" />
+      <File name="mockBooksApi.js" />
+      <File name="booksApi.js" />
+    </Folder>
+    <Folder name="composables" defaultOpen>
+      <File name="useAsyncResource.js" />
+    </Folder>
+    <Folder name="router" defaultOpen>
+      <File name="index.js" />
+    </Folder>
+    <Folder name="views" defaultOpen>
+      <File name="BookListView.vue" />
+      <File name="BookDetailView.vue" />
+    </Folder>
+    <File name="App.vue" />
+    <File name="main.js" />
+  </Folder>
+</Files>
+
+Hai màn hình phục vụ hai bài toán tải dữ liệu điển hình nhất trong ứng dụng Vue:
+
+- **`/books` (`BookListView.vue`)**: danh sách có bộ lọc `category` và từ khóa `q` nằm trong `route.query`. Màn hình này cần **giữ danh sách cũ** trong lúc tải kết quả mới để tránh giật giao diện, đồng thời phân biệt trạng thái không khớp bộ lọc với lỗi mạng.
+- **`/books/:id` (`BookDetailView.vue`)**: trang chi tiết đọc `id` từ `route.params` (truyền qua `props: true`). Màn hình này **không** được giữ nội dung cuốn sách cũ khi URL đã sang cuốn mới, và cần phân biệt rõ lỗi `404` (sách không tồn tại) với lỗi `500` hoặc mất mạng (có thể bấm Thử lại).
+
+### API giả lập có độ trễ lệch và bản fetch thật
+
+Trước hết, mình tách riêng lớp **`ApiError`** để gom mọi lỗi từ tầng mạng và tầng HTTP về một cấu trúc thống nhất. Component chỉ cần đọc `error.code` và `error.userMessage` thay vì tự phân tích chuỗi lỗi thô.
+
+Điểm dễ quên nhất của **`fetch()`** trên trình duyệt là: **`fetch()` chỉ reject Promise khi gặp lỗi mạng hoặc request bị hủy (`AbortError`)**. Nếu máy chủ trả HTTP `404 Not Found` hay `500 Internal Server Error`, Promise của `fetch()` vẫn **resolve bình thường** với `res.ok === false`. Vì thế, hàm bọc `fetch()` bắt buộc phải tự kiểm tra `if (!res.ok)` và ném ra `ApiError`.
+
+Dưới đây là ba tệp của tầng `src/api/`. Ở tab `mockBooksApi.js`, danh mục `all` cố tình mất `900 ms` còn `vue` chỉ mất `180 ms` (các mốc thời gian minh họa để bạn dễ kích hoạt race condition ngay trên máy mình). Khi chuyển sang máy chủ thật, `booksApi.js` giữ nguyên chữ ký hàm `listBooks(filters, { signal })` và `getBookById(id, { signal })`.
+
+<Tabs items={['httpError.js', 'mockBooksApi.js (chạy ngay)', 'booksApi.js (fetch thật)']}>
+  <Tab value="httpError.js">
+```js
+// src/api/httpError.js
+
+// Lý do nội bộ khi chính composable chủ động hủy request cũ
+export const ABORT_SUPERSEDED = Symbol('ABORT_SUPERSEDED')
+
+export class ApiError extends Error {
+  constructor({ code, status = null, userMessage, cause }) {
+    super(userMessage, { cause })
+    this.name = 'ApiError'
+    this.code = code // 'NOT_FOUND' | 'SERVER_ERROR' | 'NETWORK_ERROR' | 'TIMEOUT' | 'INVALID_RESPONSE' | 'HTTP_ERROR'
+    this.status = status
+    this.userMessage = userMessage
+  }
+}
+
+export function mapStatusToError(status) {
+  if (status === 404) {
+    return new ApiError({
+      code: 'NOT_FOUND',
+      status,
+      userMessage: 'Không tìm thấy dữ liệu bạn yêu cầu.',
+    })
+  }
+  if (status === 401 || status === 403) {
+    return new ApiError({
+      code: 'FORBIDDEN',
+      status,
+      userMessage: 'Bạn không có quyền truy cập nội dung này hoặc phiên đã hết hạn.',
+    })
+  }
+  if (status >= 500) {
+    return new ApiError({
+      code: 'SERVER_ERROR',
+      status,
+      userMessage: 'Máy chủ đang gặp sự cố tạm thời. Vui lòng thử lại sau.',
+    })
+  }
+  return new ApiError({
+    code: 'HTTP_ERROR',
+    status,
+    userMessage: `Yêu cầu không thành công (mã HTTP ${status}).`,
+  })
+}
+```
+  </Tab>
+  <Tab value="mockBooksApi.js (chạy ngay)">
+```js
+// src/api/mockBooksApi.js
+import { ApiError, mapStatusToError } from './httpError'
+
+const BOOKS_DB = [
+  {
+    id: 'vue-guide',
+    title: 'Vue 3 Thực Hành Với Composition API',
+    category: 'vue',
+    author: 'Minh Anh',
+    pages: 280,
+    summary: 'Thiết kế component sạch, quản lý reactivity và tổ chức composable theo dự án thực tế.',
+  },
+  {
+    id: 'vue-router-patterns',
+    title: 'Kiến Trúc Điều Hướng Với Vue Router 4',
+    category: 'vue',
+    author: 'Hoàng Nam',
+    pages: 210,
+    summary: 'Tổ chức route lồng nhau, đồng bộ bộ lọc qua URL và tải dữ liệu an toàn theo vòng đời trang.',
+  },
+  {
+    id: 'ts-handbook',
+    title: 'TypeScript Cho Ứng Dụng Frontend Lớn',
+    category: 'typescript',
+    author: 'Thu Hà',
+    pages: 340,
+    summary: 'Mô hình hóa kiểu dữ liệu API, thu hẹp kiểu an toàn và tránh kiểu any lan rộng.',
+  },
+  {
+    id: 'vitest-playbook',
+    title: 'Kiểm Thử Thành Phần Vue Với Vitest',
+    category: 'testing',
+    author: 'Quốc Bảo',
+    pages: 245,
+    summary: 'Viết unit test ổn định cho composable, mock HTTP và kiểm tra trạng thái bất đồng bộ.',
+  },
+]
+
+// Chờ theo thời gian giả lập nhưng phản ứng ngay lập tức nếu AbortSignal bị kích hoạt
+function waitWithSignal(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason ?? new DOMException('Aborted', 'AbortError'))
+      return
+    }
+
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+
+    function onAbort() {
+      clearTimeout(timer)
+      reject(signal.reason ?? new DOMException('Aborted', 'AbortError'))
+    }
+
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+// Dùng trong giao diện thực hành để bật/tắt mô phỏng lỗi 500 trên danh sách
+let shouldFailListOnce = false
+export function triggerNextListFailure() {
+  shouldFailListOnce = true
+}
+
+export async function listBooks({ category = 'all', q = '' } = {}, { signal } = {}) {
+  // Cố tình cho "all" chậm hơn (900 ms) so với danh mục cụ thể (180 ms)
+  // để bạn dễ kiểm chứng cơ chế hủy request và chống stale response
+  const delayMs = category === 'all' ? 900 : 180
+  await waitWithSignal(delayMs, signal)
+
+  if (shouldFailListOnce) {
+    shouldFailListOnce = false
+    throw mapStatusToError(500)
+  }
+
+  const normalizedQuery = q.trim().toLowerCase()
+  const items = BOOKS_DB.filter((book) => {
+    const matchCategory = category === 'all' || book.category === category
+    const matchQuery =
+      !normalizedQuery ||
+      book.title.toLowerCase().includes(normalizedQuery) ||
+      book.author.toLowerCase().includes(normalizedQuery)
+    return matchCategory && matchQuery
+  })
+
+  return {
+    items,
+    totalInCatalog: BOOKS_DB.length,
+  }
+}
+
+export async function getBookById(id, { signal } = {}) {
+  // 'vue-guide' chậm (850 ms), các sách khác nhanh (200 ms) để dễ kiểm thử đổi :id nhanh
+  const delayMs = id === 'vue-guide' ? 850 : 200
+  await waitWithSignal(delayMs, signal)
+
+  if (id === 'server-500') {
+    throw mapStatusToError(500)
+  }
+
+  const found = BOOKS_DB.find((book) => book.id === id)
+  if (!found) {
+    throw mapStatusToError(404)
+  }
+
+  return found
+}
+```
+  </Tab>
+  <Tab value="booksApi.js (fetch thật)">
+```js
+// src/api/booksApi.js
+import { ApiError, mapStatusToError } from './httpError'
+
+const API_BASE = import.meta.env.VITE_API_BASE_URL || '/api'
+
+async function requestJson(url, { signal } = {}) {
+  let response
+  try {
+    response = await fetch(url, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal,
+    })
+  } catch (err) {
+    // Giữ nguyên lỗi abort để lớp useAsyncResource phân loại đúng
+    if (signal?.aborted) {
+      throw signal.reason ?? err
+    }
+    throw new ApiError({
+      code: 'NETWORK_ERROR',
+      userMessage: 'Không thể kết nối tới máy chủ. Vui lòng kiểm tra mạng và thử lại.',
+      cause: err,
+    })
+  }
+
+  if (!response.ok) {
+    throw mapStatusToError(response.status)
+  }
+
+  const contentType = response.headers.get('content-type') || ''
+  if (!contentType.includes('application/json')) {
+    throw new ApiError({
+      code: 'INVALID_RESPONSE',
+      status: response.status,
+      userMessage: 'Dữ liệu phản hồi từ máy chủ không đúng định dạng JSON.',
+    })
+  }
+
+  try {
+    return await response.json()
+  } catch (err) {
+    throw new ApiError({
+      code: 'INVALID_RESPONSE',
+      status: response.status,
+      userMessage: 'Không thể đọc dữ liệu phản hồi từ máy chủ.',
+      cause: err,
+    })
+  }
+}
+
+export async function listBooks({ category = 'all', q = '' } = {}, { signal } = {}) {
+  const params = new URLSearchParams()
+  if (category && category !== 'all') params.set('category', category)
+  if (q.trim()) params.set('q', q.trim())
+
+  const queryString = params.toString()
+  const url = `${API_BASE}/books${queryString ? `?${queryString}` : ''}`
+  const payload = await requestJson(url, { signal })
+
+  // Chuẩn hóa đầu ra phòng thủ để component luôn nhận mảng hợp lệ
+  return {
+    items: Array.isArray(payload?.items) ? payload.items : [],
+    totalInCatalog: Number.isFinite(payload?.totalInCatalog) ? payload.totalInCatalog : 0,
+  }
+}
+
+export async function getBookById(id, { signal } = {}) {
+  // Luôn encode segment động trong path bằng encodeURIComponent
+  const url = `${API_BASE}/books/${encodeURIComponent(String(id))}`
+  const payload = await requestJson(url, { signal })
+
+  if (!payload || typeof payload !== 'object' || typeof payload.id !== 'string') {
+    throw new ApiError({
+      code: 'INVALID_RESPONSE',
+      userMessage: 'Dữ liệu chi tiết sách không hợp lệ.',
+    })
+  }
+
+  return payload
+}
+```
+  </Tab>
+</Tabs>
+
+Trong các màn hình phía dưới, mình import trực tiếp từ `../api/mockBooksApi` để bạn chạy thử ngay được mọi kịch bản mà không cần dựng server riêng. Khi có backend thật, bạn chỉ đổi đường dẫn import sang `../api/booksApi`.
+
+## Mô hình hóa loading error và empty state
+
+### Vì sao ba biến cờ rời dễ tạo trạng thái vô lý
+
+Cách viết quen thuộc nhất khi mới làm quen với `fetch()` trong Vue là khai báo ba biến độc lập:
+
+```js
+// Cách viết rời rạc — dễ phát sinh tổ hợp trạng thái mâu thuẫn
+const isLoading = ref(false)
+const error = ref(null)
+const books = ref([])
+```
+
+Vấn đề của ba biến rời là chúng cho phép tồn tại **những tổ hợp không bao giờ nên xảy ra trên giao diện**. Hãy thử nhìn vào thời điểm component vừa mount xong nhưng hàm `fetchBooks()` chưa kịp gán `isLoading.value = true` (hoặc bạn quên bật cờ trước khi gọi): lúc đó `isLoading === false`, `error === null`, và `books.length === 0`. Nếu template viết `v-else-if="books.length === 0"`, người dùng sẽ thấy dòng *"Không tìm thấy cuốn sách nào"* chớp lên một nhịp trước khi spinner xuất hiện!
+
+Tình huống thứ hai cũng phổ biến không kém: lần tải đầu thành công nên `books.value` đang có 4 phần tử; lần tải sau khi đổi bộ lọc bị lỗi mạng và gán `error.value = ...` nhưng quên quyết định số phận của `books.value`. Lúc này giao diện vừa báo lỗi vừa hiện danh sách cũ (hoặc ẩn mất cả dữ liệu cũ mà không cho người dùng biết lỗi thuộc về bộ lọc nào).
+
+Thay vì để template phải ghép 4–5 điều kiện `v-if="!isLoading && !error && books.length === 0"`, cách làm sạch và khó sai hơn nhiều là **gom trạng thái về một biến `status` duy nhất** (mô hình máy trạng thái hữu hạn — *finite state machine* đơn giản). Tại mọi thời điểm, request chỉ ở **đúng một trạng thái**.
+
+### Máy trạng thái tải dữ liệu và giữ dữ liệu cũ khi đổi bộ lọc
+
+Sơ đồ dưới đây mô tả trọn vẹn 6 trạng thái của một tài nguyên bất đồng bộ và các chuyển đổi hợp lệ giữa chúng:
+
+```d2 title="Máy trạng thái tải dữ liệu cho màn hình danh sách và chi tiết"
+direction: right
+
+idle: "idle\n(Chưa tải)"
+loading: "loading\n(Tải lần đầu)"
+refreshing: "refreshing\n(Đang làm mới,\ngiữ dữ liệu cũ)"
+success: "success\n(Có dữ liệu)"
+empty: "empty\n(Không có kết quả)"
+error: "error\n(Lỗi và nút Thử lại)"
+
+idle -> loading: "Bắt đầu tải"
+loading -> success: "200 OK có dữ liệu"
+loading -> empty: "200 OK danh sách rỗng"
+loading -> error: "Lỗi HTTP / mạng / timeout"
+success -> refreshing: "Đổi bộ lọc (keepPreviousData)"
+success -> loading: "Đổi tài nguyên (:id mới)"
+refreshing -> success: "200 OK có dữ liệu"
+refreshing -> empty: "200 OK danh sách rỗng"
+refreshing -> error: "Lỗi mới"
+empty -> loading: "Đổi bộ lọc hoặc xóa lọc"
+error -> loading: "Bấm Thử lại hoặc đổi nguồn"
+```
+
+Điểm đáng chú ý nhất trong sơ đồ là việc tách **`loading`** (tải lần đầu, chưa có dữ liệu để vẽ) khỏi **`refreshing`** (đang tải lại khi đã có dữ liệu trên màn hình). Sự tách bạch này quyết định trực tiếp cảm giác mượt hay giật của ứng dụng:
+
+| Trạng thái (`status`) | Khi nào xảy ra | Dữ liệu (`data`) | Giao diện nên hiển thị gì |
+| --- | --- | --- | --- |
+| `idle` | Trước khi request đầu tiên chạy (hoặc nguồn bị tắt) | `null` | Không hiện thông báo rỗng giả; giữ khung trống hoặc chờ kích hoạt |
+| `loading` | Tải lần đầu, hoặc đổi sang tài nguyên khác hoàn toàn (ví dụ `/books/a` → `/books/b`) | `null` | Hiển thị **skeleton** hoặc trạng thái đang tải kèm `role="status"` |
+| `refreshing` | Đổi bộ lọc/trang trên danh sách đã có dữ liệu (`keepPreviousData: true`) | Giữ `data` cũ | Giữ nguyên danh sách cũ (có thể giảm độ mờ nhẹ + `aria-busy="true"`) và hiện thanh nhỏ *"Đang cập nhật..."* |
+| `success` | API trả `200 OK` và có dữ liệu hợp lệ | `data` mới | Vẽ nội dung chính |
+| `empty` | API trả `200 OK` nhưng kết quả rỗng | `data` rỗng | Phân biệt **"Không khớp bộ lọc"** (kèm nút *Xóa bộ lọc*) với **"Kho chưa có dữ liệu"** |
+| `error` | Lỗi HTTP (`4xx`/`5xx`), mất mạng, timeout hoặc JSON hỏng | `null` (hoặc giữ kèm banner tùy chính sách) | Khung `role="alert"` ghi rõ thông điệp an toàn + nút **Thử lại** (hoặc link quay về nếu là `404`) |
+
+**Lập trường mặc định mình khuyên dùng:** bật `keepPreviousData: true` cho **màn hình danh sách có lọc / phân trang**, và để `keepPreviousData: false` cho **màn hình chi tiết theo ID**. Lý do rất thực tế: trên danh sách, giữ bảng cũ trong 200 ms giúp mắt người dùng không bị giật khung hình; còn trên trang chi tiết, nếu thanh địa chỉ đã đổi sang `/books/ts-handbook` mà màn hình vẫn giữ nội dung của `vue-guide`, người dùng rất dễ đọc nhầm thông tin của cuốn sách cũ.
+
+## Hủy request cũ và chống stale response
+
+### Hai lớp bảo vệ AbortController và số thứ tự request
+
+Ở bài [watch và watchEffect](../reactivity-va-composition-api/watch-va-watcheffect.mdx), bạn đã biết cách đăng ký cleanup bằng `onWatcherCleanup` (Vue 3.5+) hoặc tham số `onCleanup` (Vue 3.0+) để gọi `controller.abort()` khi nguồn thay đổi. Nhưng nếu chỉ đặt một mình `AbortController`, ứng dụng vẫn có thể dính hai khe hở tinh vi:
+
+1. **Phản hồi cũ vừa kịp về ngay ranh giới hủy:** Request #1 vừa hoàn thành `await fetch()` và đang chuyển sang bước `await res.json()` (hoặc một hàm dịch vụ bên dưới không nhận `AbortSignal`) đúng lúc người dùng đổi bộ lọc. Nếu không kiểm tra lại tính hợp lệ trước khi gán state, Request #1 vẫn ghi đè lên kết quả của Request #2.
+2. **Khối `finally` tắt nhầm spinner:** Bạn viết `finally { isLoading.value = false }`. Khi Request #1 bị hủy do Request #2 vừa khởi chạy, nhánh `finally` của Request #1 chạy và lập tức tắt `isLoading` dù Request #2 vẫn đang chạy trên mạng!
+
+Giải pháp chắc chắn nhất là dùng **hai lớp bảo vệ đi cùng nhau**:
+
+- **Lớp 1 — `AbortController` (tầng vận chuyển):** cắt ngay kết nối mạng thừa, tránh tốn băng thông và tài nguyên trình duyệt khi người dùng đổi bộ lọc liên tục hoặc rời màn hình.
+- **Lớp 2 — Số thứ tự tăng dần `latestRequestId` (tầng cập nhật state):** mỗi lần bắt đầu tải, tăng `const requestId = ++latestRequestId`. Sau **mọi** `await`, chỉ request thỏa mãn `requestId === latestRequestId` mới được quyền cập nhật `status`, `data` hay `error`.
+
+Hãy chuyển qua lại hai kịch bản trong sơ đồ luồng dưới đây để thấy hai lớp bảo vệ phối hợp ra sao — đặc biệt ở kịch bản thứ hai khi phản hồi cũ lọt qua tầng hủy mạng:
+
+```d2 mode=flow layout=dagre title="Hai lớp bảo vệ hủy request và chặn stale response trong useAsyncResource"
+# @flow
+# scenarios:
+#   - id: abort-clean
+#     label: Hủy gọn ở tầng mạng (AbortController)
+#     steps:
+#       - edge: "(ui -> composable)[0]"
+#         description: Người dùng mở /books?category=all, khởi tạo Request #1 với latestRequestId = 1.
+#       - edge: "(composable -> api)[1]"
+#         description: Gửi Request #1 (giả sử mất 900 ms) kèm AbortSignal của lượt 1.
+#       - edge: "(ui -> composable)[0]"
+#         description: 150 ms sau, người dùng chọn category=vue; cleanup chạy và tăng latestRequestId = 2.
+#       - edge: "(composable -> api)[0]"
+#         description: Gọi controller.abort(ABORT_SUPERSEDED) để cắt Request #1 đang chờ.
+#       - edge: "(api -> composable)[0]"
+#         description: Request #1 kết thúc sớm với lỗi hủy do bị thay thế.
+#       - edge: "(composable -> discard)[0]"
+#         description: requestId (1) khác latestRequestId (2) nên bỏ qua im lặng, không tắt loading của Request #2.
+#       - edge: "(composable -> api)[1]"
+#         description: Gửi Request #2 (category=vue, trả về sau 180 ms).
+#       - edge: "(api -> composable)[0]"
+#         description: Request #2 trả danh sách sách Vue hợp lệ.
+#       - edge: "(composable -> state)[0]"
+#         description: Khớp latestRequestId = 2, cập nhật data và chuyển status sang success.
+#   - id: late-response
+#     label: Phản hồi cũ kịp về vẫn bị chặn (requestId)
+#     steps:
+#       - edge: "(ui -> composable)[0]"
+#         description: Khởi tạo Request #1 (category=all) với requestId = 1.
+#       - edge: "(composable -> api)[1]"
+#         description: Gửi Request #1 qua hàm dịch vụ không hỗ trợ hủy hoặc phản hồi kịp về sát lúc đổi lọc.
+#       - edge: "(ui -> composable)[0]"
+#         description: Người dùng đổi sang category=vue, nâng latestRequestId = 2.
+#       - edge: "(composable -> api)[1]"
+#         description: Gửi Request #2 (requestId = 2) và nhận phản hồi nhanh hơn.
+#       - edge: "(api -> composable)[0]"
+#         description: Request #2 hoàn tất trước với danh sách sách Vue.
+#       - edge: "(composable -> state)[0]"
+#         description: Request #2 khớp latestRequestId = 2 và cập nhật giao diện đúng theo URL.
+#       - edge: "(api -> composable)[0]"
+#         description: Request #1 lúc này mới trả về danh sách all đã lỗi thời.
+#       - edge: "(composable -> discard)[0]"
+#         description: So sánh 1 !== 2 nên bỏ qua hoàn toàn; dữ liệu mới không bị ghi đè.
+# @endflow
+direction: right
+
+ui: "Component và Route\n(Đổi bộ lọc hoặc :id)"
+composable: "useAsyncResource\n(AbortController + latestRequestId)"
+api: "Lớp API\n(mockBooksApi / fetch)"
+state: "Reactive State\n(status, data, error)"
+discard: "Bỏ qua an toàn\n(Không chạm vào state)"
+
+ui -> composable: "Kích hoạt lượt tải mới"
+composable -> api: "abort() request cũ"
+composable -> api: "Gửi request kèm signal"
+api -> composable: "Trả phản hồi hoặc AbortError"
+composable -> state: "Cập nhật state (khớp requestId)"
+composable -> discard: "Bỏ qua (hủy chủ động / lệch requestId)"
+```
+
+*(Các mốc 150 ms, 180 ms và 900 ms trong kịch bản là giá trị giả lập minh họa thứ tự logic, không phải thông số đo hiệu năng thực tế.)*
+
+### Phân biệt hủy chủ động với lỗi timeout và lỗi mạng
+
+Không phải mọi tín hiệu `abort` đều giống nhau. Trong một ứng dụng thực tế, `AbortController` có thể kích hoạt vì **hai lý do hoàn toàn trái ngược**:
+
+1. **Bị thay thế hoặc rời trang (`ABORT_SUPERSEDED`):** người dùng đổi bộ lọc, đổi route hoặc đóng component. Đây là hành vi bình thường — giao diện **không được** hiện thông báo lỗi.
+2. **Hết thời gian chờ (`TIMEOUT`):** máy chủ treo quá lâu (ví dụ quá 8 giây) nên chính composable tự ngắt request để giải phóng giao diện. Đây là **lỗi thật** — giao diện **phải** chuyển sang `status = 'error'` và cho người dùng bấm Thử lại.
+
+Bí quyết để không bao giờ nhầm hai loại này là tận dụng tham số `reason` của `controller.abort(reason)` (được chuẩn hóa rộng rãi trên mọi trình duyệt hiện đại):
+
+- Khi hủy vì có request mới hoặc unmount: gọi `controller.abort(ABORT_SUPERSEDED)`.
+- Khi hủy vì quá hạn timeout: gọi `controller.abort(new ApiError({ code: 'TIMEOUT', userMessage: 'Yêu cầu mất quá nhiều thời gian phản hồi. Vui lòng thử lại.' }))`.
+
+Khi vào `catch (err)`, nếu request đó đã lệch `latestRequestId` hoặc `err === ABORT_SUPERSEDED`, bạn thoát sớm ngay lập tức. Ngược lại, nếu đó là `ApiError` mang mã `TIMEOUT`, component hiển thị thông báo quá hạn kèm nút **Thử lại** hệt như lỗi mạng.
+
+## Đóng gói composable useAsyncResource tái sử dụng
+
+### Triển khai trọn vẹn useAsyncResource
+
+Bây giờ mình ghép toàn bộ máy trạng thái, hai lớp bảo vệ (`AbortController` + `latestRequestId`), bộ đếm `timeoutMs` và nút `retry()` vào một composable duy nhất trong `src/composables/useAsyncResource.js`.
+
+Để ví dụ chạy mượt trên mọi phiên bản **Vue 3.0+**, composable dùng tham số `onCleanup` của `watch()`. Nếu dự án của bạn đã dùng **Vue 3.5+**, bạn cũng có thể dùng `onWatcherCleanup()` như đã phân tích trong bài [watch và watchEffect](../reactivity-va-composition-api/watch-va-watcheffect.mdx) — hành vi hủy khi nguồn đổi và khi component unmount là tương đương.
+
+```js
+// src/composables/useAsyncResource.js
+import { computed, readonly, ref, shallowRef, watch } from 'vue'
+import { ABORT_SUPERSEDED, ApiError } from '../api/httpError'
+
+function defaultIsEmpty(value) {
+  if (value == null) return true
+  if (Array.isArray(value)) return value.length === 0
+  return false
+}
+
+function normalizeError(err) {
+  if (err instanceof ApiError) return err
+  return new ApiError({
+    code: 'UNKNOWN_ERROR',
+    userMessage: 'Đã xảy ra lỗi không mong muốn khi tải dữ liệu. Vui lòng thử lại.',
+    cause: err,
+  })
+}
+
+/**
+ * Tải dữ liệu bất đồng bộ gắn với nguồn reactive (route params, query, bộ lọc).
+ *
+ * @param {() => any} sourceGetter Hàm trả về tham số tải; trả về null/undefined để tạm không tải.
+ * @param {(params: any, ctx: { signal: AbortSignal }) => Promise<any>} fetcher Hàm gọi API nhận AbortSignal.
+ * @param {object} [options]
+ * @param {boolean} [options.keepPreviousData=false] Giữ data cũ và dùng status 'refreshing' khi tải lại.
+ * @param {(data: any) => boolean} [options.isEmptyData] Hàm xác định dữ liệu trả về có phải trạng thái rỗng không.
+ * @param {number} [options.timeoutMs=8000] Thời gian chờ tối đa (ms); đặt 0 để tắt timeout.
+ */
+export function useAsyncResource(sourceGetter, fetcher, options = {}) {
+  const {
+    keepPreviousData = false,
+    isEmptyData = defaultIsEmpty,
+    timeoutMs = 8000,
+  } = options
+
+  const status = ref('idle') // 'idle' | 'loading' | 'refreshing' | 'success' | 'empty' | 'error'
+  // Dùng shallowRef để không tạo Proxy sâu không cần thiết lên payload API lớn
+  const data = shallowRef(null)
+  const error = shallowRef(null)
+  const retryTick = ref(0)
+
+  let latestRequestId = 0
+
+  watch(
+    [sourceGetter, retryTick],
+    async ([params], _oldValue, onCleanup) => {
+      // Tăng số thứ tự ngay cả khi params rỗng để vô hiệu hóa mọi request cũ đang bay
+      const requestId = ++latestRequestId
+
+      if (params == null) {
+        data.value = null
+        error.value = null
+        status.value = 'idle'
+        return
+      }
+
+      const controller = new AbortController()
+      let timeoutTimer = null
+
+      if (timeoutMs > 0) {
+        timeoutTimer = setTimeout(() => {
+          controller.abort(
+            new ApiError({
+              code: 'TIMEOUT',
+              userMessage: 'Máy chủ phản hồi quá lâu. Vui lòng thử lại.',
+            }),
+          )
+        }, timeoutMs)
+      }
+
+      // Đăng ký cleanup đồng bộ trước await: tự chạy khi params đổi, retry() được gọi hoặc component unmount
+      onCleanup(() => {
+        if (timeoutTimer !== null) clearTimeout(timeoutTimer)
+        // Tăng latestRequestId lần nữa khi unmount để phản hồi trễ không chạm state sau khi rời màn hình
+        latestRequestId += 1
+        controller.abort(ABORT_SUPERSEDED)
+      })
+
+      const hasUsablePreviousData = keepPreviousData && data.value !== null
+      error.value = null
+      status.value = hasUsablePreviousData ? 'refreshing' : 'loading'
+      if (!hasUsablePreviousData) {
+        data.value = null
+      }
+
+      try {
+        const result = await fetcher(params, { signal: controller.signal })
+
+        // Lớp bảo vệ 2: chặn stale response nếu đã có request mới hơn
+        if (requestId !== latestRequestId) return
+
+        data.value = result
+        status.value = isEmptyData(result) ? 'empty' : 'success'
+      } catch (err) {
+        // Bỏ qua im lặng nếu request đã lỗi thời hoặc bị chính ứng dụng hủy chủ động
+        if (requestId !== latestRequestId || err === ABORT_SUPERSEDED) {
+          return
+        }
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          return
+        }
+
+        // Lỗi thật (HTTP 4xx/5xx, mất mạng, timeout, JSON hỏng)
+        if (!keepPreviousData) {
+          data.value = null
+        }
+        error.value = normalizeError(err)
+        status.value = 'error'
+      } finally {
+        if (timeoutTimer !== null) clearTimeout(timeoutTimer)
+      }
+    },
+    { immediate: true },
+  )
+
+  function retry() {
+    retryTick.value += 1
+  }
+
+  return {
+    status: readonly(status),
+    data: readonly(data),
+    error: readonly(error),
+    isLoading: computed(() => status.value === 'loading'),
+    isRefreshing: computed(() => status.value === 'refreshing'),
+    isEmpty: computed(() => status.value === 'empty'),
+    isError: computed(() => status.value === 'error'),
+    retry,
+  }
+}
+```
+
+Có ba chi tiết thiết kế nhỏ nhưng rất đáng giá trong composable trên:
+
+- **`shallowRef` cho `data` và `error`:** dữ liệu tải từ API thường được thay nguyên khối sau mỗi lần tải lại chứ không chỉnh từng thuộc tính lồng nhau. Dùng `shallowRef()` giúp Vue không phải bọc `Proxy` đệ quy cho hàng trăm object sách, giảm chi phí bộ nhớ.
+- **`retryTick` gắn vào mảng nguồn của `watch`:** khi người dùng bấm nút **Thử lại**, ta chỉ cần tăng `retryTick.value += 1`. Luồng tải lại đi qua đúng một đường ống duy nhất — nghĩa là nếu người dùng bấm Thử lại liên tục 5 lần, 4 lần trước tự động bị hủy và không gây race condition!
+- **Tăng `latestRequestId` ngay trong `onCleanup`:** ngay cả khi component unmount trong lúc request đang chờ, lời gọi cleanup vừa hủy `AbortController` vừa đẩy `latestRequestId` lên, khóa chặt mọi thao tác ghi state sau khi rời màn hình.
+
+### Khi nào tự viết composable và khi nào dùng thư viện quản lý truy vấn
+
+Tự viết một composable gọn như `useAsyncResource` là lựa chọn rất tốt cho dự án nhỏ–trung bình hoặc khi bạn muốn hiểu rõ cơ chế nền tảng mà không thêm dependency mới. Tuy nhiên, mình khuyên bạn **không nên tự xây lại từ đầu** khi ứng dụng bắt đầu cần các năng lực sau:
+
+- **Cache dùng chung giữa nhiều màn hình** (quay lại `/books` thấy ngay danh sách cũ rồi tự làm mới âm thầm ở nền — *stale-while-revalidate*).
+- **Gộp request trùng lặp** (hai component trên cùng màn hình cùng gọi `/api/me` chỉ bắn 1 HTTP request duy nhất).
+- **Phân trang vô hạn (`infinite query`), polling theo chu kỳ, tự thử lại có giãn cách (`exponential backoff`) hoặc optimistic update** khi thêm/sửa/xóa dữ liệu.
+
+Ở ngưỡng đó, hãy chuyển sang thư viện chuyên quản lý server state cho Vue 3 như **TanStack Query (`@tanstack/vue-query`)** hoặc **Pinia Colada** (`@pinia/colada`, tích hợp sẵn trong hệ sinh thái Pinia). Hiểu vững máy trạng thái, `AbortController` và chống stale response trong bài này giúp bạn dùng các thư viện đó đúng cách ngay từ ngày đầu.
+
+## Gắn tải dữ liệu vào bộ lọc query và route params
+
+### Chọn tải dữ liệu sau hay trước khi chuyển route
+
+Tài liệu chính thức của Vue Router chia việc tải dữ liệu theo route thành hai chiến lược:
+
+1. **Tải sau khi điều hướng (Fetching After Navigation):** Vue Router chuyển sang màn hình đích ngay lập tức, rồi component tự tải dữ liệu và hiển thị `loading` / skeleton.
+2. **Tải trước khi điều hướng (Fetching Before Navigation):** gọi API bên trong navigation guard (`beforeRouteEnter` / `beforeRouteUpdate`) và chỉ hoàn tất chuyển trang khi dữ liệu đã về.
+
+**Mặc định mình chọn chiến lược 1 (tải sau khi điều hướng)** cho hầu hết màn hình web. Khi người dùng bấm vào một cuốn sách, trang phản hồi tức thì, thanh địa chỉ đổi ngay sang `/books/vue-guide`, màn hình hiện skeleton rõ ràng và người dùng có thể bấm **Back** hay chọn cuốn khác ngay nếu mạng chậm — nhờ `useAsyncResource` tự hủy request cũ. Chiến lược 2 chỉ hợp khi màn hình đích thật sự không thể vẽ khung hợp lý nếu thiếu dữ liệu, và khi dùng nó bạn phải bổ sung thanh tiến trình điều hướng toàn cục (như bài [Navigation guards và lazy routes](./guards-va-lazy-routes.mdx)) để ứng dụng không bị cảm giác "bấm mà không ăn".
+
+### Màn hình danh sách lọc theo query và giữ dữ liệu cũ
+
+Trên `/books`, người dùng có thể bấm nhanh giữa các nút danh mục (`Tất cả`, `Vue`, `TypeScript`, `Testing`) hoặc gõ vào ô tìm kiếm. Để không bắn một request mới cho mỗi phím gõ, ô tìm kiếm chờ `300 ms` (**debounce** — chỉ chạy sau khi người dùng ngừng gõ một khoảng ngắn) rồi mới cập nhật `route.query` bằng `router.replace()`.
+
+Lưu ý cách `useAsyncResource` nhận `isEmptyData: (res) => res.items.length === 0` và `keepPreviousData: true`:
+
+- Lần đầu mở `/books`: `status` là `'loading'`, giao diện vẽ khung skeleton.
+- Đang ở `Tất cả` rồi bấm sang `Vue`: `status` chuyển sang `'refreshing'`, danh sách cũ vẫn nằm yên (mờ nhẹ với `aria-busy="true"`) cùng nhãn *"Đang cập nhật..."*, sau 180 ms đổi sang danh sách Vue mượt mà.
+- Thử bấm **`Tất cả` (900 ms)** rồi bấm ngay **`Vue` (180 ms)**: request `Tất cả` bị hủy sạch, danh sách cuối cùng luôn khớp `Vue`!
+
+```vue
+<!-- src/views/BookListView.vue -->
+<script setup>
+import { computed, onUnmounted, ref, watch } from 'vue'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { listBooks, triggerNextListFailure } from '../api/mockBooksApi'
+import { useAsyncResource } from '../composables/useAsyncResource'
+
+const CATEGORIES = [
+  { value: 'all', label: 'Tất cả (900ms)' },
+  { value: 'vue', label: 'Vue (180ms)' },
+  { value: 'typescript', label: 'TypeScript (180ms)' },
+  { value: 'testing', label: 'Testing (180ms)' },
+]
+const ALLOWED_CATEGORIES = new Set(CATEGORIES.map((c) => c.value))
+
+const route = useRoute()
+const router = useRouter()
+
+function getSingleQuery(raw) {
+  const val = Array.isArray(raw) ? raw[0] : raw
+  return typeof val === 'string' ? val : ''
+}
+
+const activeCategory = computed(() => {
+  const raw = getSingleQuery(route.query.category)
+  return ALLOWED_CATEGORIES.has(raw) ? raw : 'all'
+})
+
+const activeQuery = computed(() => getSingleQuery(route.query.q).trim())
+
+// Ô nhập giữ giá trị cục bộ để gõ mượt, rồi debounce 300ms mới đẩy lên URL
+const searchInput = ref(activeQuery.value)
+let debounceTimer = null
+
+watch(activeQuery, (nextQ) => {
+  if (nextQ !== searchInput.value.trim()) {
+    searchInput.value = nextQ
+  }
+})
+
+onUnmounted(() => {
+  if (debounceTimer !== null) clearTimeout(debounceTimer)
+})
+
+function updateFilters({ category = activeCategory.value, q = searchInput.value }) {
+  const nextQuery = {}
+  if (category !== 'all') nextQuery.category = category
+  if (q.trim()) nextQuery.q = q.trim()
+  router.replace({ name: 'book-list', query: nextQuery })
+}
+
+function selectCategory(category) {
+  if (debounceTimer !== null) clearTimeout(debounceTimer)
+  updateFilters({ category, q: searchInput.value })
+}
+
+function handleSearchInput(event) {
+  const value = event.target.value
+  searchInput.value = value
+  if (debounceTimer !== null) clearTimeout(debounceTimer)
+  debounceTimer = setTimeout(() => {
+    updateFilters({ category: activeCategory.value, q: value })
+  }, 300)
+}
+
+function resetFilters() {
+  if (debounceTimer !== null) clearTimeout(debounceTimer)
+  searchInput.value = ''
+  router.replace({ name: 'book-list' })
+}
+
+const hasActiveFilter = computed(
+  () => activeCategory.value !== 'all' || activeQuery.value.length > 0,
+)
+
+// Gắn trực tiếp vào nguồn reactive từ route.query; bật keepPreviousData để không giật danh sách
+const { status, data, error, isLoading, isRefreshing, isEmpty, isError, retry } =
+  useAsyncResource(
+    () => ({
+      category: activeCategory.value,
+      q: activeQuery.value,
+    }),
+    (filters, { signal }) => listBooks(filters, { signal }),
+    {
+      keepPreviousData: true,
+      isEmptyData: (payload) => !payload || payload.items.length === 0,
+    },
+  )
+
+const books = computed(() => data.value?.items ?? [])
+const totalInCatalog = computed(() => data.value?.totalInCatalog ?? 0)
+
+function simulateServerError() {
+  triggerNextListFailure()
+  retry()
+}
+</script>
+
+<template>
+  <section class="book-list-page">
+    <header class="page-header">
+      <div>
+        <h1>Thư viện DevLibrary</h1>
+        <p>Thử bấm nhanh "Tất cả (900ms)" rồi đổi ngay sang "Vue (180ms)" để kiểm chứng hủy request.</p>
+      </div>
+      <button type="button" class="btn-secondary" @click="simulateServerError">
+        Giả lập lỗi 500
+      </button>
+    </header>
+
+    <div class="toolbar">
+      <div class="category-group" role="group" aria-label="Lọc theo danh mục">
+        <button
+          v-for="cat in CATEGORIES"
+          :key="cat.value"
+          type="button"
+          :class="['chip', { active: activeCategory === cat.value }]"
+          :aria-pressed="activeCategory === cat.value"
+          @click="selectCategory(cat.value)"
+        >
+          {{ cat.label }}
+        </button>
+      </div>
+
+      <input
+        :value="searchInput"
+        type="search"
+        class="search-input"
+        placeholder="Tìm theo tên sách hoặc tác giả (thử gõ 'khong-co')..."
+        aria-label="Tìm kiếm sách"
+        @input="handleSearchInput"
+      />
+    </div>
+
+    <!-- Thông báo nhẹ khi đang làm mới mà vẫn giữ dữ liệu cũ -->
+    <p v-if="isRefreshing" role="status" aria-live="polite" class="refresh-banner">
+      Đang cập nhật danh sách...
+    </p>
+
+    <!-- Trạng thái 1: Lỗi tải dữ liệu -->
+    <div v-if="isError" role="alert" class="state-box state-error">
+      <p><strong>Không thể tải danh sách sách.</strong></p>
+      <p>{{ error?.userMessage }}</p>
+      <button type="button" class="btn-primary" @click="retry">Thử lại</button>
+    </div>
+
+    <!-- Trạng thái 2: Đang tải lần đầu (chưa có dữ liệu) -->
+    <div v-else-if="isLoading" role="status" aria-live="polite" class="skeleton-list">
+      <div v-for="n in 3" :key="n" class="skeleton-card">Đang tải...</div>
+    </div>
+
+    <!-- Trạng thái 3: Dữ liệu rỗng (tách rõ rỗng do bộ lọc và rỗng kho) -->
+    <div v-else-if="isEmpty" class="state-box state-empty">
+      <template v-if="hasActiveFilter && totalInCatalog > 0">
+        <p><strong>Không tìm thấy cuốn sách nào khớp bộ lọc hiện tại.</strong></p>
+        <p>Thử nới lỏng từ khóa hoặc quay về toàn bộ danh mục.</p>
+        <button type="button" class="btn-primary" @click="resetFilters">Xóa bộ lọc</button>
+      </template>
+      <template v-else>
+        <p><strong>Thư viện hiện chưa có đầu sách nào.</strong></p>
+      </template>
+    </div>
+
+    <!-- Trạng thái 4: Có dữ liệu (bao gồm cả lúc status === 'refreshing') -->
+    <ul
+      v-else-if="status === 'success' || isRefreshing"
+      class="book-grid"
+      :class="{ 'is-refreshing': isRefreshing }"
+      :aria-busy="isRefreshing"
+    >
+      <li v-for="book in books" :key="book.id" class="book-card">
+        <span class="tag">{{ book.category }}</span>
+        <h2>
+          <RouterLink :to="{ name: 'book-detail', params: { id: book.id } }">
+            {{ book.title }}
+          </RouterLink>
+        </h2>
+        <p class="meta">Tác giả: {{ book.author }} · {{ book.pages }} trang</p>
+        <p>{{ book.summary }}</p>
+      </li>
+    </ul>
+  </section>
+</template>
+
+<style scoped>
+.page-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; }
+.toolbar { display: flex; flex-wrap: wrap; gap: 0.75rem; margin: 1rem 0; }
+.category-group { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.chip { padding: 0.4rem 0.75rem; border: 1px solid #d1d5db; border-radius: 999px; background: #fff; cursor: pointer; }
+.chip.active { background: #059669; border-color: #059669; color: #fff; }
+.search-input { flex: 1; min-width: 240px; padding: 0.45rem 0.75rem; border: 1px solid #d1d5db; border-radius: 8px; }
+.refresh-banner { margin: 0 0 0.75rem; font-size: 0.9rem; color: #047857; }
+.book-grid { list-style: none; padding: 0; display: grid; gap: 0.85rem; transition: opacity 0.15s ease; }
+.book-grid.is-refreshing { opacity: 0.55; pointer-events: none; }
+.book-card, .state-box, .skeleton-card { padding: 1rem; border: 1px solid #e5e7eb; border-radius: 10px; }
+.state-error { border-color: #fecaca; background: #fef2f2; }
+.state-empty { background: #f9fafb; }
+.skeleton-list { display: grid; gap: 0.85rem; }
+.skeleton-card { color: #6b7280; background: #f3f4f6; }
+.btn-primary { padding: 0.45rem 0.85rem; border: none; border-radius: 8px; background: #059669; color: #fff; cursor: pointer; }
+.btn-secondary { padding: 0.45rem 0.85rem; border: 1px solid #d1d5db; border-radius: 8px; background: #fff; cursor: pointer; }
+.tag { font-size: 0.75rem; text-transform: uppercase; color: #047857; font-weight: 600; }
+.meta { font-size: 0.85rem; color: #4b5563; }
+</style>
+```
+
+### Màn hình chi tiết theo route params và xử lý 404
+
+Khi người dùng đang ở `/books/vue-guide` và bấm sang `/books/ts-handbook`, Vue Router tái sử dụng lại chính instance `BookDetailView.vue`. Nhờ truyền `() => props.id` vào `useAsyncResource` với `keepPreviousData: false`:
+
+- Request cũ của `vue-guide` (850 ms) bị hủy ngay lập tức.
+- Nội dung của `vue-guide` được dọn sạch để hiện skeleton của `ts-handbook`, tránh hiện nhầm sách cũ dưới URL mới.
+- Nếu `error.code === 'NOT_FOUND'` (HTTP 404), màn hình hiện thông báo không tìm thấy tài nguyên cùng nút quay về danh sách; nếu là lỗi tạm thời (`SERVER_ERROR`, `NETWORK_ERROR`, `TIMEOUT`), màn hình hiện nút **Thử lại**.
+
+<Tabs items={['BookDetailView.vue', 'router/index.js', 'App.vue & main.js']}>
+  <Tab value="BookDetailView.vue">
+```vue
+<!-- src/views/BookDetailView.vue -->
+<script setup>
+import { computed } from 'vue'
+import { RouterLink } from 'vue-router'
+import { getBookById } from '../api/mockBooksApi'
+import { useAsyncResource } from '../composables/useAsyncResource'
+
+const props = defineProps({
+  id: {
+    type: String,
+    required: true,
+  },
+})
+
+// Trang chi tiết để keepPreviousData: false để không hiển thị sách cũ dưới URL mới
+const { data: book, error, isLoading, isError, retry } = useAsyncResource(
+  () => props.id,
+  (bookId, { signal }) => getBookById(bookId, { signal }),
+  { keepPreviousData: false },
+)
+
+const isNotFound = computed(() => error.value?.code === 'NOT_FOUND')
+</script>
+
+<template>
+  <section class="detail-page">
+    <p class="breadcrumb">
+      <RouterLink :to="{ name: 'book-list' }">← Quay lại danh sách</RouterLink>
+    </p>
+
+    <!-- Các liên kết thử nhanh: đổi params trên cùng component -->
+    <nav class="quick-switch" aria-label="Chuyển nhanh kịch bản kiểm thử">
+      <RouterLink :to="{ name: 'book-detail', params: { id: 'vue-guide' } }">
+        Vue 3 (850ms)
+      </RouterLink>
+      <RouterLink :to="{ name: 'book-detail', params: { id: 'ts-handbook' } }">
+        TypeScript (200ms)
+      </RouterLink>
+      <RouterLink :to="{ name: 'book-detail', params: { id: 'missing-404' } }">
+        Thử mã 404
+      </RouterLink>
+      <RouterLink :to="{ name: 'book-detail', params: { id: 'server-500' } }">
+        Thử mã 500
+      </RouterLink>
+    </nav>
+
+    <div v-if="isLoading" role="status" aria-live="polite" class="state-box">
+      Đang tải thông tin cuốn sách <code>{{ props.id }}</code>...
+    </div>
+
+    <div v-else-if="isError && isNotFound" role="alert" class="state-box state-not-found">
+      <h1>Không tìm thấy cuốn sách</h1>
+      <p>Mã sách <code>{{ props.id }}</code> không tồn tại hoặc đã bị gỡ khỏi thư viện.</p>
+      <RouterLink :to="{ name: 'book-list' }">Về trang danh sách</RouterLink>
+    </div>
+
+    <div v-else-if="isError" role="alert" class="state-box state-error">
+      <h1>Không thể tải dữ liệu</h1>
+      <p>{{ error?.userMessage }}</p>
+      <button type="button" class="btn-primary" @click="retry">Thử lại</button>
+    </div>
+
+    <article v-else-if="book" class="book-article">
+      <span class="tag">{{ book.category }}</span>
+      <h1>{{ book.title }}</h1>
+      <p class="meta">Tác giả: {{ book.author }} · {{ book.pages }} trang</p>
+      <p>{{ book.summary }}</p>
+    </article>
+  </section>
+</template>
+
+<style scoped>
+.quick-switch { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 1.25rem; }
+.state-box, .book-article { padding: 1.25rem; border: 1px solid #e5e7eb; border-radius: 10px; }
+.state-error { border-color: #fecaca; background: #fef2f2; }
+.state-not-found { border-color: #fde68a; background: #fffbeb; }
+.btn-primary { padding: 0.45rem 0.85rem; border: none; border-radius: 8px; background: #059669; color: #fff; cursor: pointer; }
+.tag { font-size: 0.75rem; text-transform: uppercase; color: #047857; font-weight: 600; }
+.meta { color: #4b5563; }
+</style>
+```
+  </Tab>
+  <Tab value="router/index.js">
+```js
+// src/router/index.js
+import { createRouter, createWebHistory } from 'vue-router'
+import BookListView from '../views/BookListView.vue'
+
+export const router = createRouter({
+  history: createWebHistory(),
+  routes: [
+    { path: '/', redirect: '/books' },
+    { path: '/books', name: 'book-list', component: BookListView },
+    {
+      path: '/books/:id',
+      name: 'book-detail',
+      component: () => import('../views/BookDetailView.vue'),
+      props: true,
+    },
+  ],
+})
+```
+  </Tab>
+  <Tab value="App.vue & main.js">
+```vue
+<!-- src/App.vue -->
+<script setup>
+import { RouterView } from 'vue-router'
+</script>
+
+<template>
+  <main class="container">
+    <RouterView />
+  </main>
+</template>
+
+<style scoped>
+.container { max-width: 840px; margin: 2rem auto; padding-inline: 1rem; }
+</style>
+```
+
+```js
+// src/main.js
+import { createApp } from 'vue'
+import App from './App.vue'
+import { router } from './router'
+
+createApp(App).use(router).mount('#app')
+```
+  </Tab>
+</Tabs>
+
+Sau khi chạy `npm run dev`, bạn hãy tự kiểm tra nhanh 4 kịch bản ngay trên trình duyệt:
+
+1. **Chống stale response trên bộ lọc:** bấm **Tất cả (900ms)** rồi bấm ngay **Vue (180ms)** — danh sách chốt lại đúng ở sách Vue, không bị danh sách `Tất cả` về trễ ghi đè.
+2. **Phân biệt empty do bộ lọc:** gõ `khong-co` vào ô tìm kiếm — màn hình hiện trạng thái rỗng kèm nút **Xóa bộ lọc**, bấm vào là quay về toàn bộ danh mục.
+3. **Lỗi 500 và nút Thử lại:** bấm **Giả lập lỗi 500** — màn hình chuyển sang trạng thái lỗi có thông điệp rõ ràng; bấm **Thử lại** để khôi phục dữ liệu.
+4. **Đổi params cùng component và xử lý 404:** mở một cuốn sách, bấm nhanh **Vue 3 (850ms)** rồi bấm ngay **TypeScript (200ms)**, tiếp đó thử **Thử mã 404** và **Thử mã 500**.
+
+## Bảo mật phòng thủ khi gọi API từ trình duyệt
+
+Lớp tải dữ liệu nằm ngay ranh giới giữa URL người dùng gõ vào, mã chạy trên trình duyệt và phản hồi từ máy chủ. Bạn nên áp dụng bốn nguyên tắc phòng thủ sau ngay từ đầu:
+
+- **Tạo URL bằng `encodeURIComponent()` và `URLSearchParams`, không nối chuỗi thô:** mọi giá trị lấy từ `route.params`, `route.query` hay ô nhập đều có thể chứa ký tự đặc biệt như `/`, `?`, `#`, `&` làm lệch cấu trúc endpoint hoặc chèn thêm tham số không mong muốn. Như trong `booksApi.js`, hãy luôn bọc tham số path bằng `encodeURIComponent(id)` và xây query string bằng `new URLSearchParams()`.
+- **Không đặt bí mật vào mã client và không truyền token qua query string:** mọi biến môi trường bắt đầu bằng `VITE_` đều được nhúng thẳng vào tệp JavaScript tải về trình duyệt — bất kỳ ai mở DevTools cũng đọc được. Khóa API bí mật phải nằm trên backend proxy; còn phiên đăng nhập của người dùng nên gửi qua header `Authorization` hoặc cookie gắn cờ `HttpOnly` và `Secure` (kèm `credentials: 'include'` khi cùng chính sách CORS) thay vì đặt lên URL (nơi dễ lọt vào lịch sử trình duyệt và log máy chủ).
+- **Không hiển thị nguyên văn thông điệp lỗi nội bộ và luôn render bằng nội suy văn bản:** phản hồi lỗi từ server đôi khi chứa chi tiết kỹ thuật không nên lộ ra ngoài. Hãy ánh xạ `status` hoặc mã lỗi định sẵn sang thông điệp tiếng Việt thân thiện như `mapStatusToError()`, và hiển thị dữ liệu API bằng `{{ book.title }}` thay vì `v-html` (xem chi tiết phòng thủ XSS tại [Accessibility và an toàn render](../trien-khai-va-production/accessibility-va-an-toan-render.mdx)).
+- **Kiểm tra kiểu dữ liệu đầu ra trước khi đưa vào state:** kiểm tra header `Content-Type` và hình dạng cơ bản của JSON trả về (như `Array.isArray(payload?.items)`) giúp ngăn lỗi trắng trang khi proxy trung gian trả về trang HTML lỗi thay vì JSON.
+
+<Callout type="warn" title="Cẩn thận với CORS và credentials">
+  Khi gọi API khác origin có đính kèm cookie phiên (`credentials: 'include'`), trình duyệt yêu cầu máy chủ trả rõ header `Access-Control-Allow-Origin` với đúng tên miền cho phép (không được dùng ký tự đại diện `*`) và `Access-Control-Allow-Credentials: true`. Đừng tắt kiểm tra bảo mật chỉ để vượt lỗi CORS khi phát triển.
+</Callout>
+
+## Lỗi hay gặp và cách tránh
+
+### Quên kiểm tra res ok khiến 404 và 500 lọt vào nhánh thành công
+
+```js
+// ❌ Sai: nếu server trả 404 hoặc 500, fetch() KHÔNG nhảy vào catch
+try {
+  const res = await fetch(`/api/books/${encodeURIComponent(id)}`)
+  book.value = await res.json() // Gán nhầm body lỗi hoặc vỡ vì response là HTML
+} catch (err) {
+  error.value = err
+}
+
+// ✅ Đúng: luôn kiểm tra res.ok trước khi đọc body
+const res = await fetch(`/api/books/${encodeURIComponent(id)}`)
+if (!res.ok) {
+  throw mapStatusToError(res.status)
+}
+book.value = await res.json()
+```
+
+### Hiện banner lỗi cho AbortError do chính ứng dụng chủ động hủy
+
+Khi bạn hủy request cũ bằng `controller.abort()`, `fetch()` reject Promise với `DOMException` mang tên `'AbortError'` (hoặc chính giá trị `reason` bạn truyền vào). Nếu khối `catch` gán thẳng `error.value = 'Tải dữ liệu thất bại'`, màn hình sẽ chớp khung lỗi đỏ mỗi lần người dùng đổi bộ lọc nhanh. Luôn lọc bỏ `err === ABORT_SUPERSEDED` và `err.name === 'AbortError'` trước khi chuyển sang trạng thái `error`.
+
+### Tắt trạng thái loading trong finally khi request mới vẫn đang chạy
+
+```js
+// ❌ Sai: Request #1 bị hủy vẫn chạy finally và tắt spinner của Request #2
+try {
+  status.value = 'loading'
+  data.value = await listBooks(filters, { signal: controller.signal })
+  status.value = 'success'
+} finally {
+  isLoading.value = false // Làm UI tắt loading quá sớm!
+}
+
+// ✅ Đúng: chỉ request khớp latestRequestId mới được đổi status
+if (requestId !== latestRequestId) return
+data.value = result
+status.value = isEmptyData(result) ? 'empty' : 'success'
+```
+
+### Hiện trạng thái rỗng trước khi request đầu tiên hoàn tất
+
+Nếu bạn dùng `const items = ref([])` và viết `<p v-if="!isLoading && items.length === 0">Không có dữ liệu</p>`, ngay ở khung hình đầu tiên trước khi request khởi chạy (trạng thái `idle`), câu *"Không có dữ liệu"* có thể chớp lên. Khi dùng máy trạng thái một biến `status`, nhánh rỗng chỉ hiển thị duy nhất khi `status === 'empty'` — tức là **sau khi** API đã thực sự trả về `200 OK` với danh sách trống.
+
+### Giữ dữ liệu cũ trên trang chi tiết khiến nội dung lệch với URL mới
+
+`keepPreviousData: true` rất hợp cho bộ lọc danh sách, nhưng đặt nhầm cho trang chi tiết (`/books/:id`) sẽ khiến URL đã sang `/books/ts-handbook` trong khi phần thân bài vẫn hiển thị nội dung của `vue-guide` trong lúc đang chờ mạng. Với màn hình chi tiết theo định danh tài nguyên, hãy để `keepPreviousData: false` để dọn dữ liệu cũ ngay khi `:id` đổi.
+
+### Chỉ gọi API trong onMounted rồi quên tải lại khi đổi params cùng route
+
+Khi chuyển từ `/books/vue-guide` sang `/books/ts-handbook`, Vue Router giữ lại component `BookDetailView.vue` nên `onMounted()` **không chạy lại**. Nếu bạn gọi `getBookById(props.id)` bên trong `onMounted()`, màn hình sẽ kẹt mãi ở cuốn sách đầu tiên. Hãy gắn nguồn reactive `() => props.id` vào `useAsyncResource` (hoặc `watch` với `{ immediate: true }`) để tự tải lại mỗi khi tham số đổi.
+
+## Bài tập ngắn
+
+Hãy mở rộng ví dụ **DevLibrary** ở trên bằng hai cải tiến thực tế sau:
+
+1. **Thêm trường `lastUpdatedAt` và hành động làm mới thủ công (`refresh`) vào `useAsyncResource.js`:**
+   - Khi request hoàn tất ở trạng thái `success` hoặc `empty` (và khớp `latestRequestId`), cập nhật `lastUpdatedAt.value = new Date()`.
+   - Đảm bảo nếu một request cũ bị hủy hoặc đến trễ, nó **không** được ghi đè `lastUpdatedAt`.
+   - Nếu đang ở `success` và người dùng bấm nút **Làm mới**, trạng thái phải đi qua `refreshing` (khi `keepPreviousData: true`) mà không làm mất danh sách hiện tại; nếu lượt làm mới đó bị lỗi, giữ nguyên `lastUpdatedAt` của lần thành công trước để người dùng biết dữ liệu cũ được cập nhật lúc nào.
+2. **Hiển thị nút "Làm mới" và thời điểm cập nhật gần nhất trong `BookListView.vue`:**
+   - Định dạng giờ bằng `Intl.DateTimeFormat('vi-VN', { timeStyle: 'medium' })`.
+   - Vô hiệu hóa nhẹ nút (hoặc giữ cho phép bấm để kiểm thử việc hủy lượt làm mới cũ bằng lượt mới) và hiển thị nhãn *"Cập nhật lúc HH:mm:ss"* khi `lastUpdatedAt` khác `null`.
+
+<Accordions type="single">
+<Accordion title="Xem đáp án gợi ý (Thêm lastUpdatedAt và nút Làm mới)">
+
+**1. Bổ sung vào `src/composables/useAsyncResource.js`:**
+
+```js
+// Khai báo thêm cạnh status, data, error:
+const lastUpdatedAt = ref(null)
+
+// Bên trong nhánh try, ngay sau dòng `if (requestId !== latestRequestId) return`:
+data.value = result
+lastUpdatedAt.value = new Date()
+status.value = isEmptyData(result) ? 'empty' : 'success'
+
+// Bên trong đối tượng return:
+return {
+  status: readonly(status),
+  data: readonly(data),
+  error: readonly(error),
+  lastUpdatedAt: readonly(lastUpdatedAt),
+  isLoading: computed(() => status.value === 'loading'),
+  isRefreshing: computed(() => status.value === 'refreshing'),
+  isEmpty: computed(() => status.value === 'empty'),
+  isError: computed(() => status.value === 'error'),
+  retry,
+  refresh: retry, // Đi cùng đường ống retryTick nên tự hủy request đang bay nếu bấm nhiều lần
+}
+```
+
+**2. Hiển thị trong `src/views/BookListView.vue`:**
+
+```vue
+<script setup>
+// Lấy thêm lastUpdatedAt và refresh từ useAsyncResource(...)
+const timeFormatter = new Intl.DateTimeFormat('vi-VN', { timeStyle: 'medium' })
+
+const formattedUpdatedAt = computed(() =>
+  lastUpdatedAt.value ? timeFormatter.format(lastUpdatedAt.value) : '',
+)
+</script>
+
+<template>
+  <!-- Đặt cạnh nút Giả lập lỗi 500 trong header -->
+  <div class="header-actions">
+    <span v-if="formattedUpdatedAt" class="updated-at">
+      Cập nhật lúc {{ formattedUpdatedAt }}
+    </span>
+    <button type="button" class="btn-secondary" @click="refresh">
+      {{ isRefreshing ? 'Đang làm mới...' : 'Làm mới' }}
+    </button>
+  </div>
+</template>
+```
+
+**Điểm cần tự đối chiếu:**
+
+- Vì `refresh` tái sử dụng `retryTick`, bấm **Làm mới** hai lần liên tiếp sẽ tự hủy lượt đầu và chỉ ghi `lastUpdatedAt` của lượt thứ hai.
+- Vì `lastUpdatedAt` không bị xóa trong nhánh `catch`, nếu lần làm mới gặp lỗi `500`, người dùng vẫn nhìn thấy mốc thời gian của lần tải thành công trước đó.
+
+</Accordion>
+</Accordions>
+
+## Nguồn chính thức
+
+Toàn bộ cơ chế tải dữ liệu theo route, vòng đời cleanup, quản lý Fetch API và hủy request trong bài được đối chiếu từ tài liệu chính thức:
+
+- [Data Fetching — Vue Router](https://router.vuejs.org/guide/advanced/data-fetching.html): so sánh chính thức hai chiến lược tải dữ liệu sau điều hướng (*Fetching After Navigation*) và trước điều hướng (*Fetching Before Navigation*).
+- [Composables — Vue.js](https://vuejs.org/guide/reusability/composables.html#async-state-example): ví dụ chính thức của Vue 3 về đóng gói trạng thái bất đồng bộ (`useFetch`) phản ứng theo nguồn reactive.
+- [Watchers — Vue.js](https://vuejs.org/guide/essentials/watchers.html#side-effect-cleanup): cơ chế dọn tác vụ bất đồng bộ khi watcher chạy lại hoặc unmount.
+- [Using the Fetch API — MDN Web Docs](https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API/Using_Fetch): xác nhận hành vi không reject Promise với mã HTTP 4xx/5xx và cách kiểm tra `response.ok`.
+- [AbortController và AbortSignal — MDN Web Docs](https://developer.mozilla.org/en-US/docs/Web/API/AbortController): cách hủy `fetch()` với `signal`, truyền lý do hủy qua `abort(reason)` và xử lý `AbortError`.
+- [URLSearchParams — MDN Web Docs](https://developer.mozilla.org/en-US/docs/Web/API/URLSearchParams): cách tạo query string an toàn, tự động mã hóa ký tự đặc biệt.
+
+## Bước tiếp theo
+
+Sau khi nắm cách mô hình hóa trạng thái API và bảo vệ dữ liệu trước request đến trễ, bạn có thể ôn lại nền tảng điều hướng, tách state dùng chung vào Pinia hoặc tìm hiểu sâu hơn cách viết composable và kiểm thử bất đồng bộ:
+
+<Cards>
+  <Card
+    title="Điều hướng với Vue Router"
+    href="/docs/routing-va-trang-thai/vue-router"
+    description="Ôn lại cách đọc route.params, đồng bộ bộ lọc lên route.query và truyền params qua props."
+  />
+  <Card
+    title="Quản lý trạng thái với Pinia"
+    href="/docs/routing-va-trang-thai/pinia"
+    description="Chia sẻ dữ liệu đã tải giữa nhiều màn hình mà không phải gọi lại API mỗi lần đổi trang."
+  />
+  <Card
+    title="watch và watchEffect"
+    href="/docs/reactivity-va-composition-api/watch-va-watcheffect"
+    description="Xem chi tiết quy tắc onWatcherCleanup (Vue 3.5+), onCleanup và dependency tracking với async/await."
+  />
+  <Card
+    title="Composables"
+    href="/docs/reactivity-va-composition-api/composables"
+    description="Thiết kế đầu vào linh hoạt với toValue() và dọn tài nguyên đúng vòng đời trong Vue 3."
+  />
+</Cards>
