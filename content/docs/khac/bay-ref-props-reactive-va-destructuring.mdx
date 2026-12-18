@@ -1,0 +1,426 @@
+---
+title: "Bẫy khi dùng ref, props, reactive và destructuring trong JavaScript"
+description: "Vì sao destructuring trong JavaScript làm đứt reactivity của reactive, ref và props trong Vue 3, những tình huống dễ sập bẫy nhất và cách giữ liên kết an toàn."
+---
+
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
+
+<Callout type="info">
+  Bài này đi vào bản chất JavaScript đứng sau các lỗi đứt reactivity khi dùng `ref()`, `reactive()`, `defineProps()` và destructuring trong **Vue 3** (bao gồm cả thay đổi Reactive Props Destructure từ **Vue 3.5**). Nếu bạn cần học cú pháp cơ bản trước, xem [ref và reactive](../reactivity-va-composition-api/ref-va-reactive.mdx) và [Props và emits](../thiet-ke-component/props-va-emits.mdx).
+</Callout>
+
+Trong JavaScript hiện đại, viết `const { count, price } = state` gần như là phản xạ tự nhiên. Code gọn hơn, bớt lặp tên object cha, và nếu bạn chuyển từ React sang Vue thì càng quen tay hơn nữa vì React destructure `props` ở ngay tham số hàm.
+
+Thế nhưng khi đưa đúng thói quen đó vào Vue 3, rất nhiều người dính cùng một lỗi khó chịu: dữ liệu ở component cha rõ ràng đã đổi, Pinia store trong DevTools cũng đã nhảy số mới, nhưng `computed`, `watch` hoặc giao diện con vẫn đứng yên ở giá trị ban đầu. Nguyên nhân không nằm ở lỗi của Vue. Nó nằm ở chính cách JavaScript thực thi phép đọc thuộc tính và gán biến cục bộ.
+
+## Mục lục
+
+- [Gốc rễ nằm ở cách JavaScript đánh giá thuộc tính](#gốc-rễ-nằm-ở-cách-javascript-đánh-giá-thuộc-tính)
+- [Bẫy với reactive khi destructure và gán đè](#bẫy-với-reactive-khi-destructure-và-gán-đè)
+  - [Tách thuộc tính nguyên thủy từ reactive](#tách-thuộc-tính-nguyên-thủy-từ-reactive)
+  - [Truyền thẳng thuộc tính vào hàm hoặc composable](#truyền-thẳng-thuộc-tính-vào-hàm-hoặc-composable)
+  - [Tách object lồng nhau bên trong reactive](#tách-object-lồng-nhau-bên-trong-reactive)
+  - [Gán đè toàn bộ biến reactive](#gán-đè-toàn-bộ-biến-reactive)
+- [Bẫy với ref khi mở gói quá sớm và unwrap không đồng đều](#bẫy-với-ref-khi-mở-gói-quá-sớm-và-unwrap-không-đồng-đều)
+  - [Đọc value ra biến cục bộ hoặc destructure object trong ref](#đọc-value-ra-biến-cục-bộ-hoặc-destructure-object-trong-ref)
+  - [Bẫy unwrap khi đặt ref vào reactive và mảng](#bẫy-unwrap-khi-đặt-ref-vào-reactive-và-mảng)
+- [Bẫy với props trước và từ Vue 3.5](#bẫy-với-props-trước-và-từ-vue-35)
+  - [Vì sao destructure props từng làm đứt reactivity](#vì-sao-destructure-props-từng-làm-đứt-reactivity)
+  - [Vue 3.5 đổi điều gì với Reactive Props Destructure](#vue-35-đổi-điều-gì-với-reactive-props-destructure)
+  - [Hai cái bẫy vẫn còn nguyên kể cả trên Vue 3.5](#hai-cái-bẫy-vẫn-còn-nguyên-kể-cả-trên-vue-35)
+- [Bẫy destructure với Pinia store và composable](#bẫy-destructure-với-pinia-store-và-composable)
+- [Bảng tra nhanh chỗ nào destructure an toàn](#bảng-tra-nhanh-chỗ-nào-destructure-an-toàn)
+- [Vài nguyên tắc thực dụng để đỡ dính bẫy mỗi ngày](#vài-nguyên-tắc-thực-dụng-để-đỡ-dính-bẫy-mỗi-ngày)
+- [Nguồn chính thức](#nguồn-chính-thức)
+- [Bước tiếp theo](#bước-tiếp-theo)
+
+## Gốc rễ nằm ở cách JavaScript đánh giá thuộc tính
+
+JavaScript không có cơ chế cho phép một thư viện "nghe lén" lúc bạn đọc hoặc gán lại một biến cục bộ thông thường như `let count = 0`. Thứ duy nhất JavaScript cho phép chặn ở runtime là thao tác đọc/ghi **thuộc tính trên một object**, thông qua `Proxy` (dùng trong `reactive`) hoặc cặp getter/setter `.value` (dùng trong `ref`).
+
+Còn một mảnh ghép thứ hai hay bị quên: trong Vue 3, phần `<script setup>` chỉ chạy **đúng một lần** khi component được khởi tạo (mount). Do đó, để Vue biết một `computed`, `watch` hay `<template>` đang phụ thuộc vào dữ liệu nào, thao tác đọc thuộc tính (`state.count` hoặc `count.value`) bắt buộc phải xảy ra **bên trong** phạm vi đang được theo dõi đó.
+
+Khi bạn viết `const { count } = state` ở đầu `<script setup>`, JavaScript thực thi nó tương đương hệt dòng `const count = state.count`. Ngay tại khoảnh khắc khởi tạo đó, JavaScript đọc thuộc tính `count` một lần, nhận về con số nguyên thủy `0`, rồi chép số `0` vào biến cục bộ `count`. Từ dòng tiếp theo trở đi, `count` chỉ còn là một con số bình thường, hoàn toàn tách khỏi `Proxy` của `state`.
+
+Sơ đồ dưới đây so sánh trực tiếp hai cách đọc cùng một biến `state.count`. Bạn có thể chuyển qua lại hai tab để thấy sợi dây kết nối với `Proxy` bị cắt ở đúng bước nào:
+
+```d2 mode=tabs title="So sánh giữ liên kết Proxy và destructure ra biến cục bộ"
+direction: right
+
+source: "state\n(Proxy reactive)\n{ count: 0 -> 1 }"
+effect: "Template / computed / watch"
+
+scenarios: {
+  "Đọc qua Proxy hoặc toRef (còn liên kết)": {
+    access: "Đọc state.count\nhoặc countRef.value" {
+      style.stroke-width: 3
+      style.bold: true
+    }
+    source -> access: "Chặn getter\n(track & trigger)"
+    access -> effect: "Tự cập nhật khi count đổi thành 1"
+  }
+  "Destructure const { count } = state (đứt liên kết)": {
+    local: "Biến cục bộ count = 0\n(giá trị nguyên thủy độc lập)" {
+      style.stroke-dash: 4
+    }
+    source -> local: "Chép giá trị 1 lần\nlúc setup" {
+      style.stroke-dash: 4
+    }
+    local -> effect: "Mãi giữ số 0,\nkhông nhận thông báo mới" {
+      style.stroke-dash: 4
+      style.opacity: 0.55
+    }
+  }
+}
+```
+
+Ghi nhớ đúng một nguyên lý này là đủ để giải mã hầu hết mọi lỗi khó hiểu bên dưới: **bất cứ khi nào JavaScript rút một giá trị nguyên thủy ra khỏi object bọc (`Proxy` hoặc `ref`) quá sớm, reactivity kết thúc tại dòng đó**.
+
+## Bẫy với reactive khi destructure và gán đè
+
+### Tách thuộc tính nguyên thủy từ reactive
+
+Đây là lỗi phổ biến nhất khi mới làm quen với `reactive()`:
+
+```vue
+<script setup>
+import { reactive } from 'vue'
+
+const cart = reactive({
+  quantity: 1,
+  coupon: 'SAVE10',
+})
+
+// Sai: quantity chỉ nhận bản sao số 1 lúc setup chạy
+let { quantity } = cart
+
+function addOne() {
+  // Đổi biến cục bộ: cart.quantity vẫn là 1, UI không đổi
+  quantity += 1
+}
+
+function addOneOnState() {
+  // Đổi qua Proxy: cart.quantity thành 2, nhưng biến quantity ở trên vẫn là 1
+  cart.quantity += 1
+}
+</script>
+```
+
+Cả hai chiều đều gãy. Sửa `quantity` không làm `cart.quantity` đổi, mà sửa `cart.quantity` cũng không kéo biến `quantity` đổi theo. Muốn vừa destructure cho gọn vừa giữ liên kết hai chiều với `cart`, bạn bọc qua `toRefs(cart)` (cho toàn bộ thuộc tính) hoặc `toRef(cart, 'quantity')` (cho một thuộc tính cụ thể):
+
+```js
+import { reactive, toRefs } from 'vue'
+
+const cart = reactive({ quantity: 1, coupon: 'SAVE10' })
+const { quantity, coupon } = toRefs(cart)
+
+// quantity lúc này là một ref nối trực tiếp về cart.quantity
+quantity.value += 1 // cart.quantity cũng tăng lên 2 và UI cập nhật
+```
+
+### Truyền thẳng thuộc tính vào hàm hoặc composable
+
+Nhiều người tránh `const { quantity } = cart` rất kỹ, nhưng lại vô tình làm đúng việc đó khi gọi hàm:
+
+```js
+const cart = reactive({ quantity: 1 })
+
+// Sai: JavaScript đánh giá cart.quantity thành số 1 trước khi gọi hàm
+useQuantityWarning(cart.quantity)
+```
+
+Trong JavaScript, tham số hàm luôn được tính giá trị trước khi thân hàm bắt đầu chạy. Vì vậy `useQuantityWarning(cart.quantity)` với JavaScript hoàn toàn giống `const q = cart.quantity; useQuantityWarning(q)`. Bên trong composable chỉ nhận được số `1` tĩnh.
+
+Muốn composable theo dõi được giá trị mới mỗi khi `cart.quantity` đổi, bạn truyền **một getter** hoặc **một `ref`**, rồi đọc bên trong bằng `toValue()` (có sẵn từ Vue 3.3):
+
+```js
+import { computed, toValue } from 'vue'
+
+function useQuantityWarning(quantitySource) {
+  return computed(() => toValue(quantitySource) > 10)
+}
+
+// Đều giữ được reactivity:
+const isBulkA = useQuantityWarning(() => cart.quantity)
+const isBulkB = useQuantityWarning(toRef(cart, 'quantity'))
+```
+
+### Tách object lồng nhau bên trong reactive
+
+Có một ngoại lệ dễ khiến bạn chủ quan: khi thuộc tính tách ra là một **object con** thay vì số hay chuỗi.
+
+```js
+const state = reactive({
+  user: { name: 'Lan' },
+})
+
+const { user } = state
+user.name = 'Minh' // Vẫn reactive!
+```
+
+Sở dĩ `user.name = 'Minh'` vẫn kích hoạt cập nhật là vì `reactive()` bọc `Proxy` đệ quy xuống cả object con `{ name: 'Lan' }`. Khi destructure `const { user } = state`, biến `user` vẫn đang trỏ vào chính chiếc `Proxy` con đó.
+
+Nhưng bẫy lại nổ ra ngay khi có đoạn code khác **gán lại nguyên object cha**:
+
+```js
+state.user = { name: 'Huy' }
+
+// Biến user đã tách trước đó vẫn trỏ tới Proxy cũ ({ name: 'Minh' }),
+// còn state.user đã trỏ sang Proxy mới ({ name: 'Huy' }).
+```
+
+Hai nơi bắt đầu nhìn thấy hai dữ liệu khác nhau mà không hề báo lỗi runtime. Nếu object con có khả năng bị thay thế bằng dữ liệu mới từ API (như `state.user = await fetchUser()`), bạn nên đọc qua `state.user.name` hoặc dùng `toRef(state, 'user')` thay vì giữ tham chiếu tách rời.
+
+### Gán đè toàn bộ biến reactive
+
+Lỗi tương tự xảy ra ở tầng ngoài cùng khi bạn khai báo `let state = reactive(...)` rồi gán hẳn một `reactive(...)` mới để reset form:
+
+```js
+let form = reactive({ email: '', role: 'member' })
+
+function resetForm() {
+  // Sai: template và watcher vẫn đang bám vào Proxy cũ
+  form = reactive({ email: '', role: 'member' })
+}
+```
+
+Đổi tham chiếu của biến `form` chỉ đổi chỗ trỏ của riêng biến cục bộ trong closure. Phần template đã kết nối với `Proxy` cũ từ lúc mount nên giao diện sẽ không reset. Với trường hợp hay phải thay cả object như form hoặc dữ liệu tải từ API, dùng `ref({ email: '', role: 'member' })` rồi gán `form.value = { email: '', role: 'member' }` gọn và an toàn hơn nhiều so với `Object.assign(form, ...)`.
+
+## Bẫy với ref khi mở gói quá sớm và unwrap không đồng đều
+
+### Đọc value ra biến cục bộ hoặc destructure object trong ref
+
+Bản thân `ref` đỡ dính bẫy destructure hơn `reactive` vì bạn truyền nguyên object `count` đi khắp nơi, chỉ mở `.value` tại chỗ đọc. Bẫy với `ref` thường xuất hiện ở hai tình huống:
+
+1. Mở `.value` quá sớm ở ngoài hàm theo dõi: `const initialTotal = total.value` trong `<script setup>` chỉ giữ lại giá trị tại thời điểm mount.
+2. Destructure thẳng object nằm bên trong `ref.value`:
+
+```js
+const product = ref({ title: 'Bàn phím cơ', stock: 12 })
+
+// Sai: stock bị rút thành số 12 tĩnh
+const { stock } = product.value
+
+// Sau này tải lại dữ liệu mới:
+product.value = { title: 'Bàn phím cơ', stock: 0 }
+// Biến stock vẫn là 12
+```
+
+Để đọc một nhánh bên trong `ref` mà vẫn bám theo cả khi `product.value` bị gán đè object mới, cách trực diện nhất là dùng `computed(() => product.value.stock)`.
+
+### Bẫy unwrap khi đặt ref vào reactive và mảng
+
+Vue có cơ chế tự mở gói `.value` (auto-unwrap) để code gọn hơn, nhưng cơ chế này có ngoại lệ rất dễ làm bạn bất ngờ khi kết hợp với destructuring.
+
+Khi bạn đặt một `ref` làm thuộc tính của một object `reactive`, Vue tự unwrap thuộc tính đó:
+
+```js
+const count = ref(0)
+const box = reactive({ count })
+
+console.log(box.count) // 0 (tự unwrap, không cần .value)
+
+// Bẫy: vì box.count đã bị unwrap thành số 0,
+// destructure từ box sẽ cho bạn số 0 thường, mất luôn cái ref ban đầu!
+const { count: detached } = box
+```
+
+Ngược lại, nếu đặt `ref` vào bên trong **mảng** (`Array`) hoặc **`Map` / `Set`** được bọc bằng `reactive`, Vue lại **không** tự unwrap:
+
+```js
+const items = reactive([ref('Vue'), ref('React')])
+
+// Không unwrap: phải đọc qua .value
+console.log(items[0].value) // 'Vue'
+```
+
+Lý do thiết kế này xuất phát từ ngữ nghĩa của JavaScript: với mảng hoặc `Map`, trả về trực tiếp đối tượng `ref` giúp các phương thức như `items.includes(itemRef)` hay `map.get(key)` giữ đúng tham chiếu gốc. Tuy vậy, trong thực tế bạn hiếm khi cần nhét `ref` lồng vào trong `reactive`; giữ một kiểu bọc thống nhất ở tầng ngoài cùng sẽ giảm hẳn khả năng nhầm lẫn.
+
+## Bẫy với props trước và từ Vue 3.5
+
+### Vì sao destructure props từng làm đứt reactivity
+
+Ở Vue 3.0 đến 3.4, `defineProps()` trả về một đối tượng `props` dạng `Proxy` chỉ đọc. Nếu bạn viết theo thói quen React:
+
+```vue
+<!-- Lỗi trên Vue <= 3.4 -->
+<script setup>
+import { computed } from 'vue'
+
+const { price, discount } = defineProps({
+  price: Number,
+  discount: Number,
+})
+
+// price và discount bị đóng băng tại giá trị mount lần đầu
+const finalPrice = computed(() => price - discount)
+</script>
+```
+
+Mỗi khi component cha đổi `price` từ `100` lên `200`, `finalPrice` ở con vẫn tính theo số `100` cũ. Trước Vue 3.5, muốn giữ reactivity bạn bắt buộc phải giữ nguyên `const props = defineProps(...)` rồi đọc `props.price`, hoặc bọc qua `toRefs(props)`.
+
+### Vue 3.5 đổi điều gì với Reactive Props Destructure
+
+Từ **Vue 3.5** trở đi, Reactive Props Destructure được bật ổn định mặc định. Bạn có thể viết gọn ngay cả với giá trị mặc định bằng cú pháp destructuring chuẩn của JavaScript:
+
+```vue
+<!-- Hoạt động ổn định từ Vue 3.5+ -->
+<script setup lang="ts">
+import { computed } from 'vue'
+
+const { price, discount = 0 } = defineProps<{
+  price: number
+  discount?: number
+}>()
+
+// Hợp lệ: trình biên dịch Vue 3.5 tự đổi lại thành props.price và props.discount
+const finalPrice = computed(() => price - discount)
+</script>
+```
+
+Điều quan trọng cần hiểu là Vue 3.5 **không bẻ cong quy tắc JavaScript**. Thay vào đó, trình biên dịch SFC (Single-File Component compiler) quét câu lệnh destructuring ngay tại `defineProps` trong `<script setup>` rồi tự viết lại mọi chỗ bạn đọc `price` thành `props.price` ở mã đầu ra. Chính vì là phép biến đổi lúc biên dịch nên nó có hai ranh giới rõ ràng mà bạn phải biết để không sập bẫy.
+
+### Hai cái bẫy vẫn còn nguyên kể cả trên Vue 3.5
+
+<Tabs items={['Bẫy 1: Truyền vào watch hoặc composable', 'Bẫy 2: Destructure ngoài defineProps']}>
+  <Tab value="Bẫy 1: Truyền vào watch hoặc composable">
+    ```vue
+    <script setup lang="ts">
+    import { watch } from 'vue'
+
+    const { price } = defineProps<{ price: number }>()
+
+    // SAI: biên dịch thành watch(props.price, ...) -> truyền thẳng con số vào watch!
+    watch(price, (newVal) => {
+      console.log('Giá đổi:', newVal)
+    })
+
+    // ĐÚNG: bọc trong hàm getter để biên dịch thành watch(() => props.price, ...)
+    watch(
+      () => price,
+      (newVal) => {
+        console.log('Giá đổi:', newVal)
+      },
+    )
+    </script>
+    ```
+  </Tab>
+  <Tab value="Bẫy 2: Destructure ngoài defineProps">
+    ```ts
+    // file helpers/pricing.ts (hàm JS/TS thông thường, không có compiler macro)
+    import { computed } from 'vue'
+
+    // SAI: trình biên dịch không can thiệp hàm thường,
+    // price lập tức bị rút thành số tĩnh ngay khi gọi hàm
+    export function useFinalPrice({ price, discount = 0 }: { price: number; discount?: number }) {
+      return computed(() => price - discount)
+    }
+
+    // ĐÚNG: nhận getter hoặc MaybeRefOrGetter rồi mở bằng toValue()
+    import { toValue, type MaybeRefOrGetter } from 'vue'
+
+    export function useFinalPriceSafe(
+      price: MaybeRefOrGetter<number>,
+      discount: MaybeRefOrGetter<number> = 0,
+    ) {
+      return computed(() => toValue(price) - toValue(discount))
+    }
+    ```
+  </Tab>
+</Tabs>
+
+Ở Bẫy 1, trình biên dịch thực ra đang làm đúng nhiệm vụ của nó: đổi `price` thành `props.price`. Nhưng chính vì `watch(props.price, ...)` truyền thẳng giá trị nguyên thủy vào `watch()`, Vue sẽ báo cảnh báo ở dev mode và watcher không bao giờ chạy lại. Mọi lần truyền prop đã destructure sang `watch()` hay sang một hàm bên ngoài, hãy luôn bọc bằng getter `() => price`.
+
+<Callout type="warn" title="Đừng nhầm cơ chế Vue 3.5 sang reactive thông thường">
+  Reactive Props Destructure chỉ áp dụng cho giá trị trả về trực tiếp của `defineProps()` bên trong `<script setup>`. Nếu bạn viết `const { count } = reactive({ count: 0 })` trên Vue 3.5, nó vẫn đứt reactivity y như trước.
+</Callout>
+
+## Bẫy destructure với Pinia store và composable
+
+Hai nơi khác rất hay gặp destructuring trong dự án thật là Pinia store và custom composable. Điều thú vị là một bên destructure thẳng thì gãy, còn bên kia lại hoàn toàn an toàn.
+
+Một **Pinia store** về bản chất được bọc bởi `reactive()`. Nếu bạn viết `const { user, isLoggedIn } = useAuthStore()`, cả state (`user`) lẫn getter (`isLoggedIn`) đều mất reactivity ngay lập tức. Với Pinia, bạn cần dùng `storeToRefs()` để tách state và getter, còn action (vốn là hàm thường) thì destructure thẳng từ store:
+
+```js
+import { storeToRefs } from 'pinia'
+import { useAuthStore } from '@/stores/auth'
+
+const authStore = useAuthStore()
+
+// Đúng: state và getter đi qua storeToRefs
+const { user, isLoggedIn } = storeToRefs(authStore)
+
+// Actions là hàm thường, destructure trực tiếp vẫn giữ nguyên ngữ cảnh
+const { login, logout } = authStore
+```
+
+Ngược lại, khi bạn tự viết một **composable** trả về một object JavaScript thường chứa các `ref` bên trong, người gọi có thể destructure thoải mái:
+
+```js
+export function usePagination() {
+  const page = ref(1)
+  const pageSize = ref(20)
+  const nextPage = () => {
+    page.value += 1
+  }
+
+  // Trả về plain object chứa các ref, KHÔNG bọc bằng reactive()
+  return { page, pageSize, nextPage }
+}
+
+// Ở component gọi composable:
+// page và pageSize vẫn là object ref, reactivity giữ nguyên 100%
+const { page, nextPage } = usePagination()
+```
+
+Lý do rất khớp với nguyên lý JavaScript ban đầu: `{ page, pageSize }` là một object thường, nên `const { page } = usePagination()` sao chép **tham chiếu tới object `ref`** chứ không sao chép con số `1` bên trong `.value`. Đây cũng là lý do tài liệu chính thức của Vue khuyên composable luôn trả về object thường gồm các `ref` thay vì trả về một object `reactive`.
+
+## Bảng tra nhanh chỗ nào destructure an toàn
+
+| Tình huống destructuring | Còn reactive không | Lý do và cách viết an toàn |
+| --- | --- | --- |
+| `const { a } = reactive({ a: 1 })` | Không | Rút số nguyên thủy `1` ra biến cục bộ. Dùng `toRefs(state)` hoặc đọc `state.a`. |
+| `const { nested } = reactive({ nested: { x: 1 } })` | Có một phần | `nested.x` vẫn là `Proxy`, nhưng sẽ đứt liên kết nếu sau đó gán đè `state.nested = ...`. Dùng `toRef(state, 'nested')`. |
+| `const { x } = someRef.value` | Không | Đọc `.value` quá sớm lúc setup. Dùng `computed(() => someRef.value.x)`. |
+| `const { count } = reactive({ count: ref(0) })` | Không | `reactive` tự unwrap `ref` bên trong thành giá trị thô trước khi destructure. Tránh lồng `ref` trong `reactive`, hoặc dùng `toRef`. |
+| `const { page } = usePagination()` (trả về object thường chứa `ref`) | Có | Giá trị tách ra vẫn là chính đối tượng `ref`, chưa chạm tới `.value`. |
+| `const { price } = defineProps<...>()` (Vue 3.4 trở xuống) | Không | `props` là `Proxy` chỉ đọc. Giữ `props.price` hoặc dùng `toRefs(props)`. |
+| `const { price } = defineProps<...>()` (Vue 3.5+, trong `<script setup>`) | Có (trong `<script setup>` & template) | Compiler đổi thành `props.price`. Khi đưa vào `watch` hoặc hàm ngoài, phải bọc `() => price`. |
+| `const { count } = useCounterStore()` (Pinia) | Không (với state & getter) | Store được bọc bởi `reactive`. Dùng `storeToRefs(store)` cho state/getter; action destructure trực tiếp. |
+
+## Vài nguyên tắc thực dụng để đỡ dính bẫy mỗi ngày
+
+Bạn không cần học thuộc lòng từng trường hợp rời rạc. Chỉ cần giữ ba thói quen nhỏ trong lúc viết code là gần như chặn được toàn bộ lỗi destructuring:
+
+Ưu tiên dùng `ref()` làm mặc định cho state cục bộ và giá trị trả về của composable. `ref()` buộc bạn nhìn thấy `.value` mỗi khi mở gói, nên rất khó vô tình rút nhầm giá trị thô ra biến thường như với `reactive()`.
+
+Khi truyền dữ liệu từ component vào `watch()` hoặc vào một composable do bạn tự viết, đừng truyền trực tiếp `state.count` hay biến prop đã destructure. Hãy truyền `ref` hoặc một hàm getter `() => state.count`, rồi ở đầu nhận dùng `toValue()` để đọc. Một dòng `toValue()` giúp hàm của bạn nhận được cả giá trị tĩnh, `ref` lẫn getter mà không phải đoán người gọi truyền kiểu gì.
+
+Cuối cùng, nếu thấy UI hoặc `computed` bị kẹt ở giá trị ban đầu mà không có lỗi đỏ nào trên console, hãy kiểm tra ngay 5 dòng đầu của `<script setup>` xem có chỗ nào đang destructure từ `reactive`, `ref.value`, Pinia store hay một object truyền vào từ ngoài `<script setup>` hay không. Trong đa số trường hợp, đặt thêm `isRef()` hoặc `isProxy()` để log thử sẽ chỉ ra ngay biến đó đã biến thành giá trị tĩnh từ lúc nào.
+
+## Nguồn chính thức
+
+- [Reactivity Fundamentals (Limitations of reactive) — Vue.js Guide](https://vuejs.org/guide/essentials/reactivity-fundamentals.html#limitations-of-reactive): giải thích chính thức các giới hạn của `reactive()` khi destructure, truyền vào hàm và gán đè.
+- [Reactive Props Destructure — Vue.js Guide](https://vuejs.org/guide/components/props.html#reactive-props-destructure): đặc tả cách trình biên dịch Vue 3.5 xử lý destructuring trên `defineProps` và quy tắc truyền vào `watch`/composable.
+- [Reactivity Utilities (`toRef`, `toRefs`, `toValue`) — Vue.js API](https://vuejs.org/api/reactivity-utilities.html): tài liệu cho các hàm giữ liên kết reactivity và nhận `MaybeRefOrGetter`.
+- [Destructuring from a Store — Pinia Docs](https://pinia.vuejs.org/core-concepts/#Destructuring-from-a-Store): lý do Pinia cần `storeToRefs()` khi tách state và getter.
+
+## Bước tiếp theo
+
+<Cards>
+  <Card
+    title="So sánh re-render giữa Vue, React và Angular"
+    href="/docs/khac/so-sanh-rerender-vue-react-angular"
+    description="Đối chiếu cách Proxy của Vue 3, cây render của React và Change Detection của Angular xử lý cập nhật giao diện."
+  />
+  <Card
+    title="ref và reactive"
+    href="/docs/reactivity-va-composition-api/ref-va-reactive"
+    description="Ôn lại nền tảng track/trigger, quy tắc unwrap và bài tập thực hành giữ reactivity."
+  />
+  <Card
+    title="Lỗi reactivity thường gặp"
+    href="/docs/go-loi/loi-reactivity"
+    description="Dùng isRef, isProxy, onTrack và onTrigger để khoanh vùng nhanh khi state đổi nhưng UI đứng yên."
+  />
+</Cards>
