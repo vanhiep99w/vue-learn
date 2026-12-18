@@ -1,7 +1,6 @@
 {
   "title": "Gỡ lỗi",
   "pages": [
-    "index",
     "vue-devtools",
     "loi-reactivity",
     "loi-routing-va-hydration"

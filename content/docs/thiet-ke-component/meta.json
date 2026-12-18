@@ -1,7 +1,6 @@
 {
   "title": "Thiết kế component",
   "pages": [
-    "index",
     "props-va-emits",
     "slots",
     "component-v-model",

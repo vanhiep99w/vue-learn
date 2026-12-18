@@ -1,7 +1,6 @@
 {
   "title": "Routing và trạng thái",
   "pages": [
-    "index",
     "vue-router",
     "guards-va-lazy-routes",
     "pinia",

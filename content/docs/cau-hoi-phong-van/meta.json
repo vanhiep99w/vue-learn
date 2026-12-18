@@ -1,7 +1,6 @@
 {
   "title": "Câu hỏi phỏng vấn",
   "pages": [
-    "index",
     "so-sanh-rerender-vue-react-angular",
     "bay-ref-props-reactive-va-destructuring"
   ]

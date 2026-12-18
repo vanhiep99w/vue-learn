@@ -1,7 +1,6 @@
 {
   "title": "Triển khai và production",
   "pages": [
-    "index",
     "build-va-hosting-spa",
     "ssr-va-ssg-voi-nuxt",
     "hieu-nang",

@@ -1,7 +1,6 @@
 {
   "title": "Reactivity và Composition API",
   "pages": [
-    "index",
     "ref-va-reactive",
     "computed",
     "watch-va-watcheffect",
