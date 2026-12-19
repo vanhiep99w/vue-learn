@@ -1,163 +1,87 @@
 ---
 title: "So sánh cơ chế re-render giữa Vue, React và Angular"
-description: "Khác biệt về phạm vi chạy lại, cách dò thay đổi và những lỗi hiệu năng dễ gặp khi cập nhật giao diện ở Vue 3, React và Angular."
+description: "Khi một state đổi, component nào bị chạy lại ở React, Vue 3 và Angular, vì sao phạm vi đó khác nhau và cách thu hẹp nó ở từng framework."
 ---
 
 import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
 
 <Callout type="info">
-  Bài này đối chiếu hành vi mặc định của **Vue 3** (`<script setup>`), **React** (function component, có nhắc đến React Compiler) và **Angular** (tách riêng chế độ `Default` với Zone.js, `OnPush` và Signals). Nếu bạn chưa quen cách Vue theo dõi state, có thể xem trước bài [ref và reactive](../reactivity-va-composition-api/ref-va-reactive.mdx).
+  Mọi kết quả "component nào chạy lại" trong bài đều lấy từ một phép thử chạy bằng jsdom 31.3.0 trên Node 26.9.0, với React 19.3.1 (`babel-plugin-react-compiler` 1.0.0), Vue 3.5.48 và Angular 22.3.4. Phép thử đếm số lần chạy, không đo thời gian. Bài này nói về phạm vi chạy lại; chuyện framework so sánh gì để tìm nút DOM cần sửa nằm ở bài [Virtual DOM ở React, Vue và Angular](/docs/khac/virtual-dom-vue-react-angular).
 </Callout>
 
-Giả sử bạn có một màn hình gồm nút đếm số ở góc trên và một biểu đồ nặng nằm ngay bên dưới. Bạn bấm nút `+1`. Số trên nút nhảy từ `0` lên `1`, còn biểu đồ chẳng liên quan gì tới bộ đếm. Thế nhưng khi đặt một dòng `console.log` trong component biểu đồ, bạn lại thấy có framework gọi lại nó sau mỗi cú click, còn framework khác thì im re.
+Hình dung một màn hình có nút đếm ở trên và một biểu đồ nặng ở dưới. Biểu đồ không dùng gì tới bộ đếm. Bạn đặt một dòng `console.log` trong component biểu đồ rồi bấm nút `+1`. Ở React, dòng log hiện ra sau mỗi lần bấm. Ở Vue thì không. Ở Angular, câu trả lời phụ thuộc vào phiên bản và cấu hình của dự án.
 
-Ba cái tên lớn của frontend là Vue, React và Angular đều hướng tới cùng một đích: chỉ sửa đúng vài nút DOM thật bị thay đổi trên trình duyệt. Khác biệt nằm ở đoạn trước đó, tức là cách mỗi framework phát hiện ra chỗ nào đã đổi và có bao nhiêu đoạn mã JavaScript phải chạy lại để tìm ra chỗ đó. Hiểu rõ cơ chế này giúp bạn tránh mang thói quen tối ưu của framework này đi áp sai sang framework kia.
+Cả ba framework đều chỉ sửa đúng một nút text trên DOM. Chúng khác nhau ở lượng JavaScript phải chạy trước khi biết nút text đó là thứ duy nhất cần sửa. Nếu bạn chuyển qua lại giữa các framework, đây là chỗ thói quen cũ dễ sai nhất: bọc `memo` khắp nơi trong Vue là thừa, còn viết React như Vue thì biểu đồ kia chạy lại mỗi lần bấm.
 
 ## Mục lục
 
-- [Tách bạch chạy lại JavaScript và sửa DOM thật](#tách-bạch-chạy-lại-javascript-và-sửa-dom-thật)
-- [Bài toán mẫu để đối chiếu cả ba framework](#bài-toán-mẫu-để-đối-chiếu-cả-ba-framework)
-  - [Phạm vi chạy lại trên cùng một cây component](#phạm-vi-chạy-lại-trên-cùng-một-cây-component)
-  - [Mã nguồn tương đương ở Vue 3, React và Angular](#mã-nguồn-tương-đương-ở-vue-3-react-và-angular)
-- [React và cách chạy lại từ trên xuống](#react-và-cách-chạy-lại-từ-trên-xuống)
-  - [Thu hẹp phạm vi render trong React](#thu-hẹp-phạm-vi-render-trong-react)
-  - [Cái bẫy dễ làm React memo mất tác dụng](#cái-bẫy-dễ-làm-react-memo-mất-tác-dụng)
-- [Vue 3 và cơ chế theo dõi phụ thuộc bằng Proxy](#vue-3-và-cơ-chế-theo-dõi-phụ-thuộc-bằng-proxy)
-  - [Khi state nằm trong composable hoặc Pinia](#khi-state-nằm-trong-composable-hoặc-pinia)
-  - [Tối ưu lúc biên dịch với Patch Flags và static hoisting](#tối-ưu-lúc-biên-dịch-với-patch-flags-và-static-hoisting)
-  - [Cái bẫy khiến component con trong Vue vẫn re-render](#cái-bẫy-khiến-component-con-trong-vue-vẫn-re-render)
-- [Angular từ Zone.js đến OnPush và Signals](#angular-từ-zonejs-đến-onpush-và-signals)
-  - [Chế độ Default kết hợp Zone.js](#chế-độ-default-kết-hợp-zonejs)
-  - [Thu hẹp cây kiểm tra với OnPush](#thu-hẹp-cây-kiểm-tra-với-onpush)
-  - [Signals và hướng đi Zoneless](#signals-và-hướng-đi-zoneless)
-- [Bảng so sánh nhanh theo năm tiêu chí](#bảng-so-sánh-nhanh-theo-năm-tiêu-chí)
-- [Khi nào sự khác biệt này mới thực sự đáng bận tâm](#khi-nào-sự-khác-biệt-này-mới-thực-sự-đáng-bận-tâm)
+- [Re-render gồm hai việc khác nhau](#re-render-gồm-hai-việc-khác-nhau)
+- [Bài toán mẫu: bốn component và một nút bấm](#bài-toán-mẫu-bốn-component-và-một-nút-bấm)
+  - [Cách đếm số lần chạy lại](#cách-đếm-số-lần-chạy-lại)
+- [Component nào chạy lại khi bấm nút](#component-nào-chạy-lại-khi-bấm-nút)
+- [React chạy lại từ component giữ state trở xuống](#react-chạy-lại-từ-component-giữ-state-trở-xuống)
+  - [Ba cách thu hẹp phạm vi bằng tay](#ba-cách-thu-hẹp-phạm-vi-bằng-tay)
+  - [Một object tạo trong JSX làm memo mất tác dụng](#một-object-tạo-trong-jsx-làm-memo-mất-tác-dụng)
+  - [React Compiler làm việc đó lúc build](#react-compiler-làm-việc-đó-lúc-build)
+- [Vue chỉ chạy lại nơi đã đọc state](#vue-chỉ-chạy-lại-nơi-đã-đọc-state)
+  - [Cha render lại thì con có render lại không](#cha-render-lại-thì-con-có-render-lại-không)
+  - [Object tạo trong template: lúc vô hại, lúc kéo con chạy lại](#object-tạo-trong-template-lúc-vô-hại-lúc-kéo-con-chạy-lại)
+  - [State nằm ngoài component](#state-nằm-ngoài-component)
+- [Angular kiểm tra binding, và mặc định đã đổi ở v21 và v22](#angular-kiểm-tra-binding-và-mặc-định-đã-đổi-ở-v21-và-v22)
+  - [Mặc định hiện tại: OnPush, zoneless và signal](#mặc-định-hiện-tại-onpush-zoneless-và-signal)
+  - [Eager và Zone.js trong dự án cũ](#eager-và-zonejs-trong-dự-án-cũ)
+  - [Hai trường hợp state đổi mà màn hình đứng yên](#hai-trường-hợp-state-đổi-mà-màn-hình-đứng-yên)
+- [Bảng so sánh](#bảng-so-sánh)
+- [Khi nào khác biệt này đáng bận tâm](#khi-nào-khác-biệt-này-đáng-bận-tâm)
 - [Nguồn chính thức](#nguồn-chính-thức)
 - [Bước tiếp theo](#bước-tiếp-theo)
 
-## Tách bạch chạy lại JavaScript và sửa DOM thật
+## Re-render gồm hai việc khác nhau
 
-Trước khi mổ xẻ từng bên, bạn cần tách riêng hai chuyện hay bị gọi chung bằng một từ "re-render":
+Từ "re-render" hay được dùng cho hai việc, và lẫn lộn chúng là nguồn của phần lớn hiểu nhầm.
 
-1. **Chạy lại logic render trong JavaScript:** Framework chạy lại hàm component, chạy lại hàm dựng Virtual DOM (cây mô tả giao diện trong bộ nhớ) hoặc duyệt lại các biểu thức gắn trong template để tìm xem có giá trị nào đổi hay không.
-2. **Cập nhật DOM thật trên trình duyệt (commit / patch):** Trình duyệt thay đổi nội dung text, thuộc tính hoặc cấu trúc thẻ HTML thật, kéo theo tính toán layout và vẽ lại điểm ảnh (paint).
+Việc thứ nhất là framework chạy lại JavaScript để tính xem giao diện bây giờ phải trông thế nào. Việc thứ hai là sửa DOM thật: đổi text, đổi thuộc tính, thêm bớt thẻ. Khi `count` đi từ `0` lên `1`, cả ba framework đều chỉ sửa một nút text. Không bên nào xóa trang rồi dựng lại.
 
-Chi phí sửa DOM thật ở cả Vue, React lẫn Angular đều nhỏ vì cả ba chỉ vá đúng nút DOM thay đổi. Ví dụ khi `count` tăng từ `0` lên `1`, không có framework nào xóa nguyên trang đi rồi tạo lại thẻ HTML mới cả.
+Phần khác nhau nằm ở việc thứ nhất, và ngay cả "thứ được chạy lại" cũng không giống nhau:
 
-Thứ làm giao diện giật khựng trong thực tế thường nằm ở bước 1. Điều thú vị là ngay cả "đơn vị chạy lại" ở bước 1 cũng khác nhau ở từng nơi:
+| Framework | Thứ chạy lại khi component cập nhật | Thứ chỉ chạy một lần |
+| --- | --- | --- |
+| React | Toàn bộ thân hàm component, từ dòng đầu tới `return` | Không có: biến cục bộ, hàm con, object đều được tạo lại |
+| Vue 3 | Hàm render biên dịch từ `<template>` | Toàn bộ `<script setup>` |
+| Angular | Nhánh cập nhật của hàm template, nơi các binding (chỗ template nối với dữ liệu) được tính lại | Constructor và các field của class |
 
-- Ở **React**, khi một component re-render, React gọi lại toàn bộ thân hàm của component đó từ dòng đầu đến `return`. Mọi biến cục bộ, hàm con và object khai báo bên trong đều được khởi tạo mới.
-- Ở **Vue 3**, phần `<script setup>` chỉ chạy đúng một lần khi component được gắn lên cây (mount). Khi state đổi, Vue chỉ chạy lại hàm render được biên dịch từ `<template>`.
-- Ở **Angular**, constructor và `ngOnInit` cũng chỉ chạy một lần lúc khởi tạo. Thứ chạy lại mỗi chu kỳ là quá trình **Change Detection** (kiểm tra thay đổi), nơi Angular đánh giá lại các biểu thức gắn trong template rồi so với giá trị của lượt trước.
+Hệ quả thực tế: một phép tính nặng đặt giữa thân hàm React sẽ chạy mỗi lần component re-render. Cùng phép tính đó đặt trong `<script setup>` của Vue chỉ chạy lúc component được tạo. Từ đây trở đi, khi bài viết nói một component "chạy lại", ý là đúng thứ ở cột giữa của bảng trên.
 
-## Bài toán mẫu để đối chiếu cả ba framework
+## Bài toán mẫu: bốn component và một nút bấm
 
-Để so sánh công bằng, mình dùng chung đúng một cây giao diện có bốn component. Component gốc `App` giữ hai biến trạng thái: `count` (bắt đầu từ `0`) và `userName` (giá trị `"Lan"`). Ngoài ra còn có mảng hằng số `CHART_DATA` khai báo bên ngoài component để giữ tham chiếu cố định.
+Component `App` giữ hai state: `count` bắt đầu từ `0` và `userName` là `'Lan'`. Mảng `CHART_DATA` khai báo ngoài component nên luôn là cùng một tham chiếu. `App` hiển thị ba component con:
 
-`App` hiển thị ba component con:
+- `CounterPanel` nhận `count` và có nút `+1`.
+- `UserCard` chỉ nhận `userName`.
+- `ExpensiveChart` chỉ nhận `CHART_DATA`.
 
-- `CounterPanel`: nhận `count` và nút bấm để tăng `count` lên 1.
-- `UserCard`: chỉ nhận `userName`, hoàn toàn không dùng `count`.
-- `ExpensiveChart`: chỉ nhận `CHART_DATA`, thực hiện một vòng tính toán nặng để vẽ biểu đồ và cũng không đọc `count`.
+<Tabs items={['React', 'Vue 3', 'Angular']}>
+  <Tab value="React">
+    ```tsx
+    // App.tsx
+    import { useState } from 'react'
 
-Câu hỏi đặt ra cho cả ba framework là: **khi người dùng bấm nút `+1` trong `CounterPanel`, những component nào bị chạy lại?**
+    const CHART_DATA = [12, 19, 8, 25]
 
-### Phạm vi chạy lại trên cùng một cây component
+    export function App() {
+      const [count, setCount] = useState(0)
+      const [userName] = useState('Lan')
 
-Sơ đồ dưới đây giữ nguyên cấu trúc bốn component và tách thành từng tab ứng với từng cơ chế. Những khối viền nét đứt mờ là component được bỏ qua, không phải chạy lại logic render hay kiểm tra template:
-
-```d2 mode=tabs title="Component nào chạy lại khi bấm nút +1 làm đổi count ở App"
-direction: down
-
-app: "App\nstate: count, userName"
-counter: "CounterPanel\nprop: count"
-user: "UserCard\nprop: userName"
-chart: "ExpensiveChart\nprop: CHART_DATA"
-
-app -> counter
-app -> user
-app -> chart
-
-scenarios: {
-  "React (mặc định)": {
-    app: "App\nChạy lại toàn bộ hàm" {
-      style.stroke-width: 3
-      style.bold: true
+      return (
+        <>
+          <CounterPanel count={count} onIncrement={() => setCount((c) => c + 1)} />
+          <UserCard name={userName} />
+          <ExpensiveChart data={CHART_DATA} />
+        </>
+      )
     }
-    counter: "CounterPanel\nChạy lại hàm -> vá text DOM" {
-      style.stroke-width: 3
-      style.bold: true
-    }
-    user: "UserCard\nVẫn chạy lại hàm dù prop không đổi" {
-      style.stroke-width: 3
-    }
-    chart: "ExpensiveChart\nVẫn chạy lại hàm dù prop không đổi" {
-      style.stroke-width: 3
-    }
-  }
-  "Vue 3": {
-    app: "App\nChạy lại render template" {
-      style.stroke-width: 3
-      style.bold: true
-    }
-    counter: "CounterPanel\nProp đổi -> re-render + vá DOM" {
-      style.stroke-width: 3
-      style.bold: true
-    }
-    user: "UserCard\nBỏ qua (prop không đổi)" {
-      style.stroke-dash: 4
-      style.opacity: 0.45
-    }
-    chart: "ExpensiveChart\nBỏ qua (prop không đổi)" {
-      style.stroke-dash: 4
-      style.opacity: 0.45
-    }
-    (app -> user)[0].style.stroke-dash: 4
-    (app -> chart)[0].style.stroke-dash: 4
-  }
-  "Angular (Default + Zone.js)": {
-    app: "App\nZone.js báo -> kiểm tra từ gốc" {
-      style.stroke-width: 3
-      style.bold: true
-    }
-    counter: "CounterPanel\nKiểm tra template -> vá text DOM" {
-      style.stroke-width: 3
-      style.bold: true
-    }
-    user: "UserCard\nBị kiểm tra template" {
-      style.stroke-width: 3
-    }
-    chart: "ExpensiveChart\nBị kiểm tra template" {
-      style.stroke-width: 3
-    }
-  }
-  "Angular (OnPush / Signals)": {
-    app: "App\nĐi qua nhánh có đánh dấu" {
-      style.stroke-width: 2
-    }
-    counter: "CounterPanel\nInput/Signal đổi -> kiểm tra + vá DOM" {
-      style.stroke-width: 3
-      style.bold: true
-    }
-    user: "UserCard\nBỏ qua" {
-      style.stroke-dash: 4
-      style.opacity: 0.45
-    }
-    chart: "ExpensiveChart\nBỏ qua" {
-      style.stroke-dash: 4
-      style.opacity: 0.45
-    }
-    (app -> user)[0].style.stroke-dash: 4
-    (app -> chart)[0].style.stroke-dash: 4
-  }
-}
-```
-
-### Mã nguồn tương đương ở Vue 3, React và Angular
-
-Nhìn sơ đồ xong, bạn đối chiếu trực tiếp đoạn mã tạo ra hành vi đó ở cả ba bên. Cùng một cấu trúc dữ liệu, nhưng cách mỗi framework nối state với giao diện khác nhau khá rõ:
-
-<Tabs items={['Vue 3', 'React', 'Angular']}>
+    ```
+  </Tab>
   <Tab value="Vue 3">
     ```vue
     <!-- App.vue -->
@@ -184,48 +108,16 @@ Nhìn sơ đồ xong, bạn đối chiếu trực tiếp đoạn mã tạo ra h�
     </template>
     ```
   </Tab>
-  <Tab value="React">
-    ```tsx
-    // App.tsx
-    import { useState } from 'react'
-    import { CounterPanel } from './CounterPanel'
-    import { UserCard } from './UserCard'
-    import { ExpensiveChart } from './ExpensiveChart'
-
-    const CHART_DATA = [12, 19, 8, 25]
-
-    export function App() {
-      const [count, setCount] = useState(0)
-      const [userName] = useState('Lan')
-
-      return (
-        <>
-          <CounterPanel
-            count={count}
-            onIncrement={() => setCount((c) => c + 1)}
-          />
-          <UserCard name={userName} />
-          <ExpensiveChart data={CHART_DATA} />
-        </>
-      )
-    }
-    ```
-  </Tab>
   <Tab value="Angular">
     ```ts
-    // app.component.ts (viết theo phong cách Signal + OnPush hiện đại)
-    import { ChangeDetectionStrategy, Component, signal } from '@angular/core'
-    import { CounterPanelComponent } from './counter-panel.component'
-    import { UserCardComponent } from './user-card.component'
-    import { ExpensiveChartComponent } from './expensive-chart.component'
+    // app.component.ts
+    import { Component, signal } from '@angular/core'
 
     const CHART_DATA = [12, 19, 8, 25]
 
     @Component({
       selector: 'app-root',
-      standalone: true,
       imports: [CounterPanelComponent, UserCardComponent, ExpensiveChartComponent],
-      changeDetection: ChangeDetectionStrategy.OnPush,
       template: `
         <app-counter-panel [count]="count()" (increment)="increment()" />
         <app-user-card [name]="userName()" />
@@ -245,156 +137,389 @@ Nhìn sơ đồ xong, bạn đối chiếu trực tiếp đoạn mã tạo ra h�
   </Tab>
 </Tabs>
 
-Bây giờ mình sẽ đi sâu vào từng framework để xem chính xác chuyện gì diễn ra bên dưới khi nút `+1` được bấm.
+Bản Angular không khai báo `changeDetection` và không cấu hình gì về Zone.js. Đó là chủ ý: phần Angular bên dưới sẽ giải thích mặc định của Angular 22 là gì và nó khác các dự án cũ ra sao.
 
-## React và cách chạy lại từ trên xuống
+### Cách đếm số lần chạy lại
 
-Triết lý của React rất thẳng thắn: giao diện là hàm của state (`UI = f(state)`). React không theo dõi xem biến `count` bị đọc ở thẻ nào hay component nào. Khi bạn gọi `setCount`, React chỉ biết một sự thật duy nhất là state thuộc về `App` vừa thay đổi.
+Mỗi component gọi một hàm `track('TênComponent')` tăng bộ đếm. Ở React, lời gọi nằm ở dòng đầu thân hàm. Ở Vue và Angular, lời gọi nằm trong template dưới dạng `{{ track('...') }}`, nên nó được tính mỗi lần hàm render (Vue) hoặc nhánh cập nhật của template (Angular) chạy. Bản Vue có thêm một lời gọi trong `<script setup>` để kiểm tra phần script có chạy lại hay không.
 
-Để chắc chắn giao diện luôn khớp với state mới, React đánh dấu `App` cần render lại rồi gọi hàm `App()`. Hàm `App()` trả về các React element mới cho `CounterPanel`, `UserCard` và `ExpensiveChart`. Theo mặc định, React sẽ đi tiếp xuống dưới và gọi lại cả `CounterPanel()`, `UserCard()` lẫn `ExpensiveChart()`, bất kể `name` vẫn là `"Lan"` hay `data` vẫn trỏ vào đúng mảng `CHART_DATA`.
+Phép thử mount `App`, xóa bộ đếm, bắn một sự kiện `click` vào nút `+1`, chờ framework cập nhật xong rồi đọc bộ đếm. React chạy không có `StrictMode`. Angular chạy ở production mode (`enableProdMode()`), vì dev mode kiểm tra mỗi view thêm một lượt để phát hiện lỗi và sẽ làm con số tăng gấp đôi.
 
-Sau khi dựng xong cây phần tử mới, React so sánh nó với cây Fiber cũ (quá trình reconciliation, tức đối chiếu Virtual DOM). Lúc này React mới nhận ra DOM của `UserCard` và `ExpensiveChart` hoàn toàn giống lượt trước, nên bỏ qua bước sửa DOM thật ở hai nhánh đó và chỉ đổi đúng chuỗi `"0"` thành `"1"` bên trong `CounterPanel`.
+## Component nào chạy lại khi bấm nút
 
-Điểm dễ gây hiểu nhầm nằm ở đây: DOM thật không bị vẽ lại thừa, nhưng **JavaScript bên trong `ExpensiveChart()` vẫn chạy lại toàn bộ**. Nếu `ExpensiveChart` có một vòng lặp lọc 20.000 điểm dữ liệu ngay trong thân hàm, mỗi lần bạn bấm `+1` ở `CounterPanel` là giao diện khựng lại một nhịp.
+Sơ đồ dưới đây giữ nguyên cây bốn component, mỗi tab là một cấu hình. Nút viền đậm là component có chạy lại, nút viền đứt mờ là component bị bỏ qua.
 
-### Thu hẹp phạm vi render trong React
+```d2 mode=tabs title="Component chạy lại khi bấm +1 làm count ở App đổi từ 0 sang 1"
+direction: down
 
-Khi gặp tình huống như trên, bước đầu tiên thường cho hiệu quả rõ nhất là đưa state xuống gần nơi dùng nó nhất (state colocation). Nếu `UserCard` và `ExpensiveChart` không cần biết `count`, bạn chỉ việc chuyển `useState(0)` vào hẳn bên trong `CounterPanel`. Lúc đó bấm `+1` chỉ làm `CounterPanel` re-render, còn `App` và hai component anh em đứng yên.
+app: "App\nstate: count, userName"
+counter: "CounterPanel\nnhận count"
+user: "UserCard\nnhận userName"
+chart: "ExpensiveChart\nnhận CHART_DATA"
 
-Nếu state bắt buộc phải giữ ở `App`, bạn có thể truyền phần con ít đổi qua `children`, hoặc bọc `ExpensiveChart` trong `React.memo`. Khi bọc `React.memo`, React sẽ so sánh nông (shallow compare) props cũ và mới trước khi quyết định có gọi lại hàm hay không. Vì `CHART_DATA` giữ nguyên tham chiếu, `ExpensiveChart` được bỏ qua.
+app -> counter
+app -> user
+app -> chart
 
-Với các dự án React hiện đại, **React Compiler** giải quyết phần lớn công việc tay chân này ngay ở bước build. Trình biên dịch tự phân tích phụ thuộc dữ liệu trong component rồi chèn sẵn lớp ghi nhớ (auto-memoization), giúp các nhánh con và phép tính không dính dáng đến state vừa đổi tự động bỏ qua mà bạn đỡ phải rải `React.memo`, `useMemo` và `useCallback` khắp mã nguồn.
-
-### Cái bẫy dễ làm React memo mất tác dụng
-
-Nếu dự án của bạn chưa bật React Compiler và vẫn tự bọc `React.memo`, lỗi phổ biến nhất là vô tình truyền một tham chiếu mới từ component cha xuống component con trong mỗi lần render:
-
-```tsx
-// Mỗi lần App re-render, object options và hàm onSelect đều là tham chiếu mới
-<ExpensiveChart
-  data={CHART_DATA}
-  options={{ showLegend: true }}
-  onSelect={(id) => console.log(id)}
-/>
+scenarios: {
+  "React (không memo, không Compiler)": {
+    app: "App\nChạy lại thân hàm" {
+      style.stroke-width: 3
+    }
+    counter: "CounterPanel\nChạy lại thân hàm\nSửa text trên DOM" {
+      style.stroke-width: 3
+      style.bold: true
+    }
+    user: "UserCard\nChạy lại thân hàm\ndù name vẫn là Lan" {
+      style.stroke-width: 3
+    }
+    chart: "ExpensiveChart\nChạy lại thân hàm\ndù data cùng tham chiếu" {
+      style.stroke-width: 3
+    }
+  }
+  "Vue 3": {
+    app: "App\nChạy lại hàm render\nscript setup không chạy lại" {
+      style.stroke-width: 3
+    }
+    counter: "CounterPanel\nChạy lại hàm render\nSửa text trên DOM" {
+      style.stroke-width: 3
+      style.bold: true
+    }
+    user: "UserCard\nBỏ qua: prop không đổi" {
+      style.stroke-dash: 4
+      style.opacity: 0.45
+    }
+    chart: "ExpensiveChart\nBỏ qua: prop không đổi" {
+      style.stroke-dash: 4
+      style.opacity: 0.45
+    }
+    (app -> user)[0].style.stroke-dash: 4
+    (app -> chart)[0].style.stroke-dash: 4
+  }
+  "Angular 22 (mặc định)": {
+    app: "App\nKiểm tra binding" {
+      style.stroke-width: 3
+    }
+    counter: "CounterPanel\nKiểm tra binding\nSửa text trên DOM" {
+      style.stroke-width: 3
+      style.bold: true
+    }
+    user: "UserCard\nBỏ qua: input không đổi" {
+      style.stroke-dash: 4
+      style.opacity: 0.45
+    }
+    chart: "ExpensiveChart\nBỏ qua: input không đổi" {
+      style.stroke-dash: 4
+      style.opacity: 0.45
+    }
+    (app -> user)[0].style.stroke-dash: 4
+    (app -> chart)[0].style.stroke-dash: 4
+  }
+  "Angular (mọi component Eager)": {
+    app: "App\nKiểm tra binding" {
+      style.stroke-width: 3
+    }
+    counter: "CounterPanel\nKiểm tra binding\nSửa text trên DOM" {
+      style.stroke-width: 3
+      style.bold: true
+    }
+    user: "UserCard\nKiểm tra binding" {
+      style.stroke-width: 3
+    }
+    chart: "ExpensiveChart\nKiểm tra binding" {
+      style.stroke-width: 3
+    }
+  }
+}
 ```
 
-Vì `{ showLegend: true } !== { showLegend: true }` trong JavaScript, phép so sánh nông của `React.memo` báo "prop đã đổi" và vẫn gọi lại `ExpensiveChart`. Khi tự tối ưu bằng tay trong React, bọc `React.memo` ở con gần như luôn phải đi kèm việc giữ ổn định object/callback ở cha bằng `useMemo`, `useCallback` hoặc đưa hằng số ra ngoài component.
+React và Angular `Eager` đi qua cả bốn component. Vue và Angular 22 mặc định dừng ở `App` và `CounterPanel`. Hai nhóm này cho cùng kết quả vì lý do khác nhau, và lý do đó quyết định bạn phải làm gì khi muốn thu hẹp phạm vi. Ba phần tiếp theo đi qua từng framework.
 
-## Vue 3 và cơ chế theo dõi phụ thuộc bằng Proxy
+## React chạy lại từ component giữ state trở xuống
 
-Vue 3 chọn một cách tiếp cận ngược lại với React: thay vì đợi state đổi rồi chạy lại cả cây con để dò, Vue ghi lại danh sách phụ thuộc ngay từ lúc render lần đầu.
+React không ghi lại `count` được đọc ở đâu. Khi bạn gọi `setCount`, React chỉ biết state của `App` vừa đổi, nên nó gọi lại hàm `App()`. Hàm này trả về ba React element mới cho ba component con. Với mỗi element mới, React gọi tiếp hàm component tương ứng, bất kể props có giống lần trước hay không.
 
-Mỗi component instance trong Vue 3 có một **render effect** riêng. Khi `App.vue` render lần đầu, hàm render đọc `count.value` để truyền vào `:count="count"` và đọc `userName.value` để truyền vào `:name="userName"`. Nhờ getter của `ref` (và `Proxy` với `reactive`), Vue biết chính xác render effect của `App` đang phụ thuộc vào hai biến này.
+Vì vậy `ExpensiveChart()` chạy lại dù `data` vẫn là đúng mảng `CHART_DATA`. Sau khi có cây element mới, React so nó với lần render trước, thấy phần của `UserCard` và `ExpensiveChart` không khác gì, và không đụng vào DOM của hai component đó. DOM không bị sửa thừa, nhưng JavaScript trong thân hai hàm đã chạy. Nếu `ExpensiveChart` lọc 20.000 điểm dữ liệu ngay trong thân hàm, mỗi lần bấm `+1` là một lần lọc lại.
 
-Khi người dùng bấm `+1` và `count.value += 1` chạy:
+Quy tắc mặc định của React vì thế rất ngắn: một component re-render thì mọi component nó trả về cũng re-render.
 
-1. Setter của `count` kích hoạt thông báo, đẩy render effect của `App` vào hàng đợi microtask (nếu trong cùng hàm click bạn sửa nhiều biến, Vue gom lại chạy một lần duy nhất trước `nextTick`).
-2. Vue chạy lại **hàm render template** của `App`. Toàn bộ phần `<script setup>` không hề chạy lại.
-3. Vue kiểm tra props truyền xuống ba component con. `CounterPanel` nhận `count` mới (`1` thay vì `0`) nên bị đánh dấu cần re-render và vá text DOM. Còn `UserCard` vẫn nhận `"Lan"`, `ExpensiveChart` vẫn nhận đúng tham chiếu `CHART_DATA`, nên Vue bỏ qua cả hai component này ngay từ đầu mà bạn không cần bọc thêm `memo`.
+### Ba cách thu hẹp phạm vi bằng tay
 
-### Khi state nằm trong composable hoặc Pinia
+Mình thử ba cách sửa trên cùng bài toán và đếm lại:
 
-Trong bài toán mẫu trên, `App` vẫn phải chạy lại hàm render template vì chính `App` giữ `count` và truyền nó xuống qua props. Nhưng nếu bạn đưa `count` vào một composable dùng chung hoặc một Pinia store, và chỉ có `CounterPanel` đọc `store.count` trong template của nó, chuyện còn gọn hơn nữa: khi bấm `+1`, **ngay cả `App` cũng không re-render**. Duy nhất render effect của `CounterPanel` chạy lại.
+| Cách viết | Component chạy lại khi bấm `+1` |
+| --- | --- |
+| Ban đầu: state ở `App` | `App`, `CounterPanel`, `UserCard`, `ExpensiveChart` |
+| Đưa `useState(0)` vào trong `CounterPanel` | `CounterPanel` |
+| Tách `CounterShell` giữ state, truyền hai component còn lại qua `children` | `CounterShell`, `CounterPanel` |
+| Giữ state ở `App`, bọc `UserCard` và `ExpensiveChart` bằng `memo` | `App`, `CounterPanel` |
 
-### Tối ưu lúc biên dịch với Patch Flags và static hoisting
+Cách thứ hai là đưa state xuống gần nơi dùng nó. `App` không còn state nào đổi nên không chạy lại, và ba component con không bị kéo theo. Đây là cách mình thử đầu tiên, vì nó không thêm API nào và không có gì để quên.
 
-Kể cả với component bắt buộc phải re-render như `CounterPanel`, Vue 3 vẫn cắt bớt đáng kể khối lượng diff Virtual DOM nhờ bước biên dịch `<template>`. Lúc build, các phần tử HTML hoàn toàn tĩnh (ví dụ tiêu đề cố định, đoạn nhãn không chứa biến) được nhấc ra ngoài hàm render theo kỹ thuật **static hoisting**, nên ở những lần re-render sau Vue dùng lại luôn VNode cũ thay vì khởi tạo lại.
+Cách thứ ba dùng khi state phải bọc quanh những phần không liên quan:
 
-Còn với những nút có dữ liệu động như `{{ count }}`, trình biên dịch gắn kèm một cờ số nguyên nhỏ gọi là **Patch Flag** để ghi rõ chính xác phần nào của nút có thể thay đổi (chỉ text, chỉ `class`, hay chỉ `style`). Khi chạy diff, Vue nhảy thẳng tới đúng nút mang cờ này thay vì duyệt lại toàn bộ thuộc tính và các nút tĩnh xung quanh.
+```tsx
+function CounterShell({ children }) {
+  const [count, setCount] = useState(0)
+  return (
+    <>
+      <CounterPanel count={count} onIncrement={() => setCount((c) => c + 1)} />
+      {children}
+    </>
+  )
+}
 
-Cũng nhờ kiểm soát được cả bước biên dịch template, đội ngũ Vue đang phát triển thêm **Vapor Mode** (chế độ tùy chọn không dùng Virtual DOM, biên dịch template thẳng sang các lệnh cập nhật DOM trực tiếp dựa trên reactivity) cho những thành phần thật sự nhạy về bộ nhớ và tốc độ khung hình.
+export function App() {
+  const [userName] = useState('Lan')
+  return (
+    <CounterShell>
+      <UserCard name={userName} />
+      <ExpensiveChart data={CHART_DATA} />
+    </CounterShell>
+  )
+}
+```
 
-### Cái bẫy khiến component con trong Vue vẫn re-render
+Hai element `<UserCard />` và `<ExpensiveChart />` được tạo trong `App`, mà `App` không chạy lại. Khi `CounterShell` re-render, nó nhận về đúng hai object element cũ qua `children`. React thấy element trùng tham chiếu với lần trước và bỏ qua nhánh đó.
 
-Mặc dù Vue tự bỏ qua component con khi props không đổi, bạn vẫn có thể tự phá cơ chế này theo đúng cách giống React: tạo object hoặc mảng mới ngay trong template của cha.
+Cách thứ tư là `memo`. Trước khi gọi lại component, React so từng prop cũ với prop mới bằng `Object.is`, và bỏ qua nếu tất cả giống nhau. `name` vẫn là `'Lan'`, `data` vẫn là cùng một mảng, nên cả hai component được bỏ qua.
+
+### Một object tạo trong JSX làm memo mất tác dụng
+
+`memo` so tham chiếu, không so nội dung. Thêm một prop object viết thẳng trong JSX là đủ để phép so đó luôn thất bại:
+
+```tsx
+const MemoChart = memo(ExpensiveChart)
+
+// Trong App: mỗi lần App chạy lại, { showLegend: true } là một object mới
+<MemoChart data={CHART_DATA} options={{ showLegend: true }} />
+```
+
+Với đoạn này, phép thử cho kết quả `App`, `CounterPanel` và `ExpensiveChart` cùng chạy lại sau mỗi lần bấm. `Object.is({}, {})` là `false`, nên `memo` kết luận prop `options` đã đổi. Hàm callback viết inline như `onSelect={(id) => ...}` gây ra đúng vấn đề này.
+
+Đó là lý do tối ưu tay trong React hay đi thành cặp: `memo` ở component con, kèm `useMemo`, `useCallback` hoặc hằng số khai báo ngoài component ở phía cha để giữ tham chiếu ổn định. Thiếu một trong hai nửa thì nửa còn lại không có tác dụng.
+
+### React Compiler làm việc đó lúc build
+
+React Compiler là một plugin Babel tự chèn cache vào component. Mình biên dịch nguyên bản `App` ban đầu, không sửa dòng nào, bằng `babel-plugin-react-compiler` 1.0.0 rồi chạy lại phép thử:
+
+| Bản biên dịch | Component chạy lại khi bấm `+1` |
+| --- | --- |
+| `App` ban đầu, không Compiler | `App`, `CounterPanel`, `UserCard`, `ExpensiveChart` |
+| `App` ban đầu, có Compiler | `App`, `CounterPanel` |
+| Bản có `options={{ showLegend: true }}`, có Compiler | `App`, `CounterPanel` |
+
+Lý do nằm trong mã sinh ra. Đây là đoạn compiler tạo cho element `ExpensiveChart`, trích từ output của phép thử:
+
+```js
+let t3;
+if ($[5] === Symbol.for("react.memo_cache_sentinel")) {
+  t3 = _jsx(ExpensiveChart, { data: CHART_DATA });
+  $[5] = t3;
+} else {
+  t3 = $[5];
+}
+```
+
+`$` là mảng cache gắn với `App`. Element của `ExpensiveChart` không phụ thuộc state nào, nên nó được tạo một lần rồi lấy lại từ cache ở mọi lần sau. `App()` vẫn chạy lại, nhưng trả về đúng object element cũ, và React bỏ qua `ExpensiveChart` theo cùng cơ chế với cách dùng `children` ở trên. Object `{ showLegend: true }` cũng được cache theo cách đó, nên cái bẫy của `memo` không còn.
+
+Với dự án React mới, mình bật Compiler và không viết `memo` tay nữa. Với dự án chưa bật được, thứ tự mình đi là: đưa state xuống thấp, rồi tới `children`, cuối cùng mới tới `memo`.
+
+## Vue chỉ chạy lại nơi đã đọc state
+
+Vue đi theo hướng ngược lại: nó ghi lại ai đã đọc state nào, ngay từ lần render đầu.
+
+Mỗi component Vue có một render effect, tức một hàm bọc quanh hàm render mà Vue sẽ chạy lại khi dữ liệu nó từng đọc thay đổi. Lúc `App` render lần đầu, template đọc `count.value` và `userName.value`. Getter của `ref` ghi lại rằng render effect của `App` phụ thuộc vào hai ref này. Khi `count.value += 1` chạy, setter của `count` tìm đúng các effect đã đọc nó và xếp chúng vào hàng đợi.
+
+Kết quả của phép thử trên Vue 3.5.48:
+
+| Bộ đếm | Lúc mount | Mỗi lần bấm `+1` |
+| --- | --- | --- |
+| `<script setup>` của `App` | 1 | 0 |
+| Hàm render của `App` | 1 | 1 |
+| Hàm render của `CounterPanel` | 1 | 1 |
+| Hàm render của `UserCard` | 1 | 0 |
+| Hàm render của `ExpensiveChart` | 1 | 0 |
+
+`<script setup>` không chạy lại, đúng như bảng ở đầu bài. Hàm `increment` vẫn là hàm cũ, `CHART_DATA` vẫn là mảng cũ, và mọi hằng số bạn khai báo trong script đều giữ nguyên tham chiếu mà không cần `useMemo` hay `useCallback`.
+
+Hàng đợi cũng gộp các lần ghi liên tiếp. Mình thử một handler ghi `count.value += 1` ba lần liền: hàm render chạy một lần và hiển thị `3`.
+
+### Cha render lại thì con có render lại không
+
+Ở React, câu trả lời mặc định là có. Ở Vue, câu trả lời là chỉ khi props của con đổi.
+
+Khi hàm render của `App` chạy lại, nó tạo VNode mới cho cả ba component con. Với mỗi component con, Vue so props mới với props cũ trước khi quyết định có chạy render effect của con hay không. `CounterPanel` nhận `count` là `1` thay cho `0` nên chạy lại. `UserCard` vẫn nhận `'Lan'`, `ExpensiveChart` vẫn nhận cùng một mảng, nên cả hai bị bỏ qua.
+
+Nói cách khác, mọi component Vue cư xử như đã được bọc `memo` sẵn. Đó là lý do bạn không thấy API nào tên `memo` cho component trong Vue.
+
+### Object tạo trong template: lúc vô hại, lúc kéo con chạy lại
+
+Vì Vue cũng so props bằng tham chiếu, bạn có thể đoán rằng một object viết thẳng trong template sẽ làm hỏng phép so y như ở React. Phép thử cho thấy chuyện này tùy vào nội dung object:
+
+| Prop `options` truyền cho `ExpensiveChart` | `ExpensiveChart` chạy lại khi bấm `+1` |
+| --- | --- |
+| `:options="{ stacked: true }"` | Không |
+| `:options="{ stacked: true, highlight: userName }"` | Có |
+| `:options="chartOptions"`, với `chartOptions` là `computed` trả về cùng object đó | Không |
+
+Dòng đầu không gây re-render vì compiler của Vue đọc được biểu thức. Object `{ stacked: true }` không chứa biến nào, nên compiler không ghi `options` vào danh sách prop động của `ExpensiveChart`, và lúc cập nhật Vue không so prop này. Dòng thứ hai có `userName`, nên compiler sinh ra đoạn sau:
+
+```js
+_createVNode(ExpensiveChart, {
+  data: CHART_DATA,
+  options: { stacked: true, highlight: userName.value }
+}, null, 8 /* PROPS */, ["options"])
+```
+
+`["options"]` là danh sách prop động. Mỗi lần hàm render của `App` chạy, một object mới được tạo, Vue so nó với object cũ, thấy khác tham chiếu và cho `ExpensiveChart` chạy lại. `userName` không hề đổi, thứ đổi là `count`, nhưng `ExpensiveChart` vẫn bị kéo theo.
+
+Cách sửa là đưa object ra khỏi template:
 
 ```vue
+<script setup>
+const chartOptions = computed(() => ({ stacked: true, highlight: userName.value }))
+</script>
+
 <template>
-  <!-- Object { stacked: true } bị tạo mới mỗi lần App re-render -->
-  <ExpensiveChart :data="CHART_DATA" :options="{ stacked: true }" />
+  <ExpensiveChart :data="CHART_DATA" :options="chartOptions" />
 </template>
 ```
 
-Mỗi khi `App` chạy lại hàm render vì `count` đổi, `:options="{ stacked: true }"` sinh ra một object mới tinh. Vue so sánh prop `options` cũ và mới thấy khác tham chiếu, thế là `ExpensiveChart` bị kéo re-render theo dù nội dung bên trong giống hệt nhau. Cách sửa rất đơn giản: khai báo `const chartOptions = { stacked: true }` trong `<script setup>` (nhớ rằng `<script setup>` chỉ chạy một lần duy nhất) hoặc bọc dữ liệu dẫn xuất bằng `computed()`.
+`computed` giữ lại object đã tính và chỉ tạo object mới khi `userName` đổi. Quy tắc mình dùng: object hoặc mảng truyền xuống component con mà có chứa dữ liệu reactive thì nằm trong `computed`, không nằm trong template. Biểu thức gọi hàm như `:rows="items.filter(isVisible)"` thuộc cùng trường hợp, vì `filter` trả về mảng mới mỗi lần.
 
-<Callout type="warn" title="Cẩn thận với biểu thức gọi hàm trong template">
-  Nếu bạn viết `{{ heavyFilter(items) }}` trực tiếp trong `<template>` của một component đang re-render, hàm `heavyFilter` sẽ chạy lại sau mỗi lần component đó cập nhật. Hãy chuyển phép tính sang `computed()` để Vue chỉ tính lại khi `items` thực sự đổi.
-</Callout>
+### State nằm ngoài component
 
-## Angular từ Zone.js đến OnPush và Signals
+Trong bài toán mẫu, `App` vẫn phải chạy lại hàm render vì chính template của nó đọc `count` để truyền xuống. Nếu `count` nằm trong một module dùng chung hoặc một Pinia store, và chỉ `CounterPanel` đọc nó, thì `App` không còn lý do để chạy lại:
 
-Nói về re-render ở Angular mà gom chung thành một kiểu thì rất dễ sai, vì Angular đã trải qua một bước chuyển kiến trúc lớn trong vài phiên bản gần đây. Trước tiên, có một điểm khác biệt cốt lõi xuyên suốt mọi chế độ: **Angular không dùng Virtual DOM**. Trình biên dịch Ivy biến template HTML của bạn thành các câu lệnh JavaScript kiểm tra trực tiếp từng biểu thức ràng buộc (binding) và sửa thẳng vào nút DOM thật nếu giá trị mới khác giá trị cũ.
+```js
+// counterStore.js
+import { ref } from 'vue'
 
-### Chế độ Default kết hợp Zone.js
+export const count = ref(0)
 
-Ở mô hình truyền thống, Angular đi kèm thư viện **Zone.js**. Zone.js bọc lại các API bất đồng bộ của trình duyệt như `addEventListener`, `setTimeout`, `Promise` và `fetch`. Bất cứ khi nào một sự kiện click kết thúc hay một lời gọi `fetch` trả về, Zone.js báo cho Angular: "có thứ gì đó vừa chạy xong, dữ liệu trong ứng dụng có thể đã đổi rồi".
+export function increment() {
+  count.value += 1
+}
+```
 
-Vì Zone.js không biết chính xác biến nào vừa bị sửa, Angular ở chế độ `ChangeDetectionStrategy.Default` sẽ chạy Change Detection từ component gốc `App` đi xuống **toàn bộ cây component**. Trong bài toán mẫu, bấm `+1` làm Angular kiểm tra template của `App`, `CounterPanel`, `UserCard` và `ExpensiveChart`.
+Với `CounterPanel` import thẳng `count` và `increment` từ module này, phép thử ghi nhận mỗi lần bấm chỉ có hàm render của `CounterPanel` chạy. `App`, `UserCard` và `ExpensiveChart` đều đứng yên.
 
-Vấn đề của chế độ `Default` lộ ra ngay nếu ai đó gọi một hàm tính toán nặng trực tiếp trong template của `ExpensiveChart` (`{{ computeSeries() }}`). Dù bạn chỉ đang gõ chữ vào một ô tìm kiếm ở góc hoàn toàn khác của trang, hay có một `setTimeout` chạy nền, `computeSeries()` vẫn bị gọi lại liên tục.
+Ở React, kết quả tương tự đòi bạn đưa state xuống `CounterPanel` hoặc dùng một thư viện store có selector. Ở Vue, nó là hệ quả trực tiếp của việc effect nào đọc thì effect đó chạy, không phụ thuộc vào vị trí của state trên cây component.
 
-### Thu hẹp cây kiểm tra với OnPush
+## Angular kiểm tra binding, và mặc định đã đổi ở v21 và v22
 
-Để không phải quét cả cây ứng dụng mỗi khi có sự kiện bất đồng bộ, lập trình viên Angular gắn `changeDetection: ChangeDetectionStrategy.OnPush` lên component (nhất là các component lá hoặc hiển thị dữ liệu nặng như `UserCard` và `ExpensiveChart`).
+Angular gọi quá trình này là change detection: đi qua các view (phần template của một component) và tính lại từng binding, so với giá trị lần trước, rồi sửa DOM ở chỗ khác biệt. Hai câu hỏi quyết định phạm vi là: khi nào Angular bắt đầu một lượt change detection, và trong lượt đó nó đi qua những view nào.
 
-Với `OnPush`, Angular sẽ bỏ qua toàn bộ nhánh component đó trong lượt Change Detection, trừ khi xảy ra một trong các trường hợp cụ thể sau:
+Phần lớn bài viết về Angular trả lời hai câu này theo mặc định cũ. Mặc định đó đã đổi hai lần:
 
-- Tham chiếu của một `@Input()` (hoặc `input()` signal) thay đổi.
-- Một sự kiện DOM (như `(click)`) phát sinh ngay bên trong component đó hoặc con cháu của nó.
-- Một `Observable` nối qua `async` pipe phát giá trị mới.
-- Một **Signal** được đọc bên trong template của component đó thay đổi giá trị.
-- Mã nguồn chủ động gọi `ChangeDetectorRef.markForCheck()`.
+| Câu hỏi | Mặc định cũ | Mặc định hiện tại |
+| --- | --- | --- |
+| Khi nào bắt đầu một lượt | Zone.js báo sau mọi sự kiện, timer, promise | Zoneless từ v21: chỉ khi Angular nhận được thông báo cụ thể |
+| Đi qua view nào | `Default`: mọi view | `OnPush` từ v22: chỉ view được đánh dấu |
 
-Cái bẫy kinh điển của `OnPush` là **sửa trực tiếp bên trong object hoặc mảng** (mutation tại chỗ). Nếu bạn gọi `this.chartData.push(30)` thay vì tạo mảng mới `this.chartData = [...this.chartData, 30]`, tham chiếu của input không đổi nên component `OnPush` sẽ không chịu cập nhật giao diện.
+Tên gọi cũng đổi theo. Trong Angular 22.3.4, `ChangeDetectionStrategy.Default` được đánh dấu deprecated và thay bằng `ChangeDetectionStrategy.Eager`, hai tên có cùng giá trị. Nếu bạn đọc một dự án Angular đang chạy, việc đầu tiên là xem nó ở phiên bản nào và có gọi `provideZoneChangeDetection()` hay không.
 
-### Signals và hướng đi Zoneless
+### Mặc định hiện tại: OnPush, zoneless và signal
 
-Từ Angular 17–18 trở đi, **Signals** (`signal()`, `computed()`, `effect()`) cùng chế độ chạy không cần Zone.js (**zoneless**) thay đổi hẳn bức tranh hiệu năng của Angular.
+Bản `AppComponent` ở đầu bài không cấu hình gì, nên nó chạy `OnPush` và zoneless. Kết quả phép thử trên Angular 22.3.4:
 
-Cách hoạt động của Signal rất gần với `ref()` và `computed()` của Vue 3: khi template của `CounterPanel` gọi `count()`, Angular ghi nhận chính xác view này đang phụ thuộc vào signal `count`. Khi `this.count.update(c => c + 1)` chạy, Angular biết ngay view nào bị bẩn mà không cần Zone.js đi nghe lén mọi `setTimeout` hay sự kiện chuột trên toàn trang.
+| Hành động | View được kiểm tra |
+| --- | --- |
+| Bấm `+1` (cập nhật signal `count`) | `App`, `CounterPanel` |
+| Bấm một nút trong `App` có handler rỗng | `App` |
 
-Khi kết hợp `OnPush` (hoặc chế độ zoneless ở các bản Angular mới) với Signals, việc cập nhật `count` chỉ kích hoạt kiểm tra đúng nhánh đọc signal đó (targeted / local change detection). `UserCard` và `ExpensiveChart` đứng ngoài hoàn toàn, không bị quét lại template.
+Với `OnPush`, Angular bỏ qua một view trừ khi có một trong các lý do sau: view nhận input có giá trị mới (so bằng `Object.is`), một sự kiện được xử lý trong view đó hoặc view con của nó, một signal mà template của view đã đọc vừa đổi, hoặc code gọi `ChangeDetectorRef.markForCheck()` (pipe `async` gọi hàm này giúp bạn).
 
-## Bảng so sánh nhanh theo năm tiêu chí
+Áp vào bài toán mẫu: template của `App` đọc `count()`, nên `App` được kiểm tra. `CounterPanel` nhận input `count` mới, nên được kiểm tra. `UserCard` và `ExpensiveChart` không có lý do nào trong danh sách, nên bị bỏ qua. Kết quả giống Vue vì hai bên dùng cùng ý tưởng: template đọc signal nào thì view phụ thuộc signal đó.
 
-| Tiêu chí | Vue 3 | React | Angular |
+Dòng thứ hai của bảng cho thấy một điểm khác Vue. Một handler rỗng không đổi state nào vẫn làm `App` bị kiểm tra, vì với Angular, bản thân sự kiện đã là lý do đánh dấu view. Ở Vue, không có ref nào được ghi thì không có effect nào chạy.
+
+### Eager và Zone.js trong dự án cũ
+
+Để thấy hành vi của các dự án viết trước v21, mình đặt `changeDetection: ChangeDetectionStrategy.Eager` cho cả bốn component và chạy lại phép thử ở hai chế độ:
+
+| Hành động | Zoneless | Có Zone.js (`provideZoneChangeDetection()`) |
+| --- | --- | --- |
+| Bấm `+1` | Cả 4 view | Cả 4 view |
+| Bấm nút có handler rỗng | Cả 4 view | Cả 4 view |
+| Handler gọi `setTimeout(() => {}, 0)` | Cả 4 view, 1 lượt | Cả 4 view, 2 lượt |
+
+`Eager` nghĩa là mỗi lượt change detection đi qua view đó vô điều kiện. Khi mọi component đều `Eager`, một sự kiện bất kỳ ở bất cứ đâu làm cả cây bị kiểm tra, kể cả khi handler không làm gì.
+
+Cột bên phải thêm phần của Zone.js. Zone.js bọc các API bất đồng bộ của trình duyệt như `setTimeout`, `Promise` và event listener để báo cho Angular mỗi khi một tác vụ kết thúc. Nó không biết tác vụ đó có đổi dữ liệu hay không. Vì vậy một `setTimeout` rỗng cũng gây ra thêm một lượt kiểm tra cả cây: lượt đầu do cú click, lượt hai do timer.
+
+Đây là nguồn gốc của cái bẫy quen thuộc trong Angular cũ: gọi hàm trong template, ví dụ `{{ computeSeries() }}`. Với `Eager` và Zone.js, hàm đó chạy lại sau mỗi cú click, mỗi timer, mỗi response, ở bất kỳ đâu trong ứng dụng.
+
+Cách xử lý truyền thống là gắn `OnPush` cho các component con. Mình thử cấu hình `App` là `Eager` còn ba component con là `OnPush`: bấm `+1` chỉ kiểm tra `App` và `CounterPanel`. Từ v22 bạn có điều này mà không phải khai báo.
+
+### Hai trường hợp state đổi mà màn hình đứng yên
+
+`OnPush` và zoneless thu hẹp phạm vi bằng cách chỉ phản ứng với thông báo cụ thể. Mặt trái là nếu bạn đổi state theo cách không phát ra thông báo nào, Angular không biết để cập nhật. Phép thử ghi nhận hai trường hợp.
+
+Trường hợp thứ nhất là field thường được ghi trong một callback bất đồng bộ. Mình đổi `count` từ signal thành field thường (`count = 0`) và tăng nó trong `setTimeout`:
+
+```ts
+later() {
+  setTimeout(() => {
+    this.count += 1
+  }, 0)
+}
+```
+
+Mình bấm `+1` một lần rồi gọi `later()`. Sau khi timer chạy, `count` đã là `2` nhưng nút vẫn hiển thị "Đã bấm 1 lần". Không có sự kiện, không có signal, không có `markForCheck()`, nên không có lượt change detection nào. Con số chỉ nhảy khi người dùng bấm một nút khác. Cùng đoạn code đó với `count` là signal và `this.count.update(...)` thì màn hình cập nhật ngay. Tăng field thường ngay trong handler của cú click thì vẫn hoạt động, vì sự kiện đã đánh dấu view. Điều đó làm lỗi này khó thấy: code chạy đúng cho tới khi có một lời gọi bất đồng bộ chen vào.
+
+Trường hợp thứ hai là sửa mảng tại chỗ. Gọi `this.chartData.push(30)` trong `App` không làm `ExpensiveChart` vẽ thêm phần tử thứ năm. Input `data` vẫn là cùng một tham chiếu, `Object.is` trả về `true`, và view của `ExpensiveChart` bị bỏ qua. Trong cấu hình toàn `Eager`, cùng lời gọi `push` đó làm phần tử thứ năm hiện ra, nên code chuyển từ dự án cũ sang hay vấp chỗ này.
+
+Cách tránh cả hai: state mà template hiển thị thì để trong signal, và cập nhật mảng hay object bằng cách tạo giá trị mới, ví dụ `this.chartData.update((data) => [...data, 30])` khi `chartData` là signal.
+
+## Bảng so sánh
+
+| Tiêu chí | React | Vue 3 | Angular 22 (mặc định) |
 | --- | --- | --- | --- |
-| **Đơn vị chạy lại** | Hàm render biên dịch từ `<template>` (`<script setup>` chạy 1 lần) | Toàn bộ thân hàm component (tạo lại biến và closure bên trong) | Kiểm tra biểu thức template trong Change Detection (không chạy lại constructor/`ngOnInit`) |
-| **Phạm vi mặc định khi state cha đổi** | Component cha + chỉ những con có prop đổi (hoặc chỉ component đọc trực tiếp state nếu dùng store) | Toàn bộ cây con từ component gọi `setState` trở xuống (khi chưa dùng Compiler/memo) | Toàn bộ cây từ gốc nếu dùng `Default` + Zone.js; chỉ nhánh/view liên quan nếu dùng `OnPush` + Signals/Zoneless |
-| **Cách tìm nút DOM cần vá** | Virtual DOM có tối ưu biên dịch (Patch Flags, static hoisting); có hướng Vapor Mode bỏ VDOM | Virtual DOM kết hợp cây Fiber (reconciliation) | Không dùng Virtual DOM; Ivy sinh lệnh kiểm tra và cập nhật DOM trực tiếp |
-| **Công cụ thu hẹp cập nhật** | Tự động theo phụ thuộc; hỗ trợ thêm `computed`, `shallowRef`, `v-memo`, `v-once` | Đẩy state xuống thấp, `children`, `React.memo`/`useMemo`/`useCallback`, hoặc React Compiler | `ChangeDetectionStrategy.OnPush`, `async` pipe, Signals (`signal`/`computed`) và chế độ Zoneless |
-| **Bẫy hiệu năng hay gặp nhất** | Truyền object/mảng tạo mới trong template cha; gọi hàm nặng trực tiếp trong template thay vì `computed` | Quên giữ ổn định props khi bọc `React.memo`; đặt state thay đổi nhanh ở component quá cao | Gọi hàm nặng trong template dưới chế độ `Default`; mutate object tại chỗ khi dùng `OnPush` |
+| Thứ chạy lại | Thân hàm component | Hàm render của template | Nhánh cập nhật của template |
+| Framework biết gì khi state đổi | Component nào giữ state đó | Render effect nào đã đọc state đó | View nào đã đọc signal đó, view nào vừa xử lý sự kiện |
+| Bấm `+1` trong bài toán mẫu | Cả 4 component | `App`, `CounterPanel` | `App`, `CounterPanel` |
+| Cha chạy lại thì con | Chạy lại, trừ khi có `memo` hoặc Compiler | Chỉ chạy lại khi prop đổi | Chỉ được kiểm tra khi input đổi |
+| State ngoài cây component | Cần store có selector | Chỉ component đọc state chạy lại | Chỉ view đọc signal được kiểm tra |
+| Công cụ thu hẹp phạm vi | Đưa state xuống, `children`, `memo`, React Compiler | Có sẵn; thêm `computed`, `shallowRef`, `v-memo` cho trường hợp riêng | Có sẵn với `OnPush`; signal, pipe `async`, `markForCheck()` |
+| Lỗi hay gặp | Object hoặc callback inline làm `memo` vô dụng | Object chứa dữ liệu reactive tạo trong template | Ghi field thường trong callback bất đồng bộ, sửa mảng tại chỗ |
+| Hậu quả của lỗi đó | Chạy thừa, giao diện vẫn đúng | Chạy thừa, giao diện vẫn đúng | Giao diện không cập nhật |
 
-## Khi nào sự khác biệt này mới thực sự đáng bận tâm
+Hai dòng cuối là khác biệt mình thấy đáng nhớ nhất. Ở React và Vue, làm sai thì tốn thêm thời gian CPU. Ở Angular với `OnPush`, làm sai thì màn hình hiển thị dữ liệu cũ.
 
-Nếu bạn đang làm một màn hình quản trị bình thường với vài biểu mẫu và bảng 50 dòng, cả ba framework đều chạy nhanh hơn ngưỡng mắt người phân biệt được. Một component nhẹ re-render vài lần trong React hay bị Angular quét qua một biểu thức chuỗi đơn giản thường chỉ tốn chưa tới một phần nhỏ của mili giây. Vì thế, đừng nhìn bảng so sánh ở trên rồi vội kết luận framework nào "nhanh" hay "chậm" tuyệt đối.
+## Khi nào khác biệt này đáng bận tâm
 
-Khác biệt về mô hình re-render chỉ lộ rõ khi giao diện chịu tải tương tác dày đặc, chẳng hạn gõ lọc trực tiếp trên bảng dữ liệu lớn, kéo thả liên tục, kéo thanh trượt điều khiển biểu đồ hoặc nhận luồng WebSocket nhiều lần mỗi giây. Trong những tình huống đó, chỉ cần một nhánh con nặng bị kéo chạy lại thừa là khung hình rớt xuống ngay.
+Với một màn hình quản trị có vài form và một bảng năm mươi dòng, bạn sẽ không nhận ra `UserCard` có chạy lại hay không. Thân hàm của một component nhỏ chỉ tạo vài object. Đừng đọc bảng trên như một bảng xếp hạng tốc độ: bài này đếm số lần chạy, không đo thời gian.
 
-Lúc gặp cây component sâu và state nằm ở tầng bố cục cao (như layout hoặc bộ lọc dùng chung), mô hình theo dõi phụ thuộc tự động như Vue 3 hay Angular Signals giúp bạn nhẹ đầu hơn: bạn đỡ phải canh xem mình có quên bọc `memo` ở một tầng trung gian nào làm cả nhánh bên dưới chạy lại hay không. Ngược lại, khi làm việc với React chưa bật React Compiler, thói quen đặt state sát chỗ dùng (state colocation) ngay từ lúc chia component sẽ giúp bạn tránh được phần lớn rắc rối trước khi cần tới `React.memo`.
+Phạm vi chạy lại bắt đầu có giá khi hai điều kiện cùng xảy ra. State đổi rất thường xuyên, ví dụ mỗi lần gõ phím trong ô lọc, mỗi lần chuột di chuyển khi kéo thả, hoặc nhiều message WebSocket mỗi giây. Và trong phạm vi bị kéo theo có thứ nặng: một bảng vài nghìn dòng, một biểu đồ, một phép lọc hay sắp xếp đặt ngay trong lúc render.
 
-Dù dùng framework nào, quy tắc thực dụng nhất vẫn giống nhau: hãy mở Profiler trong DevTools để đo xem component nào thực sự chiếm thời gian rồi mới sửa. Tối ưu đoán mò thường chỉ làm mã nguồn khó đọc hơn mà không đụng đúng chỗ gây giật.
+Khi gặp tình huống đó, chỗ cần nhìn khác nhau theo framework:
+
+- React chưa bật Compiler: xem state đổi nhanh đang nằm ở component nào và nó có đặt quá cao không. Một `useState` ở layout kéo theo cả trang.
+- Vue: tìm prop là object hoặc mảng được tạo trong template của component cha, và biểu thức gọi hàm nặng trong template.
+- Angular: xem dự án có còn component `Eager` và Zone.js hay không, rồi tìm lời gọi hàm trong template.
+
+Trước khi sửa, hãy đo. React DevTools Profiler, tab Performance của Vue DevTools và Angular DevTools Profiler đều chỉ ra component nào chạy trong một lần tương tác và mất bao lâu. Đo trên build production, vì dev mode của cả ba framework làm thêm việc kiểm tra. Với Vue, quy trình đo cụ thể nằm ở bài [Hiệu năng Vue](/docs/trien-khai-va-production/hieu-nang).
 
 ## Nguồn chính thức
 
-- [Reactivity in Depth — Vue.js Guide](https://vuejs.org/guide/extras/reactivity-in-depth.html) và [Rendering Mechanism — Vue.js Guide](https://vuejs.org/guide/extras/rendering-mechanism.html): giải thích chi tiết render effect, `Proxy`, Patch Flags và static hoisting trong Vue 3.
-- [Render and Commit — React Docs](https://react.dev/learn/render-and-commit) và [React Compiler — React Docs](https://react.dev/learn/react-compiler): mô tả chu kỳ trigger, render, commit và cơ chế tự động memo hóa lúc biên dịch.
-- [Angular Change Detection](https://angular.dev/best-practices/runtime-performance) và [Angular Signals](https://angular.dev/guide/signals): hướng dẫn về Zone.js, `OnPush`, Signals và hướng tối ưu runtime performance trong Angular hiện đại.
+- [Render and Commit](https://react.dev/learn/render-and-commit), [memo](https://react.dev/reference/react/memo) và [React Compiler](https://react.dev/learn/react-compiler) trong tài liệu React: thứ tự trigger, render, commit; cách `memo` so props bằng `Object.is`; cơ chế cache của Compiler.
+- [Reactivity in Depth](https://vuejs.org/guide/extras/reactivity-in-depth.html) và [Performance](https://vuejs.org/guide/best-practices/performance.html) trong tài liệu Vue: cách effect ghi lại phụ thuộc và phần "Props Stability".
+- [Skipping component subtrees](https://angular.dev/best-practices/skipping-subtrees), [Zoneless](https://angular.dev/guide/zoneless) và [Signals](https://angular.dev/guide/signals) trong tài liệu Angular: điều kiện kiểm tra của `OnPush` (mặc định từ v22), danh sách thông báo mà chế độ zoneless (mặc định từ v21) dựa vào.
 
 ## Bước tiếp theo
 
-Nếu bạn muốn áp dụng thẳng những kiến thức này vào dự án Vue 3 đang làm, các bài dưới đây đi sâu vào từng công cụ thực hành:
-
 <Cards>
   <Card
-    title="Bẫy ref, props, reactive và destructuring"
-    href="/docs/khac/bay-ref-props-reactive-va-destructuring"
-    description="Hiểu gốc rễ JavaScript khiến destructuring làm đứt reactivity và cách tránh bẫy trên Vue 3.5."
+    title="Virtual DOM ở React, Vue và Angular khác nhau thế nào"
+    href="/docs/khac/virtual-dom-vue-react-angular"
+    description="Sau khi một component chạy lại, mỗi framework so sánh cái gì để tìm nút DOM cần sửa."
   />
   <Card
     title="ref và reactive"
     href="/docs/reactivity-va-composition-api/ref-va-reactive"
-    description="Hiểu kỹ cơ chế track/trigger, nextTick batching và cách tránh làm đứt reactivity."
+    description="Cách Vue ghi lại phụ thuộc và gộp các lần cập nhật trước nextTick."
   />
   <Card
     title="Hiệu năng Vue"
@@ -404,6 +529,6 @@ Nếu bạn muốn áp dụng thẳng những kiến thức này vào dự án V
   <Card
     title="Lỗi reactivity thường gặp"
     href="/docs/go-loi/loi-reactivity"
-    description="Khoanh vùng nhanh những tình huống state đã đổi nhưng giao diện không cập nhật hoặc cập nhật thừa."
+    description="Khoanh vùng những tình huống state đã đổi nhưng giao diện không cập nhật."
   />
 </Cards>
