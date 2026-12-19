@@ -2,6 +2,7 @@
   "title": "Khác",
   "pages": [
     "so-sanh-rerender-vue-react-angular",
+    "virtual-dom-vue-react-angular",
     "bay-ref-props-reactive-va-destructuring"
   ]
 }

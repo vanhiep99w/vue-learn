@@ -1,0 +1,460 @@
+---
+title: "Virtual DOM ở React, Vue và Angular khác nhau thế nào"
+description: "Cùng một component giỏ hàng được biên dịch ra sao ở React, Vue 3 và Angular, mỗi bên so sánh cái gì khi state đổi, và Vapor Mode thay đổi điều gì ở Vue."
+---
+
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
+
+<Callout type="info">
+  Các đoạn mã sau biên dịch trong bài được sinh bằng React 19.3.1 (TypeScript 6.0.3 và `babel-plugin-react-compiler` 1.0.0), Vue 3.5.48, Angular 22.3.4 và bản thử nghiệm Vue 3.6.0-rc.20 cho Vapor Mode. Mình chỉ rút gọn định dạng, phần nào bị lược sẽ ghi rõ. Bài này nói về cách dựng và so sánh giao diện; chuyện component nào bị chạy lại nằm ở bài [so sánh cơ chế re-render](/docs/khac/so-sanh-rerender-vue-react-angular).
+</Callout>
+
+Bạn hay nghe ba câu này cùng lúc: React nhanh nhờ Virtual DOM, Vue cũng dùng Virtual DOM, còn Angular thì không có Virtual DOM. Nếu Virtual DOM là thứ làm framework nhanh, tại sao Angular bỏ nó mà vẫn cập nhật đúng một dòng chữ khi bạn bấm nút? Và tại sao Vue, một framework đang dùng Virtual DOM, lại làm thêm Vapor Mode để bỏ nó đi ở từng component?
+
+Câu trả lời nằm ở chỗ ba framework giải cùng một bài toán: state vừa đổi, cần sửa nút DOM nào. React trả lời bằng cách dựng lại cây mô tả giao diện rồi so với cây cũ lúc chạy. Angular trả lời từ lúc build, khi compiler đã biết sẵn chỗ nào trong template có thể đổi. Vue đứng giữa: vẫn có cây mô tả, nhưng compiler đánh dấu trước những chỗ cần so.
+
+Để thấy khác biệt bằng mắt, bài này lấy một component nhỏ, viết ở cả ba framework, rồi đọc đoạn JavaScript mà từng compiler sinh ra.
+
+## Mục lục
+
+- [Virtual DOM là gì và nó thay bạn làm việc gì](#virtual-dom-là-gì-và-nó-thay-bạn-làm-việc-gì)
+- [Một component giỏ hàng viết ở ba framework](#một-component-giỏ-hàng-viết-ở-ba-framework)
+- [React dựng lại cả cây rồi so lúc chạy](#react-dựng-lại-cả-cây-rồi-so-lúc-chạy)
+  - [React Compiler giữ lại element cũ](#react-compiler-giữ-lại-element-cũ)
+- [Vue giữ Virtual DOM nhưng để compiler đánh dấu trước](#vue-giữ-virtual-dom-nhưng-để-compiler-đánh-dấu-trước)
+  - [Khi nào Vue mất phần tối ưu này](#khi-nào-vue-mất-phần-tối-ưu-này)
+- [Angular biên dịch template thành lệnh tạo và lệnh cập nhật](#angular-biên-dịch-template-thành-lệnh-tạo-và-lệnh-cập-nhật)
+- [Mỗi framework làm gì với năm phần tử khi count đổi](#mỗi-framework-làm-gì-với-năm-phần-tử-khi-count-đổi)
+- [Danh sách và key](#danh-sách-và-key)
+- [Vapor Mode bỏ Virtual DOM ở từng component Vue](#vapor-mode-bỏ-virtual-dom-ở-từng-component-vue)
+- [Vậy Virtual DOM còn để làm gì](#vậy-virtual-dom-còn-để-làm-gì)
+- [Bảng so sánh](#bảng-so-sánh)
+- [Hai nhầm lẫn hay gặp](#hai-nhầm-lẫn-hay-gặp)
+- [Nguồn chính thức](#nguồn-chính-thức)
+- [Bước tiếp theo](#bước-tiếp-theo)
+
+## Virtual DOM là gì và nó thay bạn làm việc gì
+
+Virtual DOM là một cây object JavaScript mô tả giao diện bạn muốn có. Mỗi object ghi loại thẻ, các thuộc tính và danh sách con. Một thẻ `<p class="hint">Xin chào</p>` ở dạng đó trông đại khái thế này:
+
+```js
+{ type: 'p', props: { class: 'hint' }, children: 'Xin chào' }
+```
+
+React gọi object này là React element, Vue gọi là VNode. Object này rẻ hơn nút DOM thật nhiều: tạo nó không kéo theo tính layout hay vẽ lại màn hình.
+
+Khi state đổi, framework chạy lại hàm render để có cây object mới, so cây mới với cây cũ (bước diff, React gọi là reconciliation), rồi chỉ sửa những nút DOM thật có khác biệt (bước patch hay commit). Nhờ vậy bạn viết giao diện như một hàm của state và không phải tự viết `element.textContent = ...` cho từng trường hợp.
+
+Cái giá nằm ở bước diff. Nếu không có thông tin gì thêm, framework phải đi qua mọi nút của cây, kể cả những nút không bao giờ đổi, để chắc chắn là chúng không đổi. Ba framework khác nhau chủ yếu ở cách cắt bớt quãng đường này.
+
+## Một component giỏ hàng viết ở ba framework
+
+Component `Cart` có năm phần tử: một `section` bọc ngoài, một tiêu đề, một dòng gợi ý cố định, một dòng hiển thị số sản phẩm và một nút bấm. Chỉ có dòng số sản phẩm phụ thuộc vào `count`: nội dung chữ của nó đổi theo `count`, và nó có class `empty` khi `count` bằng `0`.
+
+<Tabs items={['React', 'Vue 3', 'Angular']}>
+  <Tab value="React">
+    ```tsx
+    // Cart.tsx
+    import { useState } from 'react'
+
+    export function Cart() {
+      const [count, setCount] = useState(0)
+      const add = () => setCount((n) => n + 1)
+
+      return (
+        <section className="cart">
+          <h2>Giỏ hàng</h2>
+          <p className="hint">Miễn phí giao hàng cho đơn từ 300.000đ</p>
+          <p className={count === 0 ? 'empty' : undefined}>{count} sản phẩm</p>
+          <button onClick={add}>Thêm</button>
+        </section>
+      )
+    }
+    ```
+  </Tab>
+  <Tab value="Vue 3">
+    ```vue
+    <!-- Cart.vue -->
+    <script setup>
+    import { ref } from 'vue'
+
+    const count = ref(0)
+
+    function add() {
+      count.value += 1
+    }
+    </script>
+
+    <template>
+      <section class="cart">
+        <h2>Giỏ hàng</h2>
+        <p class="hint">Miễn phí giao hàng cho đơn từ 300.000đ</p>
+        <p :class="{ empty: count === 0 }">{{ count }} sản phẩm</p>
+        <button @click="add">Thêm</button>
+      </section>
+    </template>
+    ```
+  </Tab>
+  <Tab value="Angular">
+    ```ts
+    // cart.component.ts
+    import { ChangeDetectionStrategy, Component, signal } from '@angular/core'
+
+    @Component({
+      selector: 'app-cart',
+      changeDetection: ChangeDetectionStrategy.OnPush,
+      template: `
+        <section class="cart">
+          <h2>Giỏ hàng</h2>
+          <p class="hint">Miễn phí giao hàng cho đơn từ 300.000đ</p>
+          <p [class.empty]="count() === 0">{{ count() }} sản phẩm</p>
+          <button (click)="add()">Thêm</button>
+        </section>
+      `,
+    })
+    export class CartComponent {
+      readonly count = signal(0)
+
+      add() {
+        this.count.update((n) => n + 1)
+      }
+    }
+    ```
+  </Tab>
+</Tabs>
+
+Ba đoạn mã nguồn gần như giống nhau. Phần khác nhau xuất hiện sau khi biên dịch.
+
+## React dựng lại cả cây rồi so lúc chạy
+
+JSX không phải HTML. TypeScript hoặc Babel đổi mỗi thẻ JSX thành một lời gọi hàm `jsx()` trả về React element. Đây là kết quả của `tsc --jsx react-jsx` cho `Cart.tsx`, mình chỉ xuống dòng lại cho dễ đọc:
+
+```js
+import { jsx as _jsx, jsxs as _jsxs } from 'react/jsx-runtime'
+import { useState } from 'react'
+
+export function Cart() {
+  const [count, setCount] = useState(0)
+  const add = () => setCount((n) => n + 1)
+  return _jsxs('section', {
+    className: 'cart',
+    children: [
+      _jsx('h2', { children: 'Giỏ hàng' }),
+      _jsx('p', { className: 'hint', children: 'Miễn phí giao hàng cho đơn từ 300.000đ' }),
+      _jsxs('p', { className: count === 0 ? 'empty' : undefined, children: [count, ' sản phẩm'] }),
+      _jsx('button', { onClick: add, children: 'Thêm' }),
+    ],
+  })
+}
+```
+
+Trong đoạn này không có dấu vết nào cho biết `h2` là tĩnh còn dòng thứ ba là động. Với React, cả năm lời gọi đều như nhau: mỗi lần `Cart()` chạy, năm object element mới được tạo ra, kèm một hàm `add` mới.
+
+Phần còn lại diễn ra lúc chạy. React giữ một cây Fiber, là cấu trúc nội bộ ghi lại lần render trước của từng phần tử. Khi nhận cây element mới, React đi từng nút, ghép nó với Fiber cũ cùng vị trí và cùng `type`, rồi so props cũ với props mới. Ở `h2`, `children` vẫn là `'Giỏ hàng'` nên không có gì để sửa. Ở dòng số sản phẩm, React thấy text đổi từ `0` sang `1` và `className` đổi từ `'empty'` sang `undefined`, nên ghi lại hai việc cần làm trên DOM thật.
+
+Kết quả trên DOM đúng như mong đợi: chỉ một nút text và một thuộc tính class bị sửa. Nhưng để đi tới kết luận đó, React đã tạo năm object và so props của cả năm phần tử, trong đó bốn phần tử không thể đổi.
+
+Thiết kế này có lý do. JSX là JavaScript thường, nên bạn được viết `items.map(...)`, gán element vào biến, trả element từ hàm bất kỳ. Đổi lại, compiler không thể đoán trước hình dạng của cây, và việc tìm khác biệt dồn hết về runtime.
+
+### React Compiler giữ lại element cũ
+
+React Compiler không thay cơ chế diff. Nó giảm số element phải tạo mới, và nhờ đó giảm luôn số nút phải so. Đây là một phần kết quả của `babel-plugin-react-compiler` 1.0.0 cho cùng `Cart`, mình lược các nhánh `else` đọc lại cache:
+
+```js
+export function Cart() {
+  const $ = _c(9)
+  const [count, setCount] = useState(0)
+  // ...
+  if ($[1] === Symbol.for('react.memo_cache_sentinel')) {
+    t1 = _jsx('h2', { children: 'Giỏ hàng' })
+    t2 = _jsx('p', { className: 'hint', children: 'Miễn phí giao hàng cho đơn từ 300.000đ' })
+    $[1] = t1
+    $[2] = t2
+  }
+  const t3 = count === 0 ? 'empty' : undefined
+  if ($[3] !== count || $[4] !== t3) {
+    t4 = _jsxs('p', { className: t3, children: [count, ' sản phẩm'] })
+    // ...
+  }
+  // ...
+}
+```
+
+`$` là một mảng cache gắn với component. `h2` và dòng gợi ý chỉ được tạo ở lần render đầu, các lần sau lấy lại đúng object cũ. Dòng số sản phẩm chỉ được tạo lại khi `count` đổi. Nút bấm cũng được cache, vì compiler giữ ổn định cả hàm `add`.
+
+Khi React gặp một element trùng tham chiếu với lần render trước, nó bỏ qua nút đó và các nút con mà không so props. Nói cách khác, React Compiler đưa React lại gần cách làm của Vue: phần tĩnh được nhận ra từ lúc build. Điểm khác là React nhận ra bằng cách so tham chiếu lúc chạy, chứ cây element không mang cờ nào nói "nút này chỉ đổi text".
+
+## Vue giữ Virtual DOM nhưng để compiler đánh dấu trước
+
+Template của Vue có cú pháp hẹp hơn JavaScript: compiler đọc được chỗ nào là chữ cố định, chỗ nào là `{{ }}` hay `:class`. Vue dùng thông tin đó khi sinh hàm render. Đây là kết quả của `@vue/compiler-sfc` 3.5.48 cho `Cart.vue`, nguyên văn phần hàm render:
+
+```js
+const _hoisted_1 = { class: 'cart' }
+
+return (_ctx, _cache) => {
+  return (_openBlock(), _createElementBlock("section", _hoisted_1, [
+    _cache[0] || (_cache[0] = _createElementVNode("h2", null, "Giỏ hàng", -1 /* CACHED */)),
+    _cache[1] || (_cache[1] = _createElementVNode("p", { class: "hint" }, "Miễn phí giao hàng cho đơn từ 300.000đ", -1 /* CACHED */)),
+    _createElementVNode("p", {
+      class: _normalizeClass({ empty: count.value === 0 })
+    }, _toDisplayString(count.value) + " sản phẩm", 3 /* TEXT, CLASS */),
+    _createElementVNode("button", { onClick: add }, "Thêm")
+  ]))
+}
+```
+
+Hàm này vẫn trả về một cây VNode, nên Vue vẫn là framework dùng Virtual DOM. Nhưng có ba chi tiết mà bản React không có.
+
+Thứ nhất, `h2` và dòng gợi ý nằm sau `_cache[0] ||` và `_cache[1] ||`. Vue tạo hai VNode này một lần rồi dùng lại ở mọi lần render sau. Object props `{ class: 'cart' }` của `section` cũng được đưa ra ngoài hàm render thành `_hoisted_1`.
+
+Thứ hai, dòng số sản phẩm mang số `3` ở cuối. Đó là patch flag, một số nguyên compiler gắn vào VNode để nói phần nào của nút có thể đổi. `3` là `1` (TEXT) cộng `2` (CLASS). Khi patch nút này, Vue chỉ so text và class, bỏ qua mọi thuộc tính khác.
+
+Thứ ba, `_openBlock()` và `_createElementBlock` biến `section` thành một block. Trong lúc render, block gom các nút con cháu có patch flag vào một mảng phẳng tên `dynamicChildren`. Ở `Cart`, mảng này có đúng một phần tử là dòng số sản phẩm. Lúc cập nhật, Vue duyệt mảng phẳng đó thay vì đi qua cả cây.
+
+Vậy khi `count` đổi từ `0` sang `1`, Vue tạo lại hai VNode (dòng số sản phẩm và nút bấm), nhưng chỉ so một nút, và ở nút đó chỉ so hai thứ. Nút bấm được tạo lại mà không bị so vì nó không có patch flag: handler `add` là một hàm cố định trong `<script setup>`.
+
+Tài liệu Vue gọi cách này là compiler-informed Virtual DOM: runtime vẫn diff, nhưng compiler đã chỉ sẵn chỗ cần diff.
+
+### Khi nào Vue mất phần tối ưu này
+
+Patch flag và block do compiler template sinh ra. Nếu bạn tự viết render function bằng `h()` hoặc dùng JSX trong Vue, bạn đang ở đúng vị trí của React: Vue nhận về một cây VNode không có cờ nào và phải diff đầy đủ từng nút.
+
+Vì vậy với Vue, mình mặc định dùng template. Render function vẫn có chỗ dùng, ví dụ một component phải chọn thẻ hoặc cấu trúc con bằng logic JavaScript mà template diễn đạt rất vụng. Ngoài những trường hợp như vậy, viết `h()` tay là tự bỏ đi phần việc compiler đã làm giúp.
+
+## Angular biên dịch template thành lệnh tạo và lệnh cập nhật
+
+Angular không dựng cây object nào cho mỗi lần cập nhật. Compiler của Angular đổi template thành một hàm có hai nhánh. Đây là hàm template mà `ngc` 22.3.4 sinh ra cho `CartComponent`. Mình bỏ tiền tố `i0.` và đổi các chuỗi escape Unicode về chữ đọc được, còn lại giữ nguyên:
+
+```js
+template: function CartComponent_Template(rf, ctx) {
+  if (rf & 1) {
+    ɵɵdomElementStart(0, "section", 0)(1, "h2");
+    ɵɵtext(2, "Giỏ hàng");
+    ɵɵdomElementEnd();
+    ɵɵdomElementStart(3, "p", 1);
+    ɵɵtext(4, "Miễn phí giao hàng cho đơn từ 300.000đ");
+    ɵɵdomElementEnd();
+    ɵɵdomElementStart(5, "p");
+    ɵɵtext(6);
+    ɵɵdomElementEnd();
+    ɵɵdomElementStart(7, "button", 2);
+    ɵɵdomListener("click", function CartComponent_Template_button_click_7_listener() { return ctx.add(); });
+    ɵɵtext(8, "Thêm");
+    ɵɵdomElementEnd()();
+  }
+  if (rf & 2) {
+    ɵɵadvance(5);
+    ɵɵclassProp("empty", ctx.count() === 0);
+    ɵɵadvance();
+    ɵɵtextInterpolate1("", ctx.count(), " sản phẩm");
+  }
+}
+```
+
+`rf` là cờ cho biết Angular đang gọi hàm ở chế độ nào. Nhánh `rf & 1` chạy một lần lúc component được tạo: các lệnh trong đó tạo thẳng nút DOM thật, đánh số từ `0` đến `8` (năm thẻ và bốn nút text).
+
+Nhánh `rf & 2` chạy ở mỗi lượt change detection. Nó chỉ có bốn lệnh. `ɵɵadvance(5)` dời con trỏ tới nút số 5, tức thẻ `p` hiển thị số sản phẩm. `ɵɵclassProp` tính lại biểu thức `count() === 0`. `ɵɵadvance()` dời tiếp sang nút text số 6, và `ɵɵtextInterpolate1` tính lại chuỗi hiển thị.
+
+Angular vẫn phải so sánh, chỉ là so thứ khác. Mỗi view có một mảng nội bộ tên `LView` lưu giá trị lần trước của từng binding (mỗi chỗ template nối với dữ liệu). Mỗi lệnh ở nhánh cập nhật so giá trị vừa tính với giá trị trong `LView` bằng `Object.is`, và chỉ ghi vào DOM khi hai giá trị khác nhau. Ở `Cart` có hai binding, nên mỗi lượt kiểm tra là hai phép so.
+
+`h2`, dòng gợi ý và nút bấm không xuất hiện trong nhánh cập nhật. Chúng không được tạo lại, không được so, không được nhắc tới. Chi phí một lượt kiểm tra tỉ lệ với số binding trong template, không tỉ lệ với số thẻ.
+
+Hàm template này giống hệt nhau dù component dùng `OnPush` hay chiến lược mặc định. Mình đã biên dịch cả hai và so kết quả. Chiến lược change detection quyết định khi nào Angular gọi nhánh `rf & 2`, không quyết định bên trong nhánh đó có gì.
+
+## Mỗi framework làm gì với năm phần tử khi count đổi
+
+Sơ đồ dưới đây giữ nguyên cây năm phần tử của `Cart` và chia thành ba tab. Nút viền đậm là nút có công việc lúc runtime, nút viền đứt mờ là nút bị bỏ qua hoàn toàn. Sơ đồ mô tả những gì đọc được từ mã sau biên dịch ở các phần trên, không phải số đo thời gian.
+
+```d2 mode=tabs title="Việc xảy ra với từng phần tử của Cart khi count đổi từ 0 sang 1"
+direction: down
+
+section: "section.cart"
+h2: "h2\nGiỏ hàng"
+hint: "p.hint\nchữ cố định"
+qty: "p\ncount + class empty"
+button: "button\nThêm"
+
+section -> h2
+section -> hint
+section -> qty
+section -> button
+
+scenarios: {
+  "React (chưa bật Compiler)": {
+    section: "section.cart\nTạo element mới, so props" {
+      style.stroke-width: 3
+    }
+    h2: "h2\nTạo element mới, so props" {
+      style.stroke-width: 3
+    }
+    hint: "p.hint\nTạo element mới, so props" {
+      style.stroke-width: 3
+    }
+    qty: "p\nTạo element mới, so props\nSửa text và class trên DOM" {
+      style.stroke-width: 3
+      style.bold: true
+    }
+    button: "button\nTạo element mới, so props" {
+      style.stroke-width: 3
+    }
+  }
+  "Vue 3 (template)": {
+    section: "section.cart\nBlock: duyệt dynamicChildren" {
+      style.stroke-width: 2
+    }
+    h2: "h2\nDùng lại VNode trong cache" {
+      style.stroke-dash: 4
+      style.opacity: 0.45
+    }
+    hint: "p.hint\nDùng lại VNode trong cache" {
+      style.stroke-dash: 4
+      style.opacity: 0.45
+    }
+    qty: "p\nTạo VNode mới, patch flag 3\nChỉ so text và class, sửa DOM" {
+      style.stroke-width: 3
+      style.bold: true
+    }
+    button: "button\nTạo VNode mới, không bị so" {
+      style.stroke-dash: 4
+    }
+    (section -> h2)[0].style.stroke-dash: 4
+    (section -> hint)[0].style.stroke-dash: 4
+    (section -> button)[0].style.stroke-dash: 4
+  }
+  "Angular": {
+    section: "section.cart\nKhông có lệnh cập nhật" {
+      style.stroke-dash: 4
+      style.opacity: 0.45
+    }
+    h2: "h2\nKhông có lệnh cập nhật" {
+      style.stroke-dash: 4
+      style.opacity: 0.45
+    }
+    hint: "p.hint\nKhông có lệnh cập nhật" {
+      style.stroke-dash: 4
+      style.opacity: 0.45
+    }
+    qty: "p\nSo 2 binding với LView\nSửa text và class trên DOM" {
+      style.stroke-width: 3
+      style.bold: true
+    }
+    button: "button\nKhông có lệnh cập nhật" {
+      style.stroke-dash: 4
+      style.opacity: 0.45
+    }
+    (section -> h2)[0].style.stroke-dash: 4
+    (section -> hint)[0].style.stroke-dash: 4
+    (section -> button)[0].style.stroke-dash: 4
+  }
+}
+```
+
+Ở cả ba tab, DOM thật nhận đúng hai thay đổi trên cùng một thẻ `p`. Khác biệt là lượng việc JavaScript phải làm trước khi biết hai thay đổi đó: React làm việc trên năm nút, Vue trên hai nút và chỉ so một, Angular chỉ chạy hai phép so binding.
+
+Với năm phần tử, khác biệt này không đo được bằng mắt. Nó đáng kể khi một component có vài trăm phần tử mà chỉ vài chỗ động, chẳng hạn một bảng lớn hay một trang nội dung dài có một bộ đếm.
+
+## Danh sách và key
+
+Mọi thứ ở trên áp dụng cho template có hình dạng cố định. Danh sách thì khác: số phần tử và thứ tự chỉ biết lúc chạy, nên cả ba framework đều phải so danh sách cũ với danh sách mới. `key` ở React và Vue, hay `track` trong `@for` của Angular, là cách bạn cho framework biết phần tử nào ở lần render mới ứng với phần tử nào ở lần trước.
+
+Thuật toán ghép danh sách của React và Vue không giống nhau, và có thể thấy điều đó bằng một phép thử nhỏ. Mình render danh sách `<li>` có key là `A, B, C, D`, đổi thành `D, A, B, C` (đưa phần tử cuối lên đầu), rồi đếm số lần `insertBefore` hoặc `appendChild` được gọi với một thẻ `li`. Phép thử chạy bằng jsdom với React 19.3.1 và Vue 3.5.48:
+
+| Framework | Số lần chèn lại thẻ `li` | Thứ tự cuối cùng |
+| --- | --- | --- |
+| React 19.3.1 | 3 | `D A B C` |
+| Vue 3.5.48 | 1 | `D A B C` |
+
+React duyệt danh sách mới từ trái sang phải và nhớ vị trí cũ lớn nhất đã gặp. `D` đứng đầu danh sách mới và có vị trí cũ là 3, nên `A`, `B`, `C` (vị trí cũ 0, 1, 2) đều bị coi là đứng sai chỗ và được chèn lại. Vue tìm dãy con tăng dài nhất trong các vị trí cũ, ở đây là `A, B, C`, giữ nguyên dãy đó và chỉ dời `D`.
+
+Mình không đo Angular trong phép thử này, nên bài không đưa con số cho `@for`.
+
+Đừng suy diễn quá xa từ bảng trên. Ba lần chèn lại thẻ `li` không gây ra vấn đề gì ở một danh sách thường. Trường hợp đưa phần tử cuối lên đầu là trường hợp bất lợi cho React, còn đưa phần tử đầu xuống cuối thì cả hai chỉ dời một nút. Điều rút ra được là: key ổn định giúp cả hai framework dùng lại nút DOM thay vì tạo mới, còn số lần dời nút là chi tiết của từng thuật toán.
+
+## Vapor Mode bỏ Virtual DOM ở từng component Vue
+
+Nếu compiler của Vue đã biết chính xác chỗ nào động, cây VNode còn lại để làm gì? Vapor Mode là câu trả lời của nhóm Vue cho câu hỏi đó: một chế độ biên dịch không sinh VNode. Bạn bật nó cho từng component bằng `<script setup vapor>`.
+
+<Callout type="warn" title="Vapor Mode chưa có trong bản stable">
+  Tính đến ngày 19/12/2026, tag `latest` của `vue` trên npm là 3.5.48. Vapor Mode nằm trong dòng 3.6 đang ở giai đoạn release candidate (tag `rc` là 3.6.0-rc.20). Theo ghi chú phát hành của 3.6.0-rc.1, Vapor đã đủ tính năng dự kiến, là tùy chọn bật theo từng component, và chỉ hỗ trợ một phần API của Vue: không có Options API, không có `v-memo`, và `getCurrentInstance()` trả về `null`.
+</Callout>
+
+Đây là kết quả của `@vue/compiler-vapor` 3.6.0-rc.20 cho đúng template của `Cart`, nguyên văn:
+
+```js
+const t0 = _template("<section class=cart><h2>Giỏ hàng</h2><p class=hint>Miễn phí giao hàng cho đơn từ 300.000đ</p><p class> </p><button>Thêm", 1)
+
+export function render(_ctx) {
+  const n2 = t0()
+  const n0 = _nthChild(n2, 2)
+  const n1 = _next(n0)
+  const x0 = _txt(n0)
+  _on(n1, "click", e => _ctx.add(e))
+  _renderEffect(() => {
+    const _count = _ctx.count
+    _setClass(n0, (_count === 0) ? "empty" : "", false, true)
+    _setText(x0, _toDisplayString(_count) + " sản phẩm")
+  })
+  return n2
+}
+```
+
+Không còn `_createElementVNode` nào. Phần tĩnh thành một chuỗi HTML được nhân bản một lần qua `t0()`. Hàm `render` chạy đúng một lần, lấy tham chiếu tới thẻ `p` động (`n0`), nút text của nó (`x0`) và nút bấm (`n1`). Phần cập nhật nằm trong `_renderEffect`: một effect của hệ reactivity, chạy lại khi `count` đổi và ghi thẳng vào hai nút DOM đã giữ sẵn.
+
+Đặt cạnh nhánh `rf & 2` của Angular, hai đoạn này có cùng hình dạng: vài lệnh ghi DOM nhắm thẳng vào nút động. Khác biệt là cái gì gọi chúng. Ở Angular, change detection gọi lại cả nhánh cập nhật của view. Ở Vapor, từng effect tự chạy lại khi signal mà nó đọc thay đổi.
+
+Với dự án Vue đang chạy production, mình chưa đổi gì vì Vapor: bản stable vẫn là Virtual DOM có compiler hỗ trợ, và nó đủ cho hầu hết giao diện. Khi 3.6 stable, chỗ đáng thử đầu tiên là một trang nhạy về hiệu năng, đúng như ghi chú phát hành khuyến nghị dùng Vapor cho từng vùng riêng thay vì trộn lẫn hai loại component.
+
+## Vậy Virtual DOM còn để làm gì
+
+Angular và Vapor cho thấy có thể cập nhật DOM chính xác mà không cần cây ảo. Nhưng cả hai đều dựa vào một điều kiện: giao diện được viết bằng template mà compiler phân tích được.
+
+Virtual DOM không cần điều kiện đó. Vì giao diện chỉ là giá trị JavaScript, bạn có thể dựng nó bằng bất kỳ đoạn code nào: vòng lặp, đệ quy, hàm nhận component rồi trả component khác. Toàn bộ cách viết component của React dựa trên điều này. Cây mô tả cũng không gắn với trình duyệt, nên cùng một component có thể được render ra HTML trên server hoặc ra thành phần giao diện native như React Native làm.
+
+Vue chọn giữ cả hai đường. Template đi qua compiler để có patch flag (và sau này là Vapor), còn render function vẫn chạy trên Virtual DOM cho những chỗ cần sự tự do của JavaScript.
+
+Nếu phải nói ngắn gọn về lựa chọn của từng bên: React ưu tiên khả năng diễn đạt bằng JavaScript và trả bằng công việc lúc chạy, rồi dùng React Compiler để lấy lại một phần. Angular ưu tiên template phân tích được và không cần cây ảo từ đầu. Vue bắt đầu ở giữa và đang dịch dần về phía Angular cho những component viết bằng template.
+
+## Bảng so sánh
+
+| Tiêu chí | React | Vue 3 (template) | Angular |
+| --- | --- | --- | --- |
+| Có Virtual DOM không | Có: cây React element và cây Fiber | Có: cây VNode. Vapor Mode (3.6 RC) thì không | Không |
+| Template hoặc JSX biên dịch thành | Lời gọi `jsx()` tạo element | Hàm render tạo VNode kèm patch flag và block | Hàm template gồm lệnh tạo (`rf & 1`) và lệnh cập nhật (`rf & 2`) |
+| Thứ được so khi cập nhật | Props cũ và mới của từng element được tạo lại | Chỉ các nút trong `dynamicChildren`, theo patch flag | Giá trị từng binding với giá trị lưu trong `LView` |
+| Phần tĩnh của template | Tạo lại mỗi lần render, trừ khi React Compiler cache | VNode được cache, không nằm trong `dynamicChildren` | Không có trong nhánh cập nhật |
+| Chi phí một lượt cập nhật tỉ lệ với | Số element component trả về | Số nút động | Số binding |
+| Viết giao diện bằng JavaScript tự do | Có, đây là cách mặc định | Có qua `h()` hoặc JSX, nhưng mất patch flag | Không, giao diện phải là template |
+| Khóa ghép danh sách | `key` | `key` | `track` trong `@for` |
+
+## Hai nhầm lẫn hay gặp
+
+Nhầm lẫn thứ nhất là "Virtual DOM nhanh hơn DOM thật". Virtual DOM không thay DOM thật: sau khi diff, framework vẫn phải gọi đúng các API DOM đó. Một đoạn code viết tay gọi thẳng `textContent` cho đúng nút cần sửa luôn tốn ít việc hơn dựng cây rồi diff. Thứ Virtual DOM mang lại là bạn không phải viết đoạn code tay đó cho mọi trạng thái của giao diện, với chi phí đủ thấp để chấp nhận được.
+
+Nhầm lẫn thứ hai là xếp hạng framework theo việc có hay không có Virtual DOM. Bài này so số việc mỗi framework làm trên một component, không đo thời gian. Trong một ứng dụng thật, thời gian còn phụ thuộc vào bao nhiêu component bị chạy lại (nội dung của bài [so sánh cơ chế re-render](/docs/khac/so-sanh-rerender-vue-react-angular)), vào code của chính bạn trong lúc render, và vào layout của trình duyệt. Muốn biết màn hình của mình chậm ở đâu, hãy ghi lại một phiên bằng tab Performance của DevTools hoặc profiler của framework trên build production, rồi mới quyết định sửa gì.
+
+## Nguồn chính thức
+
+- [Rendering Mechanism, Vue.js Guide](https://vuejs.org/guide/extras/rendering-mechanism.html): Virtual DOM của Vue, patch flag, block và phần "Compiler-Informed Virtual DOM".
+- [Ghi chú phát hành Vue 3.6.0-rc.1](https://github.com/vuejs/core/releases/tag/v3.6.0-rc.1): trạng thái, cách bật và các giới hạn của Vapor Mode.
+- [Preserving and Resetting State, React Docs](https://react.dev/learn/preserving-and-resetting-state) và [React Compiler](https://react.dev/learn/react-compiler): cách React ghép element với lần render trước theo vị trí và `key`, và cơ chế memo hóa lúc build.
+- [VIEW_DATA.md trong mã nguồn Angular](https://github.com/angular/angular/blob/main/packages/core/src/render3/VIEW_DATA.md): cấu trúc `LView` và `TView` mà hàm template đọc ghi.
+
+## Bước tiếp theo
+
+<Cards>
+  <Card
+    title="So sánh cơ chế re-render giữa Vue, React và Angular"
+    href="/docs/khac/so-sanh-rerender-vue-react-angular"
+    description="Component nào bị chạy lại khi state đổi, và cách thu hẹp phạm vi đó ở từng framework."
+  />
+  <Card
+    title="Điều kiện, danh sách và key"
+    href="/docs/template-va-bieu-mau/dieu-kien-danh-sach-key"
+    description="Cách chọn key cho v-for và những lỗi do key không ổn định."
+  />
+  <Card
+    title="Hiệu năng Vue"
+    href="/docs/trien-khai-va-production/hieu-nang"
+    description="Quy trình đo trên build production, v-memo, shallowRef và ảo hóa danh sách."
+  />
+</Cards>
